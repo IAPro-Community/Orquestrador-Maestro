@@ -122,7 +122,7 @@ describe('OpenCodeDriver', () => {
   });
 
   describe('execute', () => {
-    it('executes with opencode binary', { skip: hasOpenCode ? false : 'opencode not installed' }, async () => {
+    it('executes with opencode binary', { skip: hasOpenCode && process.env.MAESTRO_REAL_PROVIDER_E2E === '1' ? false : 'real provider execution requires explicit opt-in' }, async () => {
       const { mkdtemp, rm } = await import('node:fs/promises');
       const { join } = await import('node:path');
       const { tmpdir } = await import('node:os');
@@ -145,5 +145,56 @@ describe('OpenCodeDriver', () => {
         await rm(workspace, { recursive: true, force: true });
       }
     });
+  });
+});
+
+
+describe('benchmark usage attribution', () => {
+  const driver = new OpenCodeDriver();
+  const step = (input: number, output: number, total: number, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: 'step_finish', part: { tokens: { input, output, total, ...extra } } });
+  it('sums every complete step, preserves zero and distinguishes missing optional counters', () => {
+    const result = driver.extractTokenUsage([
+      step(100, 20, 125, { reasoning: 5, cache: { read: 0, write: 0 } }),
+      step(50, 0, 50, { reasoning: 0, cache: { read: 0 } }),
+    ].join('\n'));
+    assert.equal(result.total, 175);
+    assert.equal(result.inputTokens, 150);
+    assert.equal(result.outputTokens, 20);
+    assert.equal(result.reasoningTokens, 5);
+    assert.equal(result.cacheReadTokens, 0);
+    assert.equal(result.cacheWriteTokens, null);
+    assert.equal(result.confidence, TokenConfidence.Exact);
+  });
+  it('refuses partial, duplicated, child-unaccounted, erroneous and truncated evidence', () => {
+    const finish = step(100, 20, 120);
+    for (const text of [
+      finish + '\n' + JSON.stringify({ type: 'step_finish', part: { tokens: { input: 10 } } }),
+      finish + '\n' + JSON.stringify({ type: 'step_start' }),
+      finish + '\n' + JSON.stringify({ type: 'error' }),
+      finish + '\n{"type":',
+      JSON.stringify({ type: 'tool_use', part: { tool: 'task' } }) + '\n' + finish,
+      ...[JSON.stringify({ type: 'step_finish', sessionID: 's', part: { id: 'p', tokens: { input: 100, output: 20, total: 120 } } })].map(s => s + '\n' + s),
+    ]) assert.equal(driver.extractTokenUsage(text).source, TokenSource.Unavailable, text);
+  });
+  it('executes once without --dir or reading preexisting fixture session metrics', async () => {
+    const { mkdtemp, mkdir, writeFile, readFile, rm } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const workspace = await mkdtemp(join(tmpdir(), 'opencode-attribution-'));
+    try {
+      const script = join(workspace, 'fake.cjs');
+      const calls = join(workspace, 'calls.txt');
+      await mkdir(join(workspace, 'sessions'));
+      await writeFile(join(workspace, 'sessions', 'stale.json'), JSON.stringify({ totalTokens: 1 }));
+      await writeFile(script, 'const fs = require("node:fs"); fs.appendFileSync("calls.txt", JSON.stringify(process.argv.slice(2)) + "\\n"); console.log("rate limit"); process.exitCode = 1;');
+      const fake = new OpenCodeDriver({ binaryPath: process.execPath, commandPrefixArgs: [script] });
+      const result = await fake.execute('test', { workspace, fixture: '.', model: 'fake/model', timeoutMs: 5000 });
+      const lines = (await readFile(calls, 'utf8')).trim().split('\n');
+      assert.equal(lines.length, 1);
+      assert.deepEqual(JSON.parse(lines[0]), ['run', '--model', 'fake/model', '--format', 'json', 'test']);
+      assert.equal(result.tokens?.source, TokenSource.Unavailable);
+      assert.equal(result.sessionFile, '');
+    } finally { await rm(workspace, { recursive: true, force: true }); }
   });
 });

@@ -175,7 +175,7 @@ export async function orchestrateRun(
       };
       const command = activeDriver.name === 'maestro'
         ? ['node', `${MAESTRO_CONTAINER_ROOT}/bin/orquestrador-maestro.js`, ...buildMaestroArgs(task, containerDriverOptions)]
-        : ['opencode', 'run', '--dir', '/benchmark', '--model', driverOptions.model, '--format', 'json', task];
+        : ['opencode', 'run', '--model', driverOptions.model, '--format', 'json', task];
       const containerResult = await containerRunner.runBenchmark({
         task,
         workspace,
@@ -191,7 +191,7 @@ export async function orchestrateRun(
       driverResult = {
         output: containerResult.output,
         exitCode: containerResult.exitCode,
-        tokens: activeDriver.extractTokenUsage?.(containerResult.output, { markerNonce }) ?? createUnavailableTokens(),
+        tokens: containerResult.exitCode === 0 ? activeDriver.extractTokenUsage?.(containerResult.output, { markerNonce }) ?? createUnavailableTokens() : createUnavailableTokens(),
         durationMs: containerResult.durationMs,
         sessionFile: '',
         agentOutput: containerResult.output,

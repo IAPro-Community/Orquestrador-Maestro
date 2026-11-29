@@ -20,3 +20,7 @@ The default optimize mode advises narrower shell scans without changing commands
 
 
 Semantic planning retries retain the original contract and append one bounded correction from validator-owned codes or the parse/structure category, never rejected output. The retry budget and fail-closed provider error behavior remain unchanged. See [release finalization](RELEASE_1_2_FINALIZATION.md).
+
+
+## Native benchmark measurement integrity
+The OpenCode driver runs one explicit attempt in the fixture cwd (no unsupported --dir). A failed attempt is not silently retried against a modified fixture. Usage is attributed to the current invocation's complete structured step records, never an arbitrary stale session file; missing required counters, partial streams, duplicate step IDs, or unaccounted child sessions remain unavailable. Optional counters preserve zeros and unknowns separately. Container execution uses the same parser for successful commands. Explicit getTokenUsage(sessionFile) remains diagnostic only. The native OpenCode reported total is not necessarily semantically equivalent to a Maestro go/run input+output total, so do not use cross-driver totals to claim historical native savings. Real interactive evidence is still needed.
