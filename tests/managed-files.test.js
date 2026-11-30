@@ -246,3 +246,50 @@ test("staging omits only unchanged v2 managed files removed from the package", (
   // Failed validations / abandoned staged install cannot damage the live tree.
   assert.equal(fs.readFileSync(path.join(target, "legacy/shipped.md"), "utf8"), "shipped");
 });
+
+test("staged upgrade applies the new package file when the installer only rewrote placeholders", () => {
+  const { root, source, target } = fixture();
+  const staged = path.join(root, "staged");
+  fs.mkdirSync(staged);
+  // The installer substitutes {{USER_HOME}} and similar placeholders, so the
+  // installed bytes differ from the source template by design.
+  write(source, "hooks.md", "read {{USER_HOME}}/.orquestrador/rules.md\n");
+  write(target, "hooks.md", "read /home/user/.orquestrador/rules.md\n");
+  snapshot(source, target);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, "MANAGED_FILES.json"), "utf8"));
+  assert.ok(manifest.overrides["hooks.md"], "placeholder rewrite must be recorded as an override");
+
+  // The next package version ships a different contract for the same file.
+  write(staged, "hooks.md", "read {{USER_HOME}}/.orquestrador/rules.md\nroute explain --compact\n");
+
+  const report = preserveUserFiles(target, staged);
+
+  assert.equal(
+    fs.readFileSync(path.join(staged, "hooks.md"), "utf8"),
+    "read {{USER_HOME}}/.orquestrador/rules.md\nroute explain --compact\n",
+  );
+  assert.equal(report.preservedUserFiles.includes("hooks.md"), false);
+  assert.equal(report.preservedManagedOverrides.some((entry) => entry.path === "hooks.md"), false);
+});
+
+test("staged upgrade still preserves a managed file the user edited after installation", () => {
+  const { root, source, target } = fixture();
+  const staged = path.join(root, "staged");
+  fs.mkdirSync(staged);
+  write(source, "hooks.md", "read {{USER_HOME}}/.orquestrador/rules.md\n");
+  write(target, "hooks.md", "read /home/user/.orquestrador/rules.md\n");
+  snapshot(source, target);
+
+  // The user appends their own section after the installer ran.
+  write(target, "hooks.md", "read /home/user/.orquestrador/rules.md\nmy customization\n");
+  write(staged, "hooks.md", "read {{USER_HOME}}/.orquestrador/rules.md\nroute explain --compact\n");
+
+  const report = preserveUserFiles(target, staged);
+
+  assert.equal(
+    fs.readFileSync(path.join(staged, "hooks.md"), "utf8"),
+    "read /home/user/.orquestrador/rules.md\nmy customization\n",
+  );
+  assert.ok(report.preservedUserFiles.includes("hooks.md"));
+});

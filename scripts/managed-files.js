@@ -229,6 +229,17 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null) {
       const oldHash = expectedHash(manifest, oldMeta);
       const oldFileHash = sha256(src);
       const unchangedFromRecordedVersion = Boolean(oldHash && oldFileHash === oldHash);
+      // The installer rewrites placeholders such as {{USER_HOME}}, so the
+      // installed bytes differ from the source template by design. The
+      // recorded installedSha256 identifies that case: the file still matches
+      // what the installer wrote, so it is not a user override and the new
+      // package version must win. A different hash means the user edited it.
+      const recordedInstalledHash = manifest?.version === 3
+        ? manifest.overrides?.[rel]?.installedSha256
+        : null;
+      const unchangedFromInstalledOverride = Boolean(
+        recordedInstalledHash && oldFileHash === recordedInstalledHash
+      );
       const knownManaged = Boolean(trustedOwnership && oldMeta && oldHash);
       const packageMigration = VERSIONED_PACKAGE_FILE_MIGRATIONS.get(rel);
       const previousFileVersion = readJsonVersion(oldRoot, rel);
@@ -253,7 +264,8 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null) {
         // For source-owned v2/v3 files, a matching previous source hash means
         // the user has not customized the file. V1 hashes are usable only as
         // a change baseline; they never authorize deletion.
-        if ((knownManaged || (manifest?.version === 1 && oldMeta)) && unchangedFromRecordedVersion) continue;
+        if ((knownManaged || (manifest?.version === 1 && oldMeta)) &&
+            (unchangedFromRecordedVersion || unchangedFromInstalledOverride)) continue;
 
         const upstreamCopy = sha256(dest) === oldFileHash ? null : saveUpstream(rel, dest);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
