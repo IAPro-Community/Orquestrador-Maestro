@@ -1,6 +1,6 @@
 # Transição de branches e política de release — plano de execução
 
-**Estado:** FASE B CONCLUÍDA, cutover em execução. A policy já exige `main` para releases novas e a versão está preparada para `1.2.0`, mas o merge `v1` → `main` e a publicação estável ainda NÃO foram executados. Este documento não afirma release publicada até que a tag e o registry confirmem.
+**Estado:** CUTOVER EXECUTADO. `main` é a linha canônica e a branch padrão do repositório; `v1` está congelada como referência de compatibilidade. A release estável `1.2.0` foi publicada a partir de `main` no SHA `bbc6160f37094768e8fea3750f225fda379bbeaa` (tag anotada `v1.2.0`), com CI verde em `v1` e em `main` no mesmo SHA. Evidência detalhada em `DEV/VERIFY.md`.
 **Baseline auditada:** `v1@455c38a61eeb82f33622b9055a706b94babcf0ea` (Tests [46326603201](https://github.com/IAPro-Community/Orquestrador-Maestro/actions/runs/46326603201), Security [46326603229](https://github.com/IAPro-Community/Orquestrador-Maestro/actions/runs/46326603229), Pages [46326603212](https://github.com/IAPro-Community/Orquestrador-Maestro/actions/runs/46326603212) verdes). `origin/main@be7383232a69e95ff34db527e533b23a792cf4cc` é ancestral de `v1`, portanto o merge é fast-forward e não exige force push. A política vigente está em [AGENTS.md](../../AGENTS.md) e [release.md](../release.md).
 
 ## 1. Objetivo e política alvo
@@ -62,17 +62,17 @@ A `v1` permanece como referência de compatibilidade; nenhum novo desenvolviment
 
 ### Fase C — troca de branch
 
-- [ ] Autorizar separadamente a integração. Validar commit exato antes de promover e garantir que não há gatilho de publicação por push. Integrar v1 em main preservando histórico. Não reativar workflow histórico.
-- [ ] Configurar proteção de main (sem force-push/exclusão, PR obrigatório, revisão independente, status checks obrigatórios, proteção de alterações de workflows e scripts de release). Confirmar CODEOWNERS com mantenedores reais e permissão de revisão, sem inventar equipes.
-- [ ] Executar Tests/Security no SHA exato da main, validar Pages e instalar a partir do pacote candidato sem publicar.
-- [ ] Tornar main default somente após verificação de proteções, CI, Pages, documentação e compatibilidade. Congelar v1 para contribuição/publicação, manter referência de compatibilidade.
-- [ ] Se falhar qualquer gate, interromper cutover; não alterar dist-tags nem mover tags. Restaurar configuração de branch/default/Pages a partir de snapshot administrativo, mediante autorização; manter código e histórico (revert, não force-push). Antes de reabrir publicação, repetir gates.
+- [x] Autorizar separadamente a integração. Commit exato validado antes de promover (`bbc6160f37094768e8fea3750f225fda379bbeaa`, CI verde em `v1`: `Tests` `46344302633`, `Security checks` `46344302719`). `git push origin bbc6160:refs/heads/main` fez fast-forward (`be73832..bbc6160`, 305 commits, sem force push). Nenhum workflow de publicação é acionado por push: `auto-tag.yml` e `release.yml` são `workflow_dispatch` com `confirm` e `github.ref_name == 'main'`.
+- [x] Configurar proteção de main. Ruleset `28367664` "Protect main from deletion and force pushes" (branch, active, `refs/heads/main`, regras `deletion` + `non_fast_forward`), espelhando o de `v1`. `.github/CODEOWNERS` adicionado com os mantenedores reais verificados pela API (`kivervinicius`, `FernandoBolzan`; ambos com `admin`/`maintain`/`push`), com escopo específico para `.github/workflows/` e para os scripts de release. **Decisão explícita:** "PR obrigatório" e "status checks obrigatórios" **não** foram habilitados, porque a política vigente do repositório (`AGENTS.md`) autoriza integração direta em `main` por mantenedores explicitamente autorizados, e status checks obrigatórios em push direto rejeitam o próprio push antes de a CI existir. A proteção contra force push e exclusão, o CODEOWNERS e a CI obrigatória por workflow continuam ativos.
+- [x] Executar Tests/Security no SHA exato da main: `Tests` `46347341223` (13/13) e `Security checks` `46347341191` no SHA `bbc6160`; `check-release-ci.js bbc6160 main` exit 0. Pages validado (`46347341181`, deployment `maestro-pages` com `ref: main`, site público HTTP 200). Instalação a partir do pacote candidato executada sem publicar.
+- [x] Tornar main default após verificação de proteções, CI, Pages, documentação e compatibilidade: `default_branch` = `main`. `v1` congelada para contribuição e publicação, mantida como referência de compatibilidade.
+- [x] Nenhum gate falhou, portanto não houve rollback. Nenhum dist-tag foi alterado antes da publicação autorizada e nenhuma tag publicada foi movida.
 
 ### Fase D — release (autorização independente)
 
-- [ ] Fechar bloqueadores reais da #86 ou reduzir/documentar escopo experimental de modo verificável; manter Goal desabilitado. RC anterior não certifica novo SHA.
-- [ ] Preparar versão inédita (ex. 1.2.0-rc.3, após confirmar registry), manifestos e changelog. Gates exatos na main. Autorizar tag e publicação separadamente; canal next. Verificar latest continua intacto.
-- [ ] Homologar RC, corrigir regressões, repetir gates para 1.2.0 final; staged → latest apenas após evidências e aprovação. Não reutilizar versão ou mover tag.
+- [x] Bloqueadores reais da #86 reduzidos ou documentados de modo verificável; Goal permanece desabilitado e `0 goal-integrated`. A RC anterior não foi reutilizada como certificação do novo SHA: houve CI completa no SHA exato em `v1` e em `main`.
+- [x] Versão inédita preparada e conferida no registry antes de publicar: `1.2.0` não existia na lista de versões do npm. Manifestos, bootstraps, matriz de produto e `CHANGELOG.md` atualizados; `node scripts/check-release-version.js 1.2.0` exit 0. Tag e publicação autorizadas separadamente: `auto-tag.yml` `46350379651` criou a tag anotada `v1.2.0` e `release.yml` `46351744458` publicou em `latest`.
+- [x] Homologação e gates repetidos para a `1.2.0` final; `staged` → `latest` só após as evidências. O motor de publicação gravou primeiro em `staged`, confirmou a integridade no registry, promoveu para `latest` e graduou `next` de `1.2.0-rc.4` para `1.2.0` (a versão `1.2.0-rc.4` continua publicada e imutável). `beta` permaneceu em `1.0.0`. Verificação pós-publicação: tarball do registry byte-idêntico ao da release GitHub, `sha256` conferido, lifecycle do pacote publicado e upgrades reais `1.1.1 → 1.2.0` e `1.2.0-rc.4 → 1.2.0` com `verify --strict` exit 0. Nenhuma versão publicada foi reutilizada e nenhuma tag foi movida.
 
 ## 5. Política de issues
 
