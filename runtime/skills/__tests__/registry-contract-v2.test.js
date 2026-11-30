@@ -99,6 +99,41 @@ test("canonical Maestro skill fails closed when V2 metadata is missing", () => {
   assert.throws(() => registry.list(), /must implement Skill Contract V2 natively/u);
 });
 
+test("an orphan skill directory from an older layout cannot break the registry", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-orphan-skill-registry-"));
+  const userHome = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-orphan-skill-home-"));
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-orphan-skill-project-"));
+  fs.mkdirSync(path.join(root, "orquestrador", "skills"), { recursive: true });
+  fs.writeFileSync(path.join(root, "orquestrador", "SKILLS_MANIFEST.json"), JSON.stringify({
+    version: 3,
+    skills: {
+      "skill-systematic-debugging": nativeEntry()
+    }
+  }), "utf8");
+  writeSkill(root, "orquestrador/skills/skill-systematic-debugging", {
+    name: "skill-systematic-debugging",
+    description: "Investiga bugs por evidência."
+  });
+  // A skill that the current package does not ship but that an older install
+  // left behind in the managed core root. It has no manifest entry, so the
+  // canonical catalog does not know it.
+  writeSkill(root, "orquestrador/skills/skill-banner-design", {
+    name: "banner-design",
+    description: "Skill órfã de um layout anterior."
+  });
+
+  const registry = new SkillRegistry({
+    maestroRoot: root,
+    userHome,
+    projectRoot
+  });
+
+  const ids = registry.list().map((skill) => skill.id);
+  assert.ok(ids.includes("skill-systematic-debugging"));
+  assert.equal(ids.includes("banner-design"), false);
+  assert.equal(ids.includes("skill-banner-design"), false);
+});
+
 test("deprecated redirect shims stay installable but are excluded from native canonical contracts", () => {
   const repoRoot = path.resolve(__dirname, "../../..");
   const registry = new SkillRegistry({

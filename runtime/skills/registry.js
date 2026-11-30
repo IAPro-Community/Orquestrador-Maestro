@@ -202,7 +202,19 @@ class SkillRegistry {
   listDiscovered() {
     const manifestSkills = readManifestSkills(this.maestroRoot);
     return discoverSkills({ userHome: this.userHome, maestroRoot: this.maestroRoot, includeUserSources: true }).skills
-      .filter((skill) => skill.source !== "maestro" || !isDeprecatedRedirect(manifestSkills[skill.id]))
+      // The manifest is the canonical catalog. A directory under the managed
+      // core `skills/` root that the manifest does not declare is an orphan
+      // from an older layout (for example skills that moved to
+      // `skill-library/community-skills/`). Routing must ignore it instead of
+      // failing the whole registry, because one stale directory cannot be
+      // allowed to break `route explain` for every other skill. A skill that
+      // IS declared but implements the contract badly still fails closed.
+      .filter((skill) => {
+        if (skill.source !== "maestro") return true;
+        const entry = manifestSkills[skill.id];
+        if (!entry) return false;
+        return !isDeprecatedRedirect(entry);
+      })
       .map((skill) => toRecord({
         namespace: skill.namespace,
         id: skill.id,

@@ -247,6 +247,48 @@ test("staging omits only unchanged v2 managed files removed from the package", (
   assert.equal(fs.readFileSync(path.join(target, "legacy/shipped.md"), "utf8"), "shipped");
 });
 
+test("a legacy install without a manifest receives the new package files and keeps personal files", () => {
+  const { root, source, target } = fixture();
+  const staged = path.join(root, "staged");
+  fs.mkdirSync(staged);
+  // The old install has no ownership manifest at all, so no file can be
+  // proven to belong to the package.
+  write(source, "sync-skills.sh", "new package synchronizer\n");
+  write(staged, "sync-skills.sh", "new package synchronizer\n");
+  write(target, "sync-skills.sh", "old package synchronizer\n");
+  // A personal file the package does not ship.
+  write(target, "WORKLOG.md", "personal notes\n");
+
+  const report = preserveUserFiles(target, staged, null, { stagedPackagePathsWin: true });
+
+  assert.equal(
+    fs.readFileSync(path.join(staged, "sync-skills.sh"), "utf8"),
+    "new package synchronizer\n",
+    "an outdated package file must not survive a legacy upgrade",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(staged, "WORKLOG.md"), "utf8"),
+    "personal notes\n",
+    "personal content must survive a legacy upgrade",
+  );
+  assert.equal(report.preservedUserFiles.includes("sync-skills.sh"), false);
+  assert.ok(report.preservedUserFiles.includes("WORKLOG.md"));
+});
+
+test("a rollback stage never lets the older backup overwrite the current core file", () => {
+  const { root, source, target } = fixture();
+  const staged = path.join(root, "staged");
+  fs.mkdirSync(staged);
+  // Rollback copies an older backup into the stage. The current install is the
+  // one being preserved, so the legacy package-path rule must not apply.
+  write(staged, "version.txt", "before update\n");
+  write(target, "version.txt", "after update\n");
+
+  preserveUserFiles(target, staged);
+
+  assert.equal(fs.readFileSync(path.join(staged, "version.txt"), "utf8"), "after update\n");
+});
+
 test("staged upgrade applies the new package file when the installer only rewrote placeholders", () => {
   const { root, source, target } = fixture();
   const staged = path.join(root, "staged");

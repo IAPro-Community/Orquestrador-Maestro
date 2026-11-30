@@ -162,9 +162,12 @@ function sourceDiff(oldRoot, stagedRoot, oldManifest, currentManagedFiles) {
   return result;
 }
 
-function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null) {
+function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null, options = {}) {
   const manifest = readManifest(oldRoot);
   const trustedOwnership = manifest && manifest.version >= 2;
+  // Only an install/update stages a newer package tree. Rollback stages an
+  // older backup and must keep the current files, so the caller opts in.
+  const stagedPackagePathsWin = options.stagedPackagePathsWin === true;
   const nextFiles = sourceFiles(stagedRoot);
   const changes = sourceDiff(oldRoot, stagedRoot, manifest, nextFiles);
   const report = {
@@ -229,6 +232,15 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null) {
       const oldHash = expectedHash(manifest, oldMeta);
       const oldFileHash = sha256(src);
       const unchangedFromRecordedVersion = Boolean(oldHash && oldFileHash === oldHash);
+      // Legacy installs have no trustworthy ownership metadata. On an
+      // install/update, when the new package ships the same relative path, the
+      // old file is an older version of that package file, not user content:
+      // keeping it leaves a broken install (an outdated synchronizer, an
+      // outdated verifier, an outdated contract). Files the package does not
+      // ship stay preserved as user content, and a legacy manifest that
+      // explicitly lists a file still claims it.
+      const legacyUnclaimed = !trustedOwnership && !(manifest?.version === 1 && oldMeta);
+      const legacyPackageFile = Boolean(stagedPackagePathsWin && legacyUnclaimed && dest && fs.existsSync(dest));
       // The installer rewrites placeholders such as {{USER_HOME}}, so the
       // installed bytes differ from the source template by design. The
       // recorded installedSha256 identifies that case: the file still matches
@@ -261,6 +273,12 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null) {
       }
 
       if (dest && fs.existsSync(dest)) {
+        // A legacy install cannot prove ownership, so the package path list is
+        // the ownership baseline: the new package version wins for the files
+        // it ships. Personal files the package does not ship never reach this
+        // branch and stay preserved.
+        if (legacyPackageFile) continue;
+
         // For source-owned v2/v3 files, a matching previous source hash means
         // the user has not customized the file. V1 hashes are usable only as
         // a change baseline; they never authorize deletion.
@@ -465,7 +483,7 @@ function main(argv) {
     throw new Error("Source and target must be existing directories");
   }
   if (mode === "preserve") {
-    const report = preserveUserFiles(source, target, artifactsArg ? path.resolve(artifactsArg) : null);
+    const report = preserveUserFiles(source, target, artifactsArg ? path.resolve(artifactsArg) : null, { stagedPackagePathsWin: true });
     console.log(`Preserved user files: ${report.summary.preservedUserFiles}; preserved managed customizations: ${report.summary.preservedManagedOverrides}; retired unchanged package files: ${report.summary.retiredManagedFiles}`);
     if (report.reportPath) console.log(`Update report: ${report.reportPath}`);
     if (report.summary.unresolvedConflicts > 0) console.warn(`Update report contains ${report.summary.unresolvedConflicts} unresolved path conflict(s).`);
