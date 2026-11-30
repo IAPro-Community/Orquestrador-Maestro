@@ -40,6 +40,50 @@ hosts, or the provider matrix by itself. Those rows stay unverified until the
 command above is executed on that host and the evidence is attached to the
 issue with the exact commit SHA.
 
+**Scope decision (2026-11-30):** Linux is the certified platform for this
+release. macOS arm64, Windows amd64 and a second host are deliberately left
+**open** (`NOT_TESTED`) rather than claimed. The CI matrix does exercise
+`install`/`verify`/`doctor` on Windows and macOS runners, but that is
+installation evidence, not provider certification.
+
+### Recorded on the Linux host (2026-11-30, Linux 6.17.0-23-generic, x86_64, Node v22.17.0)
+
+Two independent runs, both on Linux:
+
+- Issue #44 homologation (`scripts/homologate-linux-claude.sh`) with the real
+  `claude 2.1.332 (Claude Code)` in a throwaway HOME: **8/8 PASS**
+  (`install-into-temp-home`, `npm-prefix-diagnostic`, `doctor-portable-unix`,
+  `targets-json-coherent`, `claude-skill-host-neutral`, `no-absolute-user-paths`,
+  `claude-hooks-textual`, `new-session-notice`).
+- Installer E2E (`bash scripts/test-install.sh --full`): exit 0,
+  `Installer smoke test passed.`
+
+Provider matrix (`MAESTRO_REAL_PROVIDER_IDS=codex,agy,opencode`,
+`verdict: PASS`, `requested: 3`, `executed: 3`, `notInstalled: 0`):
+
+| Provider | Version | Result | Reported cost | Reported tokens (in/out) |
+| --- | --- | --- | --- | --- |
+| `codex` | `codex-cli 0.172.0` | `COMPLETED` | `null` (`unavailable`) | `23741` in / `36` out |
+| `agy` | `1.5.20` | `COMPLETED` | `null` (`unavailable`) | `13401` in / `175` out |
+| `opencode` | `opencode v2.4.2` | `COMPLETED` | `0` (`provider-reported`) | `28026` in / `2` out |
+| `claude` | `2.1.332 ([CC])` | **BLOCKED (host account quota)** | n/a | n/a |
+
+`claude` is **not** certified by this run and is not a product defect: the host
+account's five-hour limit was exhausted at execution time, which the CLI reports
+as `rate_limit_event` with `status: "rejected"`, `rateLimitType: "five_hour"`,
+`utilization: 1`. The adapter reached the real CLI and received `stream-json`
+output, but the provider could not run. It stays `NOT_TESTED` until the window
+resets and the matrix is re-run; the previous host record (`2.1.325`,
+`COMPLETED`) is historical evidence for that older binary, not for `2.1.332`.
+
+Queued cancellation returned `CANCELLED` and the stale claim returned
+`RECONCILIATION_REQUIRED` on the same RunStore.
+
+This is dispatch, execution and persistence evidence. It is **not** native Goal
+lifecycle evidence: no Goal was started, observed, paused, cancelled or
+recovered through a host Goal API, so every `goal.*` capability stays
+`unknown` and `overnight` stays `BLOCKED`.
+
 ### Recorded on the release-candidate host (2026-11-26, Linux x86_64, Node v22.17.0)
 
 Evidence file: `evidence` is never committed; regenerate it with the command above on the exact candidate SHA. The table below records one observed run.

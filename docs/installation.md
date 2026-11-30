@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A V1 estável é a versão 1.2.0 no canal npm `latest`, na release `v1.2.0`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. A versão 1.2.0-rc.4 continua publicada e imutável; na graduação, o canal `next` passa a apontar para `1.2.0`. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
+A V1 estável é a versão 1.2.1 no canal npm `latest`, na release `v1.2.1`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. O canal `next` continua em `1.2.0`, e as versões `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 

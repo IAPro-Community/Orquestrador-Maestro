@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.1 - 2026-11-30
+
+> Patch release sobre `1.2.0`. Corrige dois defeitos encontrados na homologação
+> real do Linux e certifica o Linux como plataforma desta release.
+
+### Atualização a partir de instalação sem manifesto de ownership
+
+- O `update` de uma instalação pré-1.1.0 (sem `MANAGED_FILES.json`) não preserva mais arquivos do próprio pacote por cima da versão nova. Antes, o `sync-skills.sh` antigo sobrevivia à atualização e, por aplicar quarentena incondicional, movia skills de plugins de terceiros para `skill-library/disabled-native/`. A lista de caminhos do pacote passa a ser a base de ownership: caminhos que o pacote entrega recebem a versão nova, e arquivos que o pacote não entrega (memória, `WORKLOG.md`, configuração do usuário) continuam preservados.
+- Um manifesto legado V1 que lista um arquivo continua reivindicando esse arquivo, então a preservação de conteúdo declarado explicitamente não muda.
+
+### Registry de skills
+
+- Um diretório órfão em `~/.orquestrador/skills` que o manifesto não declara (resíduo de layout antigo) deixa de derrubar o carregamento de skills. Antes, `route explain` e qualquer comando que montasse o registry falhava com `Maestro skill banner-design must implement Skill Contract V2 natively`. O manifesto é o catálogo canônico: diretório não declarado é ignorado, e skill declarada com contrato V2 inválido continua falhando fechada.
+
+### Homologação e certificação
+
+- Linux homologado com evidência real: `scripts/homologate-linux-claude.sh` (issue #44) **8/8 PASS** com `claude 2.1.332 (Claude Code)` em HOME descartável, `scripts/test-install.sh --full` exit 0, e matriz de providers reais `PASS` (`codex` 0.172.0, `agy` 1.5.20, `opencode` v2.4.2; `requested: 3`, `executed: 3`, `notInstalled: 0`).
+- `claude` 2.1.332 permanece **`NOT_TESTED`** nesta release: o adapter alcançou o CLI real e recebeu `stream-json`, mas a conta do host estava com o limite de cinco horas esgotado (`rate_limit_event`, `status: "rejected"`, `utilization: 1`). Não é defeito de produto e não é convertido em PASS.
+- macOS arm64, Windows amd64 e um segundo host seguem explicitamente **`NOT_TESTED`** (abertos). A matriz de CI instala/verifica/roda doctor em runners Windows e macOS, mas isso é evidência de instalação, não de certificação de provider.
+- Nenhuma capability `goal.*` é certificada: nenhum Goal foi criado, observado, pausado, cancelado ou recuperado por API de host, então todas continuam `unknown` e `overnight` continua `BLOCKED`.
+
 ## 1.2.0 - 2026-11-29
 
 > Release estável. Publicada no canal npm `latest`, sucedendo `1.1.1`. A versão `1.2.0-rc.4` permanece publicada e imutável; ao promover a estável, o canal `next` é graduado para `1.2.0` porque ainda apontava para uma RC da mesma linha.

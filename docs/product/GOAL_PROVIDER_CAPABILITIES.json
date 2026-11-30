@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "referenceIssue": 67,
-  "branch": "v1",
-  "baselineCommit": "31664794c7a3cea53edcb831bc6c54d186d62b59",
+  "branch": "main",
+  "baselineCommit": "d353c21f36986f412a0d9db863c4a27e4d5c86f9",
   "environment": {
     "os": "Linux x86_64",
     "node": "v22.17.0",
-    "observedAt": "2026-11-26",
+    "observedAt": "2026-11-30",
     "codex": "codex-cli 0.172.0 (installed; headless adapter executed, no Goal lifecycle)",
-    "claude": "2.1.325 (installed; headless adapter executed, no Goal lifecycle)",
-    "opencode": "opencode v2.4.1 (installed; headless adapter executed, no Goal lifecycle)",
-    "agy": "1.5.18 (installed; headless adapter executed, no Goal lifecycle)",
+    "claude": "2.1.332 (installed; adapter reached the real CLI, provider run BLOCKED by host five-hour quota, no Goal lifecycle)",
+    "opencode": "opencode v2.4.2 (installed; headless adapter executed, no Goal lifecycle)",
+    "agy": "1.5.20 (installed; headless adapter executed, no Goal lifecycle)",
     "gemini": "0.62.0 (binary detected; no Maestro headless adapter)",
-    "realProviderTests": "PASS (codex, claude, agy, opencode on Linux x86_64; dispatch and persistence only)"
+    "realProviderTests": "PASS (codex, agy, opencode on Linux x86_64; dispatch and persistence only). claude BLOCKED by host account quota. macOS arm64, Windows amd64 and a second host remain NOT_TESTED."
   },
   "states": [
     "supported",
