@@ -24,3 +24,14 @@ Semantic planning retries retain the original contract and append one bounded co
 
 ## Native benchmark measurement integrity
 The OpenCode driver runs one explicit attempt in the fixture cwd (no unsupported --dir). A failed attempt is not silently retried against a modified fixture. Usage is attributed to the current invocation's complete structured step records, never an arbitrary stale session file; missing required counters, partial streams, duplicate step IDs, or unaccounted child sessions remain unavailable. Optional counters preserve zeros and unknowns separately. Container execution uses the same parser for successful commands. Explicit getTokenUsage(sessionFile) remains diagnostic only. The native OpenCode reported total is not necessarily semantically equivalent to a Maestro go/run input+output total, so do not use cross-driver totals to claim historical native savings. Real interactive evidence is still needed.
+
+
+## Repeat the historical static audit without provider credentials
+
+From a checkout with the historical tags fetched:
+
+```sh
+node scripts/audit-harness-instructions.js v0.3.5 v0.5.0 v1.1.1 v1.2.0-rc.3 v1.2.0-rc.4 HEAD
+```
+
+The report binds every row to a commit SHA and counts actual Git blob bytes for shipped entrypoints and explicitly referenced OpenCode instructions. Unresolved or duplicate references fail the audit instead of silently undercounting. This is a reproducible footprint measurement, not a token estimate or proof of interactive usage. Git history must be available locally.
