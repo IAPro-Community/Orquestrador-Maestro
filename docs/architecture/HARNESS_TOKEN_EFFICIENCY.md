@@ -35,3 +35,21 @@ node scripts/audit-harness-instructions.js v0.3.5 v0.5.0 v1.1.1 v1.2.0-rc.3 v1.2
 ```
 
 The report binds every row to a commit SHA and counts actual Git blob bytes for shipped entrypoints and explicitly referenced OpenCode instructions. Unresolved or duplicate references fail the audit instead of silently undercounting. This is a reproducible footprint measurement, not a token estimate or proof of interactive usage. Git history must be available locally.
+
+
+## Local native historical pair (headless, diagnostic)
+
+Prepare two fresh disposable homes with the actual historical and candidate Maestro packages, each with its own executable under its home (binDir), installed AGENTS.md and .config/opencode/opencode.json. Use the same provider settings and model effort. Do not use your normal home or symlink the Maestro executable to a shared current installation. A profile manifest has this shape (paths are examples):
+
+```json
+{"baseline":{"label":"v0.3.5","home":"/tmp/maestro-old","binDir":"/tmp/maestro-old/bin"},"candidate":{"label":"candidate-SHA","home":"/tmp/maestro-new","binDir":"/tmp/maestro-new/bin"}}
+```
+
+```sh
+node --import tsx benchmark-harness/src/cli/native-pair.ts --profiles profiles.json --scenario benchmark-harness/scenarios/bug-fix-auth.json --model provider/model --opencode /absolute/path/to/opencode
+# Repeat with --execute --evidence /absolute/path/to/evidence to authorize the two actual invocations.
+# Optional --pass-env OPENAI_API_KEY (only explicitly named credential variables).
+# Alternate --reverse and use fresh prepared profiles for replicated pairs.
+```
+
+The default is a read-only preflight, not model execution. Real execution is opt-in, Linux/macOS only, and invokes the same pinned OpenCode binary once per profile with the existing fixture/verifier. Pair summary includes input hashes and native usage; no savings percentage when either run fails, lacks complete usage, or has mismatched task/fixture/model/driver identity. Profile version labels are operator declarations, not package provenance certification. No credentials are copied automatically; evidence stays local. This is native CLI headless analysis, not TUI or plugin-hook certification or official public claim evidence. For definitive interactive results still use real TUI sessions and match model, effort, caches and validated outcomes.

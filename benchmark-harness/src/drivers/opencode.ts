@@ -26,10 +26,12 @@ export class OpenCodeDriver implements AgentDriver {
 
   private readonly binaryPath: string;
   private readonly commandPrefixArgs: string[];
+  private readonly baseEnvironment: NodeJS.ProcessEnv;
 
-  constructor(options?: { binaryPath?: string; version?: string; commandPrefixArgs?: string[] }) {
+  constructor(options?: { binaryPath?: string; version?: string; commandPrefixArgs?: string[]; baseEnvironment?: NodeJS.ProcessEnv }) {
     this.binaryPath = options?.binaryPath ?? 'opencode';
     this.commandPrefixArgs = [...(options?.commandPrefixArgs ?? [])];
+    this.baseEnvironment = { ...(options?.baseEnvironment ?? process.env) };
     this.version = options?.version ?? '0.1.0';
   }
 
@@ -37,6 +39,7 @@ export class OpenCodeDriver implements AgentDriver {
     return new Promise((resolve) => {
       const proc = spawn(this.binaryPath, [...this.commandPrefixArgs, '--version'], {
         timeout: 5_000,
+        env: this.baseEnvironment,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -72,7 +75,7 @@ export class OpenCodeDriver implements AgentDriver {
         const proc = spawn(this.binaryPath, args, {
           cwd: options.workspace,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, ...(options.env ?? {}) },
+          env: { ...this.baseEnvironment, ...(options.env ?? {}) },
         });
 
         let stdout = '';
@@ -85,6 +88,9 @@ export class OpenCodeDriver implements AgentDriver {
         const timer = setTimeout(() => {
           timedOut = true;
           proc.kill('SIGKILL');
+          proc.stdout.destroy();
+          proc.stderr.destroy();
+          resolve({ stdout, stderr: stderr + '\nagent-error: timeout', code: 1 });
         }, options.timeoutMs ?? 300_000);
 
         proc.on('close', (code) => {
