@@ -57,6 +57,7 @@ const {
   getNpmCommand,
   runNpm,
   getPublishedNpmVersion,
+  resolveUpdateTarget,
   compareVersions,
   hasV3SkillManifest,
   getNpmChannel
@@ -335,12 +336,15 @@ function runCliUpdate(args) {
     return null;
   }
 
-  const channel = getNpmChannel(packageJson.version);
-  console.log(`Atualizando a CLI npm para ${packageJson.name}@${channel}...`);
+  const target = resolveUpdateTarget();
+  if (target.promotedFrom) {
+    console.log(`Release candidate disponível: ${target.promotedFrom} → ${target.channel} (${target.version}).`);
+  }
+  console.log(`Atualizando a CLI npm para ${target.spec}...`);
   // Capture npm output to classify permission failures without exposing raw
   // registry/auth diagnostics. npm still writes its own local debug log.
   const result = runNpm([
-    "install", "-g", `${packageJson.name}@${channel}`, "--force", "--prefer-online"
+    "install", "-g", target.spec, "--force", "--prefer-online"
   ], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const { npmPermissionHint } = require("../orquestrador/lib/install-diagnostics");
   const hint = npmPermissionHint(result);

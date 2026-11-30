@@ -114,38 +114,12 @@ function getPublishedNpmVersion() {
   return resolvePublishedNpmVersion({ name: packageJson.name, version: packageJson.version, runNpm });
 }
 
-function compareVersions(left, right) {
-  const parse = (version) => {
-    const [core, prerelease] = version.split("-", 2);
-    return {
-      core: core.split(".").map(Number),
-      prerelease: prerelease ? prerelease.split(".") : []
-    };
-  };
-  const leftParsed = parse(left);
-  const rightParsed = parse(right);
-  for (let index = 0; index < 3; index += 1) {
-    if (leftParsed.core[index] !== rightParsed.core[index]) {
-      return leftParsed.core[index] > rightParsed.core[index] ? 1 : -1;
-    }
-  }
-
-  if (leftParsed.prerelease.length === 0 && rightParsed.prerelease.length > 0) return 1;
-  if (leftParsed.prerelease.length > 0 && rightParsed.prerelease.length === 0) return -1;
-  for (let index = 0; index < Math.max(leftParsed.prerelease.length, rightParsed.prerelease.length); index += 1) {
-    const leftPart = leftParsed.prerelease[index];
-    const rightPart = rightParsed.prerelease[index];
-    if (leftPart === undefined) return -1;
-    if (rightPart === undefined) return 1;
-    if (leftPart === rightPart) continue;
-    const leftNumber = /^\d+$/u.test(leftPart);
-    const rightNumber = /^\d+$/u.test(rightPart);
-    if (leftNumber && rightNumber) return Number(leftPart) > Number(rightPart) ? 1 : -1;
-    if (leftNumber !== rightNumber) return leftNumber ? -1 : 1;
-    return leftPart > rightPart ? 1 : -1;
-  }
-  return 0;
+function resolveUpdateTarget() {
+  const { resolveUpdateTarget: resolveTarget } = require("../orquestrador/lib/npm-version");
+  return resolveTarget({ name: packageJson.name, version: packageJson.version, runNpm });
 }
+
+const { compareVersions } = require("../orquestrador/lib/npm-version");
 
 function hasV3SkillManifest(maestroRoot) {
   const manifestPath = path.join(maestroRoot, "SKILLS_MANIFEST.json");
@@ -273,6 +247,7 @@ module.exports = {
   getNpmCommand,
   runNpm,
   getPublishedNpmVersion,
+  resolveUpdateTarget,
   compareVersions,
   hasV3SkillManifest,
   getNpmChannel
