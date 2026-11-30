@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A V1 estável é a versão 1.1.1 no canal npm `latest`, na branch `v1` e na release `v1.1.1`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. A release candidate 1.2.0-rc.1 fica no canal `next`: `npm install -g @iapro/orquestrador-maestro-cli@next`.
+A V1 estável é a versão 1.2.0 no canal npm `latest`, na release `v1.2.0`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. A versão 1.2.0-rc.4 continua publicada e imutável; na graduação, o canal `next` passa a apontar para `1.2.0`. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 
@@ -40,7 +40,7 @@ bash install.sh --dry-run
 ### Windows
 
 ```powershell
-git clone --branch v1 https://github.com/IAPro-Community/Orquestrador-Maestro.git
+git clone --branch main https://github.com/IAPro-Community/Orquestrador-Maestro.git
 cd Orquestrador-Maestro
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
@@ -48,7 +48,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ### Linux/macOS
 
 ```bash
-git clone --branch v1 https://github.com/IAPro-Community/Orquestrador-Maestro.git
+git clone --branch main https://github.com/IAPro-Community/Orquestrador-Maestro.git
 cd Orquestrador-Maestro
 bash install.sh
 ```

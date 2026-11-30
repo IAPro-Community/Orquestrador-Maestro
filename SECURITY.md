@@ -4,7 +4,7 @@ O Maestro distribui CLI, instaladores, hooks e integrações que interagem com a
 
 ## Versões e escopo
 
-Aceitamos relatos para triagem da linha 1.x e da branch `v1`. Correções retroativas em versões antigas dependem de avaliação; não há garantia de suporte por versão ou prazo de resposta.
+Aceitamos relatos para triagem da linha 1.x, da branch `main` (canônica) e da branch `v1` (referência de compatibilidade). Correções retroativas em versões antigas dependem de avaliação; não há garantia de suporte por versão ou prazo de resposta.
 
 ## Como reportar
 

@@ -228,8 +228,9 @@ const currentBranchResult = spawnSync("git", ["branch", "--show-current"], {
   shell: false
 });
 const currentBranch = currentBranchResult.status === 0 ? currentBranchResult.stdout.trim() : "";
-const isV1Line = currentBranch === "v1" || currentBranch.startsWith("release/");
-const ancestryBase = process.env.VERIFY_BASE_REF || (isV1Line ? "origin/v1" : "origin/main");
+// main is the canonical line; v1 and release/* are kept only for historical validation.
+const isLegacyLine = currentBranch === "v1" || currentBranch.startsWith("release/");
+const ancestryBase = process.env.VERIFY_BASE_REF || (isLegacyLine ? "origin/v1" : "origin/main");
 runCheck(`HEAD is descendant of ${ancestryBase}`, () => {
   const mergeBase = spawnSync("git", ["merge-base", "--is-ancestor", ancestryBase, "HEAD"], {
     cwd: rootDir,

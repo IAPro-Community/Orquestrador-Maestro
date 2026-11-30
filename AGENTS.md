@@ -34,12 +34,13 @@ git diff -- .
 
 ## Política de integração e release
 
-A transição proposta para uma única branch `main` está em [BRANCH_RELEASE_TRANSITION.md](docs/architecture/BRANCH_RELEASE_TRANSITION.md). Enquanto não houver cutover autorizado, as regras vigentes abaixo permanecem válidas.
+O cutover para uma única branch `main` está em [BRANCH_RELEASE_TRANSITION.md](docs/architecture/BRANCH_RELEASE_TRANSITION.md) e está em execução: os workflows já exigem `main`, mas o merge `v1` → `main` e a publicação estável ainda precisam ser confirmados no remoto. As regras vigentes abaixo descrevem a política em vigor a partir da `1.2.0`.
 
-- A branch `v1` é a linha canônica do desenvolvimento e release 1.x. `main` permanece histórica; não mover trabalho de runtime entre ambas sem decisão explícita.
-- Mantenedores ou agentes explicitamente autorizados podem integrar diretamente em `v1`, com commits pequenos, testes relevantes e evidência no SHA. Não criar branches internas nem PRs sucessivos apenas para continuar a mesma tarefa.
-- Contribuições externas chegam por fork e pull request para `v1`, conforme [CONTRIBUTING.md](CONTRIBUTING.md).
+- A branch `main` é a linha canônica de desenvolvimento e publicação. Toda release nova nasce de `main` com SHA homologado, tag anotada imutável e autorização explícita.
+- A branch `v1` permanece como referência de compatibilidade da linha 1.x e está congelada para desenvolvimento e publicação. Não criar branch nova a partir dela nem promover código antigo a partir dela.
+- Mantenedores ou agentes explicitamente autorizados podem integrar diretamente em `main`, com commits pequenos, testes relevantes e evidência no SHA. Não criar branches internas nem PRs sucessivos apenas para continuar a mesma tarefa.
+- Contribuições externas chegam por fork e pull request para `main`, conforme [CONTRIBUTING.md](CONTRIBUTING.md).
 - Antes de integrar, sincronize com o estado atual da branch; não faça force push nem sobrescreva mudanças de terceiros.
 - Estar na branch não prova homologação: a admissão durável está implementada e coberta por E2E com provider shim, mas não homologada para providers reais. Não habilite autonomia por padrão nem trate o ACK como prova de execução.
-- A publicação npm depende de versionamento e gates próprios, não apenas de commits em `v1`.
+- A publicação npm depende de versionamento e gates próprios, não apenas de commits em `main`. Merge não é autorização de publicação.
 - Em `.github/workflows/`, use SHA completo de 40 caracteres em toda referência `uses:` e anote a versão correspondente. O GitHub rejeita refs de Actions por tag neste repositório; confirme SHA e versão no repositório oficial antes de editar.

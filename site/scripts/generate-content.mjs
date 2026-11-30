@@ -98,7 +98,7 @@ for (const relativePath of documentPaths) {
     title: titleFromMarkdown(markdown, path.basename(relativePath, '.md')),
     excerpt: stripMarkdown(markdown).slice(0, 260),
     searchText: stripMarkdown(markdown).slice(0, 12000),
-    sourceUrl: 'https://github.com/IAPro-Community/Orquestrador-Maestro/blob/v1/' + relativePath
+    sourceUrl: 'https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/' + relativePath
   };
   documents.push(doc);
   docsBySource.set(relativePath.replace(/\\/g, '/'), doc);
@@ -143,7 +143,7 @@ const skills = [...skillIds].sort((a, b) => a.localeCompare(b, 'en')).map((id) =
     chainRules: chain.rules || [],
     publicPath,
     publicSourceUrl: publicPath
-      ? 'https://github.com/IAPro-Community/Orquestrador-Maestro/blob/v1/' + publicPath
+      ? 'https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/' + publicPath
       : null,
     referenceSlug: referenceDoc?.slug || null,
     provenance: canonical.provenance || null,
@@ -167,7 +167,7 @@ for (const item of await fs.readdir(scenarioDir, { withFileTypes: true }).catch(
 const generatedAt = new Date().toISOString();
 const siteData = {
   generatedAt,
-  gitRef: process.env.GITHUB_SHA || 'v1',
+  gitRef: process.env.GITHUB_SHA || 'main',
   source: {
     repository: 'IAPro-Community/Orquestrador-Maestro',
     manifestVersion: manifest.version,

@@ -4,7 +4,7 @@
 
 ## Estado atual
 
-A versão publicada é [1.1.1](https://github.com/IAPro-Community/Orquestrador-Maestro/releases/tag/v1.1.1); a linha 1.x evolui na branch `v1`. A base inclui CLI, instalação multiplataforma, Skills, routing, memória e mecanismos de verificação. Recursos experimentais não devem ser apresentados como disponíveis para produção.
+A versão publicada é [1.2.0](https://github.com/IAPro-Community/Orquestrador-Maestro/releases/tag/v1.2.0); a linha 1.x evolui na branch `main`, e `v1` permanece como referência de compatibilidade. A base inclui CLI, instalação multiplataforma, Skills, routing, memória e mecanismos de verificação. Recursos experimentais não devem ser apresentados como disponíveis para produção.
 
 ## Prioridades abertas
 

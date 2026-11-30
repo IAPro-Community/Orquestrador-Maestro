@@ -6,18 +6,18 @@ O release segue um único contrato: a versão do `package.json`, do `package-loc
 
 ## Fluxo do mantenedor
 
-A migração planejada para publicação exclusiva pela `main` está documentada em [BRANCH_RELEASE_TRANSITION.md](architecture/BRANCH_RELEASE_TRANSITION.md). Ela ainda não está ativa: siga as regras vigentes abaixo até autorização e validação do cutover.
+O cutover para publicação exclusiva pela `main` está descrito em [BRANCH_RELEASE_TRANSITION.md](architecture/BRANCH_RELEASE_TRANSITION.md). A política já exige `main`: toda release nova nasce dela, e `v1` fica congelada como referência de compatibilidade da linha 1.x. Enquanto o merge `v1` → `main` não estiver confirmado no remoto, a `main` ainda não contém a linha 1.x.
 
 1. Atualize `package.json`, `package-lock.json`, os dois manifestos em `plugins/maestro-openai/`, os bootstraps e `docs/product/CAPABILITY_MATRIX.json`. Crie a seção correspondente no `CHANGELOG.md`.
-2. Rode `npm ci`, `npm run verify:pr`, `npm run validate` e `npm run skills:contract-audit:strict`. Para a linha V1, use `VERIFY_BASE_REF=origin/v1` no gate de ancestralidade.
-3. Para versões `1.x`, integre o candidato homologado em `v1`; a linha histórica `0.x` usa `main`. Alterar a versão ou fazer push não autoriza criar tags nem publicar. Verifique se os workflows manuais desta revisão já estão presentes na branch de publicação antes de alterar a versão.
+2. Rode `npm ci`, `npm run verify:pr`, `npm run validate` e `npm run skills:contract-audit:strict`. O gate de ancestralidade usa `origin/main`; para validar histórico da linha 1.x, use `VERIFY_BASE_REF=origin/v1`.
+3. Integre o candidato homologado em `main`. Alterar a versão ou fazer push não autoriza criar tags nem publicar. Verifique se os workflows manuais desta revisão já estão presentes na branch de publicação antes de alterar a versão.
 
-> **Release candidate:** a linha 1.2 começa em `1.2.0-rc.1`, publicada no dist-tag npm `next` e marcada como prerelease no GitHub (`latest` continua apontando a estável `1.1.1`). O gate de ancestralidade exige que o commit da tag já esteja em `origin/v1`; por isso a branch de RC precisa ser integrada em `v1` antes da tag. Um número de versão já publicado no npm não pode ser reutilizado: correções saem como `1.2.0-rc.3`.
+> **Release candidate:** a linha 1.2 começou em `1.2.0-rc.1` no dist-tag npm `next`, marcada como prerelease no GitHub. Ao promover a `1.2.0` estável em `latest`, o motor de publicação gradua o canal `next` para `1.2.0` somente se ele ainda apontar para uma RC da mesma versão; a versão `1.2.0-rc.4` continua publicada e imutável. O `orquestrador-maestro update` promove a instalação RC para a estável da mesma linha `major.minor`. O gate de ancestralidade exige que o commit da tag já esteja em `origin/main`. Um número de versão já publicado no npm não pode ser reutilizado: correções saem como `1.2.0-rc.3`.
 
 O script PowerShell local é exclusivamente validatório (inclusive RC):
 
 ```powershell
-.\scripts\release.ps1 -Version 1.2.0-rc.3
+.\scripts\release.ps1 -Version 1.2.0
 ```
 
 Os parâmetros legados `-CreateTag` e `-PushTag` são rejeitados. O script usa o gate canônico de manifestos, verifica o checkout limpo e interrompe em qualquer falha dos gates.
@@ -27,7 +27,7 @@ Os parâmetros legados `-CreateTag` e `-PushTag` são rejeitados. O script usa o
 A criação de tags e a publicação são duas operações independentes e manuais. Nenhum push ou tag aciona a publicação nesta revisão.
 
 1. Execute Tests e Security checks na branch de release oficial, para o SHA final exato. Runs de PR não certificam o commit da tag, porque podem testar um merge sintético. O gate exige branch, SHA e tentativa exatos, os treze jobs da matriz Tests e os dois de Security, além de suas etapas obrigatórias. Rejeita runs ausentes, pendentes, cancelados, falhos ou com etapas essenciais ignoradas.
-2. Dispare `Prepare authorized release tag` na branch `v1` (ou `main` na linha 0.x), informe `expected_sha` completo e confirme `confirm`. O workflow cria a tag anotada, mas não publica.
+2. Dispare `Prepare authorized release tag` na branch `main`, informe `expected_sha` completo e confirme `confirm`. O workflow cria a tag anotada, mas não publica.
 3. Dispare [Release](../.github/workflows/release.yml) nessa mesma branch, com `tag`, `expected_sha` e `confirm`. O checkout da tag precisa corresponder ao SHA aprovado e estar na ancestralidade da linha oficial. O environment `npm-release` continua necessário.
 
 Um rerun exige a mesma tag imutável e o mesmo SHA. Nenhum resultado de validação local é interpretado automaticamente como aprovação de CI hospedada.

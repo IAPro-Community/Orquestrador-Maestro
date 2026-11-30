@@ -1,0 +1,13 @@
+# Mantenedores com permissão de revisão neste repositório.
+# Handles verificados via GitHub API em 2026-11-29 (permissão admin/maintain/push).
+# A branch `main` é a linha canônica; `v1` está congelada como referência de compatibilidade.
+* @kivervinicius @FernandoBolzan
+
+# Caminhos de release e infraestrutura exigem revisão de um mantenedor.
+# Regras de branch e publicação também protegem esses arquivos no servidor.
+/.github/workflows/ @kivervinicius @FernandoBolzan
+/scripts/release.ps1 @kivervinicius @FernandoBolzan
+/scripts/homologate-release.sh @kivervinicius @FernandoBolzan
+/scripts/publish-validated-npm.sh @kivervinicius @FernandoBolzan
+/scripts/check-release-ci.js @kivervinicius @FernandoBolzan
+/scripts/check-release-version.js @kivervinicius @FernandoBolzan

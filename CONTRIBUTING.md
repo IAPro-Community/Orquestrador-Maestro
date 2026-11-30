@@ -17,18 +17,18 @@ Antes de investir numa alteração extensa, vale discutir o escopo em uma issue 
 
 Você vai precisar de Git, Node.js **20.19 ou superior** e npm. PowerShell é necessário para executar o conjunto completo de validações públicas; em Linux e macOS ele pode ser instalado como `pwsh`.
 
-Para colaborar externamente, faça um fork, clone **seu fork** e crie uma branch curta baseada em `v1`:
+Para colaborar externamente, faça um fork, clone **seu fork** e crie uma branch curta baseada em `main`:
 
 ```bash
-git clone --branch v1 https://github.com/SEU_USUARIO/Orquestrador-Maestro.git
+git clone --branch main https://github.com/SEU_USUARIO/Orquestrador-Maestro.git
 cd Orquestrador-Maestro
 npm ci
 git switch -c docs/minha-melhoria
 ```
 
-Abra um PR do fork para `IAPro-Community/Orquestrador-Maestro`, com destino à `v1`.
+Abra um PR do fork para `IAPro-Community/Orquestrador-Maestro`, com destino à `main`.
 
-**Manutenção autorizada:** pessoas com permissão de escrita e agentes explicitamente autorizados podem integrar diretamente na `v1`, seguindo a [política do repositório](AGENTS.md), verificações e evidências equivalentes. Não precisam criar branches internas para cada etapa.
+**Manutenção autorizada:** pessoas com permissão de escrita e agentes explicitamente autorizados podem integrar diretamente na `main`, seguindo a [política do repositório](AGENTS.md), verificações e evidências equivalentes. Não precisam criar branches internas para cada etapa.
 
 O [guia de instalação](docs/installation.md) é voltado a usuários do Maestro; contribuir com o código não exige executar uma instalação global na sua máquina.
 

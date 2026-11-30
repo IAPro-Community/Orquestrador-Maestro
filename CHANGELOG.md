@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.2.0 - 2026-11-29
+
+> Release estável. Publicada no canal npm `latest`, sucedendo `1.1.1`. A versão `1.2.0-rc.4` permanece publicada e imutável; ao promover a estável, o canal `next` é graduado para `1.2.0` porque ainda apontava para uma RC da mesma linha.
+
+### Linha canônica migrada para `main`
+
+- A branch `main` passa a ser a linha canônica de desenvolvimento e publicação; `v1` fica congelada como referência de compatibilidade da linha 1.x.
+- `auto-tag.yml` e `release.yml` exigem `main` para qualquer release novo. `pages.yml` publica somente a partir de `main`. `homologate-release.sh` valida a ancestralidade em `main`.
+- Documentação (README, `docs/installation.md`, `docs/release.md`, `docs/update-flow.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ROADMAP.md`, `AGENTS.md`) alinhada à política nova; o site aponta os links de origem para `main`.
+- `scripts/verify-pr.js` mantém `origin/main` como default de ancestralidade e reserva `origin/v1` para validação histórica de `v1`/`release/*`.
+
+### Benchmark nativo (integrado de `origin/v1`)
+
+- `benchmark-harness/src/cli/native-pair.ts` compara perfis históricos instalados no OpenCode CLI nativo.
+- O driver OpenCode atribui o usage a uma única invocação completa, evitando somar parciais de execuções distintas.
+- `scripts/audit-harness-instructions.js` reproduz as instruções nativas históricas a partir do git, com `tests/harness-instruction-audit.test.js` cobrindo a auditoria.
+
+### CLI, runtime e privacidade
+
+- O entrypoint `bin/orquestrador-maestro.js` deixa de concentrar toda a CLI: 3520 → 1378 linhas. Handlers em `cli/commands/{run,runs,project,ops,go,context}.js`, contexto compartilhado em `cli/shared-context.js`, com `dispatch` e `flushStream` no entrypoint.
+- `package.json` publica `cli/`; sem isso o pacote instalado falhava com `Cannot find module '../cli/shared-context'`.
+- `parseAgyUsage` é exportado como os demais parsers de provider.
+- `atomicWriteFile` cria o diretório de backup do harness com modo `0700`.
+- A redação POSIX do CLI do harness exige dois ou mais segmentos: `/goal` continua legível, caminhos de usuário são redigidos.
+- O validador público exclui `.homologation/`.
+
+### Correções de atualização
+
+- O `update` deixa de confundir a reescrita de placeholders do instalador (`{{USER_HOME}}`) com edição do usuário: o arquivo gerenciado passa a receber a versão nova do pacote. Antes, `verify --strict` falhava após `1.1.1 → 1.2.0` porque o `hooks.md` do núcleo permanecia desatualizado. Edições reais do usuário continuam preservadas.
+- Uma release candidate é promovida do canal `next` para `latest` pelo `update` quando a estável da mesma linha `major.minor` já está publicada. Isso complementa a graduação feita no momento da publicação (que move `next` para a estável quando ele ainda aponta para uma RC da mesma linha) e evita que uma RC fique presa a um canal que não avança. Canais `alpha`/`beta` nunca são promovidos e a promoção não cruza linhas de release.
+
+### Performance de harness
+
+- Retry corretivo delimitado no planner; saída rejeitada do provider nunca volta como instrução.
+- Sessões nativas do OpenCode com identidade de entrega e isolamento de fila; registro V2 só após resolver o SDK, com fallback V1 e JSONC preservado.
+- Permissões nativas preservadas e retenção de contexto reiniciada entre fronteiras.
+- Hooks de prompt de Claude e Gemini compartilham o roteamento local; rota nativa compacta exposta ao host.
+- Hidratação de projeto proporcional e remoção de leituras eager de catálogo dos espelhos nativos de skills.
+
+### Limites
+
+- Nenhum provider real é certificado por esta versão. macOS arm64, Windows amd64 e um segundo host continuam `NOT_TESTED`.
+- `route explain` falha com `skill banner-design must implement Skill Contract V2 natively`; o comportamento é idêntico no `origin/v1` puro e não foi introduzido por esta release.
+- O harness é opt-in e default OFF; habilitar uma flag não altera os contratos de admissão, aprovação ou reconciliação.
+
 ## 1.2.0-rc.4 - 2026-11-27
 
 > Release candidate. `1.2.0-rc.3` já está publicado no canal npm `next`; `latest` permanece em `1.1.1`.
