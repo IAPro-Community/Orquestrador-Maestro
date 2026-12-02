@@ -102,14 +102,25 @@ test("OpenCode V2 installer preserves existing plugins, detects JSONC and reject
   fs.mkdirSync(path.dirname(ocFile), { recursive: true });
   fs.writeFileSync(ocFile, JSON.stringify({ theme: "dark", plugins: ["/custom/user-plugin"] }), "utf8");
 
-  const ocRes = installHarnessAdapter("opencode", { home, packageRoot: repoRoot });
+  const packageRoot = makeHome(t);
+  const sdk = path.join(packageRoot, "tool-profiles", "opencode", "maestro-harness-v2", "node_modules", "@opencode", "plugin", "package.json");
+  const originalConfig = fs.readFileSync(ocFile, "utf8");
+  assert.throws(() => installHarnessAdapter("opencode", { home, packageRoot }), { code: "OPENCODE_SDK_INSTALL_REQUIRED" });
+  assert.equal(fs.readFileSync(ocFile, "utf8"), originalConfig);
+  assert.equal(listHarnessBackups("opencode", home).length, 0);
+  const dry = installHarnessAdapter("opencode", { home, packageRoot, dryRun: true });
+  assert.match(dry.note, /Portable instructions remain available/);
+  fs.mkdirSync(path.dirname(sdk), { recursive: true });
+  fs.writeFileSync(sdk, JSON.stringify({ name: "@opencode/plugin", version: "2.4.1" }));
+  const ocRes = installHarnessAdapter("opencode", { home, packageRoot });
   assert.equal(ocRes.action, "updated");
   const ocParsed = JSON.parse(fs.readFileSync(ocFile, "utf8"));
   assert.equal(ocParsed.theme, "dark");
   assert.equal(ocParsed.plugins.length, 2);
   assert.equal(ocParsed.plugins[0], "/custom/user-plugin");
 
-  const ocRemoved = removeHarnessAdapter("opencode", { home, packageRoot: repoRoot });
+  fs.rmSync(sdk);
+  const ocRemoved = removeHarnessAdapter("opencode", { home, packageRoot });
   assert.equal(ocRemoved.action, "removed");
   assert.deepEqual(JSON.parse(fs.readFileSync(ocFile, "utf8")).plugins, ["/custom/user-plugin"]);
 
