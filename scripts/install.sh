@@ -230,7 +230,7 @@ escape_sed_replacement() {
   # printf -v avoids command substitution stripping trailing newlines.
   local value="$1" output_name="$2" escaped="" char i
   for ((i=0; i<${#value}; i++)); do
-    char="value:i:1}"
+    char="${value:i:1}"
     case "$char" in
       '\'|'&'|'|'|$'\n') escaped="$escaped\\$char" ;;
       *) escaped="$escaped$char" ;;
