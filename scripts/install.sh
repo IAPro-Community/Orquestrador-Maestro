@@ -225,14 +225,31 @@ is_text_file() {
 }
 
 escape_sed_replacement() {
-  # Escape \, &, | and newlines for sed replacement with | delimiter.
-  printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g' -e ':a;N;$!ba;s/\n/\\n/g'
+  # BSD sed does not accept GNU's semicolon-delimited label syntax.
+  # Escape literal replacement characters in Bash (including newlines).
+  # printf -v avoids command substitution stripping trailing newlines.
+  local value="$1" output_name="$2" escaped="" char i
+  for ((i=0; i<${#value}; i++)); do
+    char="value:i:1}"
+    case "$char" in
+      '\'|'&'|'|'|$'\n') escaped="$escaped\\$char" ;;
+      *) escaped="$escaped$char" ;;
+    esac
+  done
+  printf -v "$output_name" '%s' "$escaped"
 }
+
+# These paths are resolved once before copying. Avoid four sed processes
+# per text file; only the actual placeholder substitution uses sed.
+escape_sed_replacement "$HOME_PATH" HOME_FOR_TEXT
+escape_sed_replacement "$USER_NAME" USER_FOR_TEXT
+escape_sed_replacement "$TARGET_ORQUESTRADOR" MAESTRO_FOR_TEXT
+escape_sed_replacement "~/$TARGET_ORQUESTRADOR_NAME" MAESTRO_TILDE_FOR_TEXT
 
 copy_with_placeholders() {
   local src="$1"
   local dest="$2"
-  local dest_dir home_for_text user_for_text full_name_for_text
+  local dest_dir
 
   dest_dir="$(dirname "$dest")"
   mkdir -p "$dest_dir"
@@ -242,17 +259,11 @@ copy_with_placeholders() {
     return
   fi
 
-  home_for_text="$(escape_sed_replacement "$HOME_PATH")"
-  user_for_text="$(escape_sed_replacement "$USER_NAME")"
-  maestro_for_text="$(escape_sed_replacement "$TARGET_ORQUESTRADOR")"
-  maestro_tilde_for_text="$(escape_sed_replacement "~/$TARGET_ORQUESTRADOR_NAME")"
-  full_name_for_text="$user_for_text"
-
-  sed -e "s|{{USER_HOME}}/\.orquestrador|$maestro_for_text|g" \
-    -e "s|{{USER_HOME}}|$home_for_text|g" \
-    -e "s|~/\.orquestrador|$maestro_tilde_for_text|g" \
-    -e "s|{{USER_NAME}}|$user_for_text|g" \
-    -e "s|{{USER_FULL_NAME}}|$full_name_for_text|g" \
+  sed -e "s|{{USER_HOME}}/\.orquestrador|$MAESTRO_FOR_TEXT|g" \
+    -e "s|{{USER_HOME}}|$HOME_FOR_TEXT|g" \
+    -e "s|~/\.orquestrador|$MAESTRO_TILDE_FOR_TEXT|g" \
+    -e "s|{{USER_NAME}}|$USER_FOR_TEXT|g" \
+    -e "s|{{USER_FULL_NAME}}|$USER_FOR_TEXT|g" \
     "$src" > "$dest"
 }
 
