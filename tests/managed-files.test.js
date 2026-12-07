@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { prune, snapshot, safeDestination, preserveUserFiles, inspectManagedFiles } = require("../scripts/managed-files");
+const { prune, snapshot, safeDestination, preserveUserFiles, inspectManagedFiles, refreshInstalledOverrides, userOverridePaths, main } = require("../scripts/managed-files");
 
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-managed-")));
@@ -334,4 +334,74 @@ test("staged upgrade still preserves a managed file the user edited after instal
     "read /home/user/.orquestrador/rules.md\nmy customization\n",
   );
   assert.ok(report.preservedUserFiles.includes("hooks.md"));
+});
+
+// Runs one update the way the installer does: render the new package into a
+// staging tree, preserve the user's files from the live tree, swap, snapshot.
+function stagedUpdate(root, source, target, render, round) {
+  const staged = path.join(root, `staged-${round}`);
+  const artifacts = path.join(root, `backup-${round}`, "update-artifacts");
+  fs.mkdirSync(staged);
+  for (const [rel, contents] of Object.entries(render)) write(staged, rel, contents);
+  const report = preserveUserFiles(target, staged, artifacts, { stagedPackagePathsWin: true });
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.renameSync(staged, target);
+  main(["snapshot", source, target, artifacts]);
+  return report;
+}
+
+test("a customized managed file survives consecutive updates with no change in between (#103)", () => {
+  const { root, source, target } = fixture();
+  const rendered = "read /home/user/.orquestrador/rules.md\n";
+  write(source, "rules.md", "read {{USER_HOME}}/.orquestrador/rules.md\n");
+  write(target, "rules.md", rendered);
+  snapshot(source, target);
+
+  const customized = `${rendered}\n## Nota minha\n\nLinha de teste adicionada a mao.\n`;
+  write(target, "rules.md", customized);
+
+  for (const round of [1, 2, 3]) {
+    const report = stagedUpdate(root, source, target, { "rules.md": rendered }, round);
+    assert.equal(fs.readFileSync(path.join(target, "rules.md"), "utf8"), customized, `update ${round} must keep the customization`);
+    assert.deepEqual(report.preservedManagedOverrides.map((entry) => entry.path), ["rules.md"], `update ${round} must report what it kept`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, "MANAGED_FILES.json"), "utf8"));
+  assert.equal(manifest.overrides["rules.md"].userOverride, true);
+  assert.deepEqual(inspectManagedFiles(target).customizations, ["rules.md"]);
+});
+
+test("a placeholder-only override is still replaced by the new package file after a kept customization elsewhere", () => {
+  const { root, source, target } = fixture();
+  write(source, "rules.md", "rules {{USER_HOME}}\n");
+  write(source, "hooks.md", "hooks {{USER_HOME}}\n");
+  write(target, "rules.md", "rules /home/user\n");
+  write(target, "hooks.md", "hooks /home/user\n");
+  snapshot(source, target);
+  write(target, "rules.md", "rules /home/user\nmine\n");
+
+  stagedUpdate(root, source, target, { "rules.md": "rules /home/user\n", "hooks.md": "hooks /home/user\n" }, 1);
+  write(source, "hooks.md", "hooks {{USER_HOME}}\nnew contract\n");
+  stagedUpdate(root, source, target, { "rules.md": "rules /home/user\n", "hooks.md": "hooks /home/user\nnew contract\n" }, 2);
+
+  assert.equal(fs.readFileSync(path.join(target, "rules.md"), "utf8"), "rules /home/user\nmine\n");
+  assert.equal(fs.readFileSync(path.join(target, "hooks.md"), "utf8"), "hooks /home/user\nnew contract\n");
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, "MANAGED_FILES.json"), "utf8"));
+  assert.equal(manifest.overrides["hooks.md"].userOverride, undefined);
+});
+
+test("rollback keeps the user-override mark for the customizations it preserved", () => {
+  const { root, source, target } = fixture();
+  const stage = path.join(root, "rollback-stage");
+  write(source, "rules.md", "upstream\n");
+  write(target, "rules.md", "upstream\n");
+  snapshot(source, target);
+  fs.cpSync(target, stage, { recursive: true });
+  write(target, "rules.md", "upstream\nmine\n");
+
+  const report = preserveUserFiles(target, stage, path.join(root, "rollback-artifacts"));
+  refreshInstalledOverrides(stage, userOverridePaths(report));
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(stage, "MANAGED_FILES.json"), "utf8"));
+  assert.equal(fs.readFileSync(path.join(stage, "rules.md"), "utf8"), "upstream\nmine\n");
+  assert.equal(manifest.overrides["rules.md"].userOverride, true);
 });
