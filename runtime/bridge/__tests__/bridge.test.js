@@ -17,6 +17,7 @@ test("bridge v1 initializes over the stable stdio contract", async () => {
   assert.equal(response.id, 1);
   assert.equal(response.result.protocolVersion, PROTOCOL_VERSION);
   assert.equal(response.result.serverInfo.name, "maestro-bridge");
+  assert.equal(response.result.serverInfo.version, require("../../../package.json").version);
 });
 
 test("bridge exposes bounded canonical context with provenance and no secrets", async () => {
