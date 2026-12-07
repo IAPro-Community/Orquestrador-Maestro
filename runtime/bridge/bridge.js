@@ -16,6 +16,9 @@ const { samePhysicalPath } = require("../runs/workspace-authority");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 
 const PROTOCOL_VERSION = 1;
+// Package version, so a host can show the installed Maestro instead of the
+// bridge contract label and compare it with the published release.
+const SERVER_VERSION = require("../../package.json").version;
 const JSON_RPC_VERSION = "2.0";
 const ERROR_CODES = Object.freeze({
   parse: -32700,
@@ -181,7 +184,7 @@ function initialize(params, protocolVersion, capabilities = {}) {
 
   return Object.freeze({
     protocolVersion,
-    serverInfo: Object.freeze({ name: "maestro-bridge" }),
+    serverInfo: Object.freeze({ name: "maestro-bridge", version: SERVER_VERSION }),
     capabilities: Object.freeze({
       subscriptions: false, approvals: false, contextBrief: true, projectContext: true,
       plansValidate: true,
