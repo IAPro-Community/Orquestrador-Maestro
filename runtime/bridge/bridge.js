@@ -13,6 +13,7 @@ const { createRunObserver } = require("./run-observation");
 const { createSubmissionStatusReader } = require("./submission-status");
 const { submitExecutablePlan } = require("../runs/executable-submission");
 const { samePhysicalPath } = require("../runs/workspace-authority");
+const { prepareWorkspaceTurn } = require("../integrations/harness/workspace-turn");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 
 const PROTOCOL_VERSION = 1;
@@ -71,6 +72,7 @@ function createBridge(options = {}) {
     }),
     "project.inspect": (params) => inspectProject(params, projectRoot, services.projectInspector),
     "project.context": (params) => projectContext(params, projectRoot, services.projectInspector),
+    "workspace.turn.prepare": (params) => prepareScopedWorkspaceTurn(params, projectRoot),
     "plans.validate": (params) => validatePlanPreview(params, projectRoot),
     "project.compose": (params) => composer.compose(params),
     "plans.routePreview": (params) => router.preview(params),
@@ -184,7 +186,7 @@ function initialize(params, protocolVersion, capabilities = {}) {
     serverInfo: Object.freeze({ name: "maestro-bridge" }),
     capabilities: Object.freeze({
       subscriptions: false, approvals: false, contextBrief: true, projectContext: true,
-      plansValidate: true,
+      plansValidate: true, workspaceTurnPrepare: true,
       projectCompose: capabilities.projectCompose === true,
       plansRoutePreview: capabilities.plansRoutePreview === true,
       runsObserve: capabilities.runsObserve === true,
@@ -195,6 +197,24 @@ function initialize(params, protocolVersion, capabilities = {}) {
       memory: memoryCapabilities({ writeEnabled: capabilities.memoryWriteEnabled === true })
     })
   });
+}
+
+// Only the Bridge's trusted local workspace may be inspected. No model call,
+ // dispatch, approval or continuation is implied by preparation.
+function prepareScopedWorkspaceTurn(params, projectRoot) {
+  let scoped = false;
+  try {
+    scoped = typeof params.cwd === "string" && path.isAbsolute(params.cwd) && samePhysicalPath(params.cwd, projectRoot);
+  } catch { /* fail closed */ }
+  if (!scoped) throw invalidParams("workspace turn must match the Bridge project root");
+  try {
+    return prepareWorkspaceTurn({ ...params, cwd: projectRoot });
+  } catch (error) {
+    if (["INVALID_WORKSPACE_TURN", "INVALID_WORKSPACE_DIRECTORY"].includes(error.code)) {
+      throw invalidParams("invalid workspace turn request");
+    }
+    throw error;
+  }
 }
 
 // The Bridge exposes the *existing* canonical Maestro context builder. It
