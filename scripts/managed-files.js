@@ -246,8 +246,12 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null, optio
       // recorded installedSha256 identifies that case: the file still matches
       // what the installer wrote, so it is not a user override and the new
       // package version must win. A different hash means the user edited it.
-      const recordedInstalledHash = manifest?.version === 3
-        ? manifest.overrides?.[rel]?.installedSha256
+      // An override recorded as userOverride holds bytes this pass kept for
+      // the user on an earlier update. Matching it means the user still has
+      // that customization, so it must be kept again, not replaced.
+      const recordedOverride = manifest?.version === 3 ? manifest.overrides?.[rel] : null;
+      const recordedInstalledHash = recordedOverride && recordedOverride.userOverride !== true
+        ? recordedOverride.installedSha256
         : null;
       const unchangedFromInstalledOverride = Boolean(
         recordedInstalledHash && oldFileHash === recordedInstalledHash
@@ -363,7 +367,26 @@ function preserveUserFiles(oldRoot, stagedRoot, artifactsDirectory = null, optio
   return report;
 }
 
-function snapshot(source, target) {
+// Paths whose installed bytes are user content kept by preserveUserFiles.
+// installedSha256 alone cannot tell them from an installer placeholder rewrite,
+// and treating a kept customization as installer output would replace it with
+// the package file on the following update.
+function userOverridePaths(report) {
+  const entries = Array.isArray(report?.preservedManagedOverrides) ? report.preservedManagedOverrides : [];
+  return new Set(entries.map((entry) => entry?.path).filter((rel) => typeof rel === "string"));
+}
+
+function readUpdateReport(artifactsDirectory) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(artifactsDirectory, "update-report.json"), "utf8"));
+  } catch { return null; }
+}
+
+function overrideEntry(sourceSha256, installedSha256, userOverride) {
+  return userOverride ? { sourceSha256, installedSha256, userOverride: true } : { sourceSha256, installedSha256 };
+}
+
+function snapshot(source, target, userOverrides = new Set()) {
   const files = Object.create(null);
   const overrides = Object.create(null);
   for (const rel of sourceFiles(source)) {
@@ -374,7 +397,7 @@ function snapshot(source, target) {
     const installedDigest = sha256(installedFile);
     const bytes = fs.statSync(sourceFile).size;
     files[rel] = { sourceSha256: sourceDigest, bytes };
-    if (sourceDigest !== installedDigest) overrides[rel] = { sourceSha256: sourceDigest, installedSha256: installedDigest };
+    if (sourceDigest !== installedDigest) overrides[rel] = overrideEntry(sourceDigest, installedDigest, userOverrides.has(rel));
   }
   const manifestPath = path.join(target, MANIFEST);
   const temporary = `${manifestPath}.${process.pid}.tmp`;
@@ -431,7 +454,7 @@ function inspectManagedFiles(root) {
   return { version: manifest.version, supported: true, missing: missing.sort(), modified: modified.sort(), customizations: customizations.sort() };
 }
 
-function refreshInstalledOverrides(root) {
+function refreshInstalledOverrides(root, userOverrides = new Set()) {
   const manifest = readManifest(root);
   if (!manifest || manifest.version < 2) return false;
   const files = Object.create(null);
@@ -444,7 +467,7 @@ function refreshInstalledOverrides(root) {
     files[rel] = { sourceSha256, bytes: metadata.bytes ?? (info && info.isFile() ? info.size : 0) };
     if (!info || !info.isFile()) continue;
     const installedSha256 = sha256(file);
-    if (installedSha256 !== sourceSha256) overrides[rel] = { sourceSha256, installedSha256 };
+    if (installedSha256 !== sourceSha256) overrides[rel] = overrideEntry(sourceSha256, installedSha256, userOverrides.has(rel));
   }
   const target = path.join(root, MANIFEST);
   const targetInfo = lstatOrNull(target);
@@ -494,7 +517,10 @@ function main(argv) {
     console.log(`Removed unchanged managed files: ${removed}`);
     return 0;
   }
-  const managedCount = snapshot(source, target);
+  // The optional artifacts directory is the one the preserve step wrote its
+  // update report to; its kept customizations are recorded as user overrides.
+  const report = artifactsArg ? readUpdateReport(path.resolve(artifactsArg)) : null;
+  const managedCount = snapshot(source, target, userOverridePaths(report));
   console.log(`Recorded source-owned files: ${managedCount}`);
   return 0;
 }
@@ -509,4 +535,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { sourceFiles, safeDestination, safeDirectoryDestination, prune, snapshot, preserveUserFiles, inspectManagedFiles, refreshInstalledOverrides, main };
+module.exports = { sourceFiles, safeDestination, safeDirectoryDestination, prune, snapshot, preserveUserFiles, inspectManagedFiles, refreshInstalledOverrides, userOverridePaths, main };

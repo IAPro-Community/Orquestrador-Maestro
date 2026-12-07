@@ -969,7 +969,7 @@ if (Test-Path -LiteralPath $discoveryScript) {
 # Snapshot after every installer-generated core update (skill libraries and
 # discovery included) so strict verification recognizes shipped overrides.
 if (Get-Command node -ErrorAction SilentlyContinue) {
-  & node (Join-Path $RepoRoot "scripts/managed-files.js") snapshot $SourceOrquestrador $TargetOrquestrador
+  & node (Join-Path $RepoRoot "scripts/managed-files.js") snapshot $SourceOrquestrador $TargetOrquestrador (Join-Path $BackupDir "update-artifacts")
   if ($LASTEXITCODE -ne 0) { throw "Managed-file snapshot failed." }
 }
 
