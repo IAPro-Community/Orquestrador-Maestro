@@ -93,6 +93,7 @@ function harnessHelpText() {
     "  orquestrador-maestro harness rollback <claude|gemini|opencode> [--home-path PATH] [--to STAMP]",
     "  orquestrador-maestro harness doctor [--home-path PATH] [--json]",
     "  orquestrador-maestro harness --render|--merge|--remove claude|gemini",
+    "  orquestrador-maestro harness --prepare-turn (JSON via stdin; advisory only)",
     "  orquestrador-maestro harness --preview-review|--verify-review [APPROVAL_DIGEST] (JSON via stdin)"
   ].join("\n") + "\n";
 }
@@ -157,6 +158,12 @@ async function main(args, input, output) {
       ? installer.removeHarnessAdapter(target, { home, packageRoot, dryRun })
       : installer.installHarnessAdapter(target, { home, packageRoot, dryRun });
     output.write(JSON.stringify(res, null, 2) + "\n");
+    return 0;
+  }
+  if (action === "--prepare-turn") {
+    if (args.length !== 1) throw new Error("INVALID_WORKSPACE_TURN_ARGUMENTS");
+    const { prepareWorkspaceTurn } = require("../runtime/integrations/harness/workspace-turn");
+    output.write(JSON.stringify(prepareWorkspaceTurn(await readInput(input))) + "\n");
     return 0;
   }
   if (action === "--preview-review" || action === "--verify-review") {
