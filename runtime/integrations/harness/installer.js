@@ -190,19 +190,21 @@ function applyHarnessChange(host, {
   const unchangedOnRemove = remove && !existed;
   const changed = !alreadyMatching && !unchangedOnRemove;
 
+  let sdkNote = null;
+  if (host === "opencode" && !remove) {
+    const sdkPkg = path.join(packageRoot, "tool-profiles", "opencode", "maestro-harness-v2", "node_modules", "@opencode", "plugin", "package.json");
+    if (!fs.existsSync(sdkPkg)) {
+      sdkNote = "Install the pinned @opencode/plugin dependency in tool-profiles/opencode/maestro-harness-v2 (npm install --ignore-scripts) before enabling OpenCode V2 runtime loading. Portable instructions remain available.";
+      if (!dryRun && changed) throw makeError("OPENCODE_SDK_INSTALL_REQUIRED", sdkNote);
+    }
+  }
+
   let backup = null;
   if (changed && !dryRun) {
     backup = writeBackup(resolvedHome, host, targetPath, existed, raw);
     atomicWriteFile(targetPath, nextText);
   }
 
-  let sdkNote = null;
-  if (host === "opencode" && !remove) {
-    const sdkPkg = path.join(packageRoot, "tool-profiles", "opencode", "maestro-harness-v2", "node_modules", "@opencode", "plugin", "package.json");
-    if (!fs.existsSync(sdkPkg)) {
-      sdkNote = "Install @opencode/plugin in tool-profiles/opencode/maestro-harness-v2 (`npm install --ignore-scripts`) before enabling OpenCode V2 runtime loading.";
-    }
-  }
 
   return Object.freeze({
     schemaVersion: 1,
@@ -327,6 +329,10 @@ function installDetectedHarnesses({
     try {
       results.push({ skipped: false, ...installHarnessAdapter(host, { home, packageRoot, dryRun }) });
     } catch (err) {
+      if (err.code === "OPENCODE_SDK_INSTALL_REQUIRED") {
+        results.push({ host, skipped: true, reason: "opencode-sdk-install-required", note: err.message });
+        continue;
+      }
       results.push({ host, skipped: false, error: err.message, code: err.code || "INSTALL_ERROR" });
     }
   }

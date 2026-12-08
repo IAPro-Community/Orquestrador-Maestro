@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2-rc.1 - 2026-12-02
+
+> Release candidate sobre 1.2.1, focada na eficiência dos harnesses e na correção de instalação. Não certifica economia real de tokens nem Goal overnight.
+
+- Instalador Bash: substituição de placeholders compatível com BSD sed (macOS) e GNU sed, sem executar quatro processos sed auxiliares a cada arquivo (#94). Preserva caracteres especiais e calcula escapes uma vez.
+- OpenCode V2: não registra um plugin cuja dependência SDK ainda não está disponível. Mantém fallback textual, configurações do usuário e diagnóstico acionável; remoção e dry-run continuam disponíveis.
+- Mantém as otimizações e o benchmark histórico já incluídos na 1.2.0/1.2.1: contrato compacto, roteamento local, medição por invocação, auditoria de bytes e comparação de perfis nativos. Os testes de regressão verificam esses contratos; comparações reais exigem contas autorizadas e evidências pareadas.
+- Homologação desta RC: pendente até aprovação da CI do SHA correspondente. Não herda certificação de providers de outra versão.
+
 ## 1.2.1 - 2026-11-30
 
 > Patch release sobre `1.2.0`. Corrige dois defeitos encontrados na homologação
