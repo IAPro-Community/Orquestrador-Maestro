@@ -1,0 +1,36 @@
+{
+  "pasta": "assets",
+  "provedor": "google",
+  "preco": null,
+  "moeda": "US$",
+  "teto": null,
+  "paralelo": 3,
+  "imagens": [
+    {
+      "id": "principal",
+      "pedido": "[PREENCHER] pedido da imagem principal (veja references/prompts.md)",
+      "formato": "3:4",
+      "resolucao": "2K",
+      "fundo": "transparente",
+      "base": ["referencias/foto-real.jpg"],
+      "esforco": "alto"
+    },
+    {
+      "id": "versao-b",
+      "pedido": "[PREENCHER] mesma tomada, outra versão",
+      "formato": "3:4",
+      "resolucao": "2K",
+      "fundo": "transparente",
+      "base": ["principal.png", "referencias/foto-real-b.jpg"],
+      "esforco": "alto"
+    },
+    {
+      "id": "ambiente",
+      "pedido": "[PREENCHER] cena com fundo",
+      "formato": "16:9",
+      "resolucao": "2K",
+      "fundo": "opaco",
+      "esforco": "medio"
+    }
+  ]
+}
