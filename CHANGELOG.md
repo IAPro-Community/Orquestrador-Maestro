@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased - 2026-12-16
+## 1.3.1 - 2026-12-16
 
 - Instalador Bash: substituição de placeholders compatível com BSD sed (macOS) e GNU sed, sem executar quatro processos sed auxiliares a cada arquivo (#94). Preserva caracteres especiais e calcula escapes uma vez.
 - OpenCode V2: não registra um plugin cuja dependência SDK ainda não está disponível. Se o SDK local não estiver instalado, a instalação é recusada antes de escrever qualquer arquivo e o instalador registra o host como ignorado com diagnóstico acionável; remoção e dry-run continuam disponíveis (#82).
