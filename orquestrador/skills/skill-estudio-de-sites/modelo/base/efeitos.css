@@ -1,0 +1,38 @@
+/* Estúdio de Sites — estilos dos efeitos de efeitos.js. Sem JavaScript nada aqui esconde conteúdo. */
+
+/* caixa com a foto e, por cima dela, o canvas do flipbook ou o vídeo/canvas do giro */
+.sobre-foto { position: relative; }
+.sobre-foto > canvas,
+.sobre-foto > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: inherit; pointer-events: none; }
+/* o canvas do flipbook só aparece depois de desenhar o 1º quadro (igual à foto): não pisca */
+.sobre-foto > canvas[data-flipbook] { opacity: 0; }
+.sobre-foto > canvas[data-flipbook].desenhado { opacity: 1; }
+/* enquanto o objeto gira, a foto parada some (senão ela aparece atrás do giro) */
+[data-giro].girando > img { visibility: hidden !important; }
+
+/* paralaxe: usa a propriedade translate, que soma com o transform que o elemento já tiver */
+[data-paralaxe] { --mx: 0; --my: 0; }
+.efeitos [data-prof] {
+  translate: calc(var(--mx, 0) * var(--d, 12) * 1px) calc(var(--my, 0) * var(--d, 12) * 1px);
+  transition: translate .5s cubic-bezier(.2, .8, .2, 1);
+  filter: blur(var(--desfoque, 0px));
+}
+/* sombra na parede: acompanha o recorte do objeto e anda só 1/4 do que ele anda (a luz está longe).
+   --sx / --sy = deslocamento da sombra em repouso (o lado oposto à luz). */
+[data-sombra], .efeitos [data-sombra] {
+  filter: blur(var(--desfoque, 0px))
+    drop-shadow(calc(var(--sx, 22px) - var(--mx, 0) * var(--d, 12) * .75px) calc(var(--sy, 26px) - var(--my, 0) * var(--d, 12) * .75px) var(--s-borrao, 14px) var(--s-cor, rgba(0, 0, 0, .28)));
+}
+
+/* palavra com cobertura que escorre: sem JavaScript a cobertura já vem inteira */
+.escorre { position: relative; display: inline-block; }
+.escorre > img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.escorre.escorrendo > img { clip-path: inset(0 0 calc((1 - var(--p, 0)) * 100%) 0); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sobre-foto > canvas[data-flipbook] { display: none; }
+  [data-prof] { translate: none; transition: none; }
+}
+@media (max-width: 760px) {
+  .efeitos [data-prof] { translate: none; }
+}

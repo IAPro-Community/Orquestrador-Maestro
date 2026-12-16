@@ -1422,6 +1422,40 @@
       "priority": 0,
       "deprecated": true,
       "redirect": "code-review"
+    },
+    "skill-estudio-de-sites": {
+      "description": "Use para criar um site a partir de uma descrição, melhorar um site que já existe ou recriar um site existente, de qualquer tipo (produto, negócio local, serviço, SaaS, portfólio, institucional, evento, loja), com direção própria para cada um, imagens e efeitos gerados por IA a partir de material real, custo combinado antes e verificação por capturas no computador e no celular.",
+      "triggers": [
+        "criar site",
+        "criar um site",
+        "fazer um site",
+        "novo site",
+        "site do zero",
+        "melhorar site",
+        "melhorar meu site",
+        "melhorar o site",
+        "recriar site",
+        "refazer site",
+        "refazer o site",
+        "site de produto",
+        "site para negócio",
+        "site para negocio",
+        "site institucional",
+        "site de portfólio",
+        "site de portfolio",
+        "site para evento",
+        "estúdio de sites",
+        "estudio de sites",
+        "build a website",
+        "create a website",
+        "rebuild website",
+        "improve website"
+      ],
+      "canonicalPath": "{{USER_HOME}}/.orquestrador/skills/skill-estudio-de-sites/SKILL.md",
+      "codexPath": "{{USER_HOME}}/.codex/skills/skill-estudio-de-sites/SKILL.md",
+      "cost": "medium",
+      "safety": "task-specific-guardrails",
+      "priority": 0
     }
   },
   "riskClasses": {

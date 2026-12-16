@@ -5492,6 +5492,120 @@
       "costProfile": {
         "context": "low"
       }
+    },
+    "skill-estudio-de-sites": {
+      "description": "Use para criar um site a partir de uma descrição, melhorar um site que já existe ou recriar um site existente, de qualquer tipo (produto, negócio local, serviço, SaaS, portfólio, institucional, evento, loja), com direção própria para cada um, imagens e efeitos gerados por IA a partir de material real, custo combinado antes e verificação por capturas no computador e no celular.",
+      "category": "frontend",
+      "risk": "medium",
+      "source": "maestro-original",
+      "mirrorEverywhere": false,
+      "aliases": [
+        "estúdio de sites",
+        "estudio de sites",
+        "criar site",
+        "recriar site",
+        "melhorar site",
+        "refazer site",
+        "site de produto"
+      ],
+      "schemaVersion": 2,
+      "contractVersion": "1.0.0",
+      "origin": "maestro-domain",
+      "maturity": "experimental",
+      "capabilities": [
+        "frontend",
+        "browser-automation"
+      ],
+      "routing": {
+        "useWhen": [
+          "criar site",
+          "criar um site",
+          "fazer um site",
+          "novo site",
+          "site do zero",
+          "melhorar site",
+          "melhorar meu site",
+          "melhorar o site",
+          "recriar site",
+          "refazer site",
+          "refazer o site",
+          "site de produto",
+          "site para negócio",
+          "site para negocio",
+          "site institucional",
+          "site de portfólio",
+          "site de portfolio",
+          "site para evento",
+          "estúdio de sites",
+          "estudio de sites",
+          "build a website",
+          "create a website",
+          "rebuild website",
+          "improve website"
+        ],
+        "doNotUseWhen": [
+          "Dashboard, backoffice ou UI de produto; use skill-frontend-excellence.",
+          "Cópia fiel de uma única página por URL; use skill-web-clone.",
+          "Aplicação com login, banco de dados ou pagamento; use skill-saas-factory.",
+          "Ajuste pequeno de componente sem refazer a página; use skill-impeccable."
+        ]
+      },
+      "context": {
+        "required": [],
+        "useful": [
+          "target-ui",
+          "visual-reference",
+          "related-code"
+        ],
+        "avoid": [
+          "unrelated-domains"
+        ]
+      },
+      "outputs": [
+        "verified-result"
+      ],
+      "verification": {
+        "level": "standard",
+        "requirements": [
+          "Site percorrido com scripts/verificar.mjs no computador e no celular, com RELATORIO.md sem falhas ou com as falhas declaradas.",
+          "Custo de geração de imagens aceito antes e registrado em custos.json quando houver geração."
+        ]
+      },
+      "costProfile": {
+        "context": "medium"
+      },
+      "tags": [
+        "frontend",
+        "estudio",
+        "de",
+        "sites"
+      ],
+      "routerSummary": "Use para criar um site a partir de uma descrição, melhorar um site que já existe ou recriar um site existente, de qualquer tipo (produto, negócio local, serviço, SaaS, portfólio, institucional, evento, loja), com direção própria para cada um, imagens e efeitos gerados por IA a partir de material real, custo combinado antes e verificação por capturas no computador e no celular.",
+      "documentation": {
+        "bestFor": [
+          "Criar, melhorar ou recriar sites de qualquer tipo com direção própria, imagens geradas a partir de material real e verificação por capturas."
+        ],
+        "examples": [
+          "Use para criar um site a partir de uma descrição do negócio.",
+          "Use para melhorar um site existente medindo antes e depois.",
+          "Use para recriar um site aproveitando o conteúdo real."
+        ],
+        "prerequisites": [
+          "Node 20+, Chrome ou Chromium, playwright-core e sharp na pasta do site para a verificação.",
+          "Chave de API de imagem no ambiente e teto de gasto aceito quando houver geração de imagens."
+        ]
+      },
+      "provenance": {
+        "evidence": [
+          "orquestrador/skills/skill-estudio-de-sites/SKILL.md"
+        ],
+        "steward": "orquestrador-maintainers",
+        "reviewedAt": "2026-12-13",
+        "upstream": "maestro-original",
+        "version": "bundled",
+        "license": "repository-license",
+        "notes": "Skill escrita para o Orquestrador Maestro. Geração de imagem com chave real, Safari e Windows não testados."
+      }
     }
   }
 }

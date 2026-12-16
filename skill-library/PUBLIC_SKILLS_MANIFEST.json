@@ -8,8 +8,8 @@
     "community"
   ],
   "counts": {
-    "sourceSkillFiles": 187,
-    "uniqueSkills": 81,
+    "sourceSkillFiles": 188,
+    "uniqueSkills": 82,
     "shadowedDuplicates": 106,
     "conflictingIds": 0
   },
@@ -269,6 +269,14 @@
       "source": "maestro",
       "relativePath": "orquestrador/skills/skill-engineering-quality",
       "contentHash": "a992a5ddcadd5f791bcb0f0f5bf591e306302c09efb9e888a679d9ee9c90f2e1"
+    },
+    {
+      "id": "skill-estudio-de-sites",
+      "name": "skill-estudio-de-sites",
+      "description": "Use para criar um site a partir de uma descrição, melhorar um site que já existe ou recriar um site existente, de qualquer tipo (produto, negócio local, serviço, SaaS, portfólio, institucional, evento, loja), com direção própria para cada um, imagens e efeitos gerados por IA a partir de material real, custo combinado antes e verificação por capturas no computador e no celular.",
+      "source": "maestro",
+      "relativePath": "orquestrador/skills/skill-estudio-de-sites",
+      "contentHash": "1f2bf70c682c8ffb9211ac9227d49d9b76668371507e654848821354391f8df0"
     },
     {
       "id": "skill-evolution-api",

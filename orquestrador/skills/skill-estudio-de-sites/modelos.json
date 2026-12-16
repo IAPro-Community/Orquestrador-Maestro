@@ -1,0 +1,50 @@
+{
+  "_leia": "Registro dos modelos de imagem que gerar-imagens.mjs sabe chamar. Ids, formatos e preços mudam com frequência: antes da primeira geração de um projeto, confira a documentação oficial, corrija este arquivo e preencha conferidoEm. O script não presume preço: sem \"preco\" no plano, ele só conta as imagens.",
+  "padrao": "google",
+  "provedores": {
+    "google": {
+      "nome": "Nano Banana 3 (Google AI Studio)",
+      "formato": "google-interactions",
+      "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+      "modelo": "gemini-nano-banana-3",
+      "revisao": "2026-05-20",
+      "chaves": [
+        "AI_STUDIO_API_KEY",
+        "GEMINI_API_KEY"
+      ],
+      "ondePegarChave": "aistudio.google.com → Get API key",
+      "documentacao": "https://ai.google.dev/gemini-api/docs",
+      "fundoTransparente": true,
+      "conferidoEm": null,
+      "situacao": "Não testado com chave real por esta skill. Confira o id do modelo, o endereço e a revisão da API na documentação e gere uma imagem de teste."
+    },
+    "openai": {
+      "nome": "GPT Image (OpenAI)",
+      "formato": "openai-images",
+      "url": "https://api.openai.com/v1",
+      "modelo": "gpt-image-2.5-flare",
+      "chaves": [
+        "OPENAI_API_KEY"
+      ],
+      "ondePegarChave": "platform.openai.com → API keys",
+      "documentacao": "https://developers.openai.com/api/docs/api-reference/images",
+      "fundoTransparente": true,
+      "tamanhos": {
+        "1:1": "1024x1024",
+        "3:4": "1024x1536",
+        "2:3": "1024x1536",
+        "9:16": "1024x1536",
+        "4:3": "1536x1024",
+        "3:2": "1536x1024",
+        "16:9": "1536x1024"
+      },
+      "qualidade": {
+        "baixo": "low",
+        "medio": "medium",
+        "alto": "high"
+      },
+      "conferidoEm": null,
+      "situacao": "Não testado com chave real por esta skill. O id do modelo com fundo transparente mudou mais de uma vez em 2026: confira a lista atual e gere uma imagem de teste."
+    }
+  }
+}

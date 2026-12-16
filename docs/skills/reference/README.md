@@ -1,7 +1,7 @@
 <!-- GENERATED FILE: scripts/skill-catalog.js; DO NOT EDIT. -->
 # Referência de skills
 
-Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../../orquestrador/SKILLS_MANIFEST.json). Total: 58.
+Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../../orquestrador/SKILLS_MANIFEST.json). Total: 59.
 
 ## Por objetivo
 
@@ -11,6 +11,7 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 - [skill-aionui-cowork-orchestration](./skill-aionui-cowork-orchestration.md)
 - [skill-browser-agent](./skill-browser-agent.md)
 - [skill-design-engineering-craft](./skill-design-engineering-craft.md)
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
 - [skill-frontend-excellence](./skill-frontend-excellence.md)
 - [skill-frontend-ux-guardrails](./skill-frontend-ux-guardrails.md)
 - [skill-impeccable](./skill-impeccable.md)
@@ -129,6 +130,7 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 ### frontend
 
 - [skill-design-engineering-craft](./skill-design-engineering-craft.md)
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
 - [skill-frontend-excellence](./skill-frontend-excellence.md)
 - [skill-frontend-ux-guardrails](./skill-frontend-ux-guardrails.md)
 - [skill-impeccable](./skill-impeccable.md)
@@ -368,6 +370,10 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 
 - [skill-database-migrations](./skill-database-migrations.md)
 
+### de
+
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
+
 ### debugging
 
 - [skill-systematic-debugging](./skill-systematic-debugging.md)
@@ -422,6 +428,10 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 - [skill-repo-health](./skill-repo-health.md)
 - [skill-systematic-debugging](./skill-systematic-debugging.md)
 
+### estudio
+
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
+
 ### evidence
 
 - [skill-watch-evidence](./skill-watch-evidence.md)
@@ -445,6 +455,7 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 ### frontend
 
 - [skill-design-engineering-craft](./skill-design-engineering-craft.md)
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
 - [skill-frontend-excellence](./skill-frontend-excellence.md)
 - [skill-frontend-ux-guardrails](./skill-frontend-ux-guardrails.md)
 - [skill-impeccable](./skill-impeccable.md)
@@ -708,6 +719,10 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 - [skill-security-hooks](./skill-security-hooks.md)
 - [skill-supabase-rls](./skill-supabase-rls.md)
 - [skill-threat-modeling](./skill-threat-modeling.md)
+
+### sites
+
+- [skill-estudio-de-sites](./skill-estudio-de-sites.md)
 
 ### skill
 

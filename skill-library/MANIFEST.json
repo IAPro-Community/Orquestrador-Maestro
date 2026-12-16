@@ -20,8 +20,8 @@
     },
     "publicCatalog": {
       "path": "skill-library/PUBLIC_SKILLS_MANIFEST.json",
-      "uniqueSkills": 81,
-      "sourceSkillFiles": 187,
+      "uniqueSkills": 82,
+      "sourceSkillFiles": 188,
       "shadowedDuplicates": 106,
       "conflictingIds": 0
     },

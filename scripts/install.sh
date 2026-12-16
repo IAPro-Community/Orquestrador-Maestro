@@ -1044,7 +1044,7 @@ chmod +x \
 # Record only source-owned files, never enumerate the user's destination tree;
 # the v3 manifest feeds future tombstone pruning + verify/doctor diff.
 if command -v node >/dev/null 2>&1; then
-  node "$REPO_ROOT/scripts/managed-files.js" snapshot "$SOURCE_ORQUESTRADOR" "$TARGET_ORQUESTRADOR"
+  node "$REPO_ROOT/scripts/managed-files.js" snapshot "$SOURCE_ORQUESTRADOR" "$TARGET_ORQUESTRADOR" "$BACKUP_DIR/update-artifacts"
 fi
 
 if [ "$SKIP_SKILL_SYNC" = false ]; then
