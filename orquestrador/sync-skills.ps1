@@ -332,7 +332,12 @@ if ($Apply) {
       [IO.File]::WriteAllText($batchInputPath, $batchJson, [Text.UTF8Encoding]::new($false))
       $batchRaw = & node $syncHelper apply-batch --json-file $batchInputPath
       if ($LASTEXITCODE -ne 0) { throw "Managed native skill synchronization failed; previous snapshots remain in the update backup." }
-      foreach ($result in @($batchRaw | ConvertFrom-Json)) {
+      # Windows PowerShell 5.1 emits a parsed JSON array as one object instead of
+      # enumerating it, so `$result.program` would join every program into one
+      # key. Re-enumerate through the pipeline: PowerShell 7 already enumerates,
+      # and this keeps one result per element on both.
+      $batchResults = ConvertFrom-Json -InputObject (@($batchRaw) -join "`n")
+      foreach ($result in @($batchResults | ForEach-Object { $_ })) {
         $appliedSyncActions["$($result.program)|$($result.skill)"] = [string]$result.action
       }
     } finally {
