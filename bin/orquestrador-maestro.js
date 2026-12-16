@@ -759,13 +759,13 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
     if (currentName) {
       const current = path.join(homePath, currentName);
       const preservationArtifacts = path.join(backupDirectory, "update-artifacts", "rollback-preserved");
-      managedFiles.preserveUserFiles(current, stage, preservationArtifacts);
+      const preservation = managedFiles.preserveUserFiles(current, stage, preservationArtifacts);
       const stagedConfig = path.join(stage, "config.json");
       const currentConfig = path.join(current, "config.json");
       if (rollbackPathInfo(stagedConfig) || rollbackPathInfo(currentConfig)) {
         updateMigrations.mergeToFile(stagedConfig, [stagedConfig, currentConfig]);
       }
-      managedFiles.refreshInstalledOverrides(stage);
+      managedFiles.refreshInstalledOverrides(stage, managedFiles.userOverridePaths(preservation));
     }
   }
   if (agentsInfo) {

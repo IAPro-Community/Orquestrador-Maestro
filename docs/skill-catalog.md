@@ -3,8 +3,8 @@
 
 Este catálogo compacto é gerado a partir de [`orquestrador/SKILLS_MANIFEST.json`](../orquestrador/SKILLS_MANIFEST.json). Para orientação, consulte o [portal de skills](skills/README.md); para detalhes, abra a [referência individual](skills/reference/README.md).
 
-Total canônico: 58
-Catálogo público deduplicado: 81 skills ([manifesto público](../skill-library/PUBLIC_SKILLS_MANIFEST.json)).
+Total canônico: 59
+Catálogo público deduplicado: 82 skills ([manifesto público](../skill-library/PUBLIC_SKILLS_MANIFEST.json)).
 
 Atualize e valide este catálogo com `node scripts/skill-catalog.js generate`, `check` e `validate` (ou `orquestrador-maestro skill-catalog <comando>`).
 
@@ -24,6 +24,7 @@ Atualize e valide este catálogo com `node scripts/skill-catalog.js generate`, `
 | [skill-doublecheck](skills/reference/skill-doublecheck.md) | verification | medium | Sob demanda | Verifica afirmações, fontes e risco de alucinação em respostas, pesquisas e documentos, com modo pontual ou contínuo. |
 | [skill-elevenlabs-voice-cloning](skills/reference/skill-elevenlabs-voice-cloning.md) | ai | high | Sob demanda | ElevenLabs voice generation/cloning integration with consent, asset handling, and server-side API use. |
 | [skill-engineering-quality](skills/reference/skill-engineering-quality.md) | engineering | medium | Nativa | Detecta a stack real do repositório e aplica um baseline de qualidade por delta, preservando tooling saudável e validando format, lint, tipos, testes, build e CI. |
+| [skill-estudio-de-sites](skills/reference/skill-estudio-de-sites.md) | frontend | medium | Sob demanda | Use para criar um site a partir de uma descrição, melhorar um site que já existe ou recriar um site existente, de qualquer tipo (produto, negócio local, serviço, SaaS, portfólio, institucional, evento, loja), com direção própria para cada um, imagens e efeitos gerados por IA a partir de material real, custo combinado antes e verificação por capturas no computador e no celular. |
 | [skill-evolution-api](skills/reference/skill-evolution-api.md) | communication | medium | Sob demanda | Evolution API WhatsApp integration with webhook idempotency, queueing, consent, and rate limits. |
 | [skill-frontend-excellence](skills/reference/skill-frontend-excellence.md) | frontend | medium | Nativa | Use for product frontend work: classify intent, discover the project's design system and Design Profile, preserve or evolve UI, run Visual QA, and refuse to mark frontend done from build-only evidence. |
 | [skill-frontend-ux-guardrails](skills/reference/skill-frontend-ux-guardrails.md) | frontend | medium | Sob demanda | Frontend UX quality gate for responsive behavior, overflow, accessibility, interaction usability, touch targets, typography, layout stability, mobile behavior, focus states, reduced motion, and final visual validation. |

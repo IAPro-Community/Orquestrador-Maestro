@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0 - 2026-12-12
+
+> Release menor sobre `1.2.1`. Acrescenta uma skill ao catálogo canônico; não altera o runtime, os instaladores nem o conjunto de skills nativas.
+
+### Nova skill: `skill-estudio-de-sites`
+
+- Cria um site a partir de uma descrição, melhora um site existente (com medição de antes e depois) ou recria um site aproveitando o conteúdo real. Cobre produto, negócio local, SaaS, portfólio, institucional, evento, loja e conteúdo, com a jornada e a prova de cada tipo.
+- Traz os scripts `capturar` (inventário de um site existente), `paleta` (cores a partir de fotos reais), `gerar-imagens` (plano com ensaio sem gasto, teto e caderno de custos, provedores descritos em `modelos.json`), `preparar-imagens`, `flipbook` (vídeo para sequência de quadros, remoção de fundo liso e alinhamento à imagem da página), `servir` e `verificar` (capturas a cada meia tela no computador e no celular, pranchas numeradas, contraste contra o fundo real, trechos sem mudança, peso, LCP, CLS, foco de teclado, alvos de toque, comparação com uma rodada anterior).
+- Inclui um esqueleto HTML/CSS/JS sem identidade (`modelo/base/`) e um módulo de efeitos ligado por atributos (`modelo/efeitos/`), ambos completos com JavaScript desligado ou movimento reduzido.
+- Entra no catálogo com `maturity: experimental` e `mirrorEverywhere: false`: é roteada por `SKILLS_ROUTER.json` e pelos aliases ("criar site", "melhorar site", "recriar site", "landing page"), mas não é copiada para os diretórios nativos mínimos.
+
+### Limites conhecidos
+
+- A geração de imagem não foi exercitada com chave real em nenhum provedor; `gerar-imagens` foi testado contra um servidor simulado. Os ids de modelo em `modelos.json` precisam ser conferidos na documentação do provedor antes do primeiro uso.
+- Os scripts foram testados em Linux com Node 22 e Chromium do Playwright. Safari, Windows, macOS e a geração de vídeo estão **`NOT_TESTED`**.
+- Nenhuma certificação de provider ou capability `goal.*` muda nesta release; o escopo homologado continua o registrado na `1.2.1`.
+
 ## 1.2.1 - 2026-11-30
 
 > Patch release sobre `1.2.0`. Corrige dois defeitos encontrados na homologação

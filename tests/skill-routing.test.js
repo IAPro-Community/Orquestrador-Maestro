@@ -95,6 +95,29 @@ test("premium web experience owns premium site intents and delegates focused UI 
   assert.notEqual(focused.primarySkill?.id, "skill-premium-web-experience");
 });
 
+test("site studio owns plain site requests without stealing premium or clone intents", () => {
+  const router = new IntentRouter({ maestroRoot: path.join(repoRoot, "orquestrador") });
+  const studioIntents = [
+    "criar um site para minha padaria",
+    "melhorar o site da clínica",
+    "refazer o site da empresa aproveitando os textos",
+    "preciso de um site institucional",
+    "create a website for my bakery"
+  ];
+
+  for (const intent of studioIntents) {
+    assert.equal(
+      router.resolve(intent).primarySkill.id,
+      "skill-estudio-de-sites",
+      `plain site intent should route to the site studio: ${intent}`
+    );
+  }
+
+  assert.equal(router.resolve("criar um site premium para uma fintech").primarySkill.id, "skill-premium-web-experience");
+  assert.equal(router.resolve("criar uma landing page sofisticada").primarySkill.id, "skill-premium-web-experience");
+  assert.equal(router.resolve("clonar site por url").primarySkill.id, "skill-web-clone");
+});
+
 test("explicit invocation resolves a public library skill and ignores plugin cache", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-router-discovery-"));
   const maestroRoot = path.join(home, ".orquestrador");
