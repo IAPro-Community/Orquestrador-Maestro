@@ -53,3 +53,8 @@ node --import tsx benchmark-harness/src/cli/native-pair.ts --profiles profiles.j
 ```
 
 The default is a read-only preflight, not model execution. Real execution is opt-in, Linux/macOS only, and invokes the same pinned OpenCode binary once per profile with the existing fixture/verifier. Pair summary includes input hashes and native usage; no savings percentage when either run fails, lacks complete usage, or has mismatched task/fixture/model/driver identity. Profile version labels are operator declarations, not package provenance certification. No credentials are copied automatically; evidence stays local. This is native CLI headless analysis, not TUI or plugin-hook certification or official public claim evidence. For definitive interactive results still use real TUI sessions and match model, effort, caches and validated outcomes.
+
+
+## 1.2.2 candidate
+
+The historical audit and native-pair runner already shipped in 1.2.0 and remain in 1.2.1. This patch candidate preserves them. The OpenCode V2 installer now refuses to add a plugin registration when its local pinned SDK package is absent, leaving portable instructions intact; manual SDK provisioning is still necessary. The macOS Bash installer no longer uses GNU-specific sed label syntax. These are implementation fixes, not provider certification or measured token savings.
