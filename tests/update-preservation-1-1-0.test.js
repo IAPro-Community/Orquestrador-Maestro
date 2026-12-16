@@ -77,6 +77,14 @@ test("1.1.0 (#38): update preserves custom core files and custom native skills",
   assert.ok(fs.existsSync(path.join(latestBackup, "update-artifacts", "upstream-overrides", "rules.md")));
   assert.equal(report.versions.current.managedFiles, 3);
 
+  // #103: the next update, with nothing changed in between, must keep the
+  // customization the previous update preserved.
+  const res4 = runInstaller(home);
+  assert.equal(res4.status, 0, `second update after customization failed: ${res4.stderr?.slice(0, 2000)}`);
+  assert.equal(fs.readFileSync(managedFile, "utf8"), "# user-customized rules\n", "managed customization must survive the following update");
+  const manifest4 = JSON.parse(fs.readFileSync(path.join(maestroRoot, "MANAGED_FILES.json"), "utf8"));
+  assert.equal(manifest4.overrides["rules.md"]?.userOverride, true, "a kept customization must be recorded as a user override");
+
 });
 
 test("1.1.0: sync --apply preserves extra-native without --prune", () => {
