@@ -1,13 +1,26 @@
 # Changelog
 
-## 1.2.2-rc.1 - 2026-12-02
-
-> Release candidate sobre 1.2.1, focada na eficiência dos harnesses e na correção de instalação. Não certifica economia real de tokens nem Goal overnight.
+## Unreleased - 2026-12-16
 
 - Instalador Bash: substituição de placeholders compatível com BSD sed (macOS) e GNU sed, sem executar quatro processos sed auxiliares a cada arquivo (#94). Preserva caracteres especiais e calcula escapes uma vez.
-- OpenCode V2: não registra um plugin cuja dependência SDK ainda não está disponível. Mantém fallback textual, configurações do usuário e diagnóstico acionável; remoção e dry-run continuam disponíveis.
-- Mantém as otimizações e o benchmark histórico já incluídos na 1.2.0/1.2.1: contrato compacto, roteamento local, medição por invocação, auditoria de bytes e comparação de perfis nativos. Os testes de regressão verificam esses contratos; comparações reais exigem contas autorizadas e evidências pareadas.
-- Homologação desta RC: pendente até aprovação da CI do SHA correspondente. Não herda certificação de providers de outra versão.
+- OpenCode V2: não registra um plugin cuja dependência SDK ainda não está disponível. Se o SDK local não estiver instalado, a instalação é recusada antes de escrever qualquer arquivo e o instalador registra o host como ignorado com diagnóstico acionável; remoção e dry-run continuam disponíveis (#82).
+
+## 1.3.0 - 2026-12-12
+
+> Release menor sobre `1.2.1`. Acrescenta uma skill ao catálogo canônico; não altera o runtime, os instaladores nem o conjunto de skills nativas.
+
+### Nova skill: `skill-estudio-de-sites`
+
+- Cria um site a partir de uma descrição, melhora um site existente (com medição de antes e depois) ou recria um site aproveitando o conteúdo real. Cobre produto, negócio local, SaaS, portfólio, institucional, evento, loja e conteúdo, com a jornada e a prova de cada tipo.
+- Traz os scripts `capturar` (inventário de um site existente), `paleta` (cores a partir de fotos reais), `gerar-imagens` (plano com ensaio sem gasto, teto e caderno de custos, provedores descritos em `modelos.json`), `preparar-imagens`, `flipbook` (vídeo para sequência de quadros, remoção de fundo liso e alinhamento à imagem da página), `servir` e `verificar` (capturas a cada meia tela no computador e no celular, pranchas numeradas, contraste contra o fundo real, trechos sem mudança, peso, LCP, CLS, foco de teclado, alvos de toque, comparação com uma rodada anterior).
+- Inclui um esqueleto HTML/CSS/JS sem identidade (`modelo/base/`) e um módulo de efeitos ligado por atributos (`modelo/efeitos/`), ambos completos com JavaScript desligado ou movimento reduzido.
+- Entra no catálogo com `maturity: experimental` e `mirrorEverywhere: false`: é roteada por `SKILLS_ROUTER.json` e pelos aliases ("criar site", "melhorar site", "recriar site", "landing page"), mas não é copiada para os diretórios nativos mínimos.
+
+### Limites conhecidos
+
+- A geração de imagem não foi exercitada com chave real em nenhum provedor; `gerar-imagens` foi testado contra um servidor simulado. Os ids de modelo em `modelos.json` precisam ser conferidos na documentação do provedor antes do primeiro uso.
+- Os scripts foram testados em Linux com Node 22 e Chromium do Playwright. Safari, Windows, macOS e a geração de vídeo estão **`NOT_TESTED`**.
+- Nenhuma certificação de provider ou capability `goal.*` muda nesta release; o escopo homologado continua o registrado na `1.2.1`.
 
 ## 1.2.1 - 2026-11-30
 
