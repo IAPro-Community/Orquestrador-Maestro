@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<!--
+  Esqueleto técnico do Estúdio de Sites para QUALQUER tipo de site (serviço, negócio local, SaaS,
+  portfólio, institucional, evento). Ele resolve o que todo site precisa (estrutura, celular, teclado,
+  busca, compartilhamento, repouso sem JavaScript) e NÃO tem cara nenhuma de propósito: a cara vem da
+  direção aprovada (references/direcao.md) e a ordem das seções vem do tipo (references/tipos.md).
+  Entregar isto só trocando os textos é entregar um site genérico.
+
+  Antes de escrever código, preencha:
+  Ideia: [uma frase]
+  Primeira tela: [o que é, pra quem, e o próximo passo]
+  Momento-assinatura: [a coisa que só este site teria]
+  Teste sem ler: [o que se entende de cada seção com o texto tampado]
+-->
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>[PREENCHER] Nome — o que faz, em poucas palavras</title>
+  <meta name="description" content="[PREENCHER] Uma ou duas frases verdadeiras: o que é, pra quem, onde.">
+  <meta property="og:title" content="[PREENCHER] Nome — o que faz">
+  <meta property="og:description" content="[PREENCHER] A mesma ideia da descrição.">
+  <meta property="og:type" content="website">
+  <!-- og:image: 1200 x 630. O verificador deixa uma sugestão em verificacao/capa-sugerida.jpg -->
+  <meta property="og:image" content="img/og.jpg">
+  <link rel="icon" href="img/icone.svg" type="image/svg+xml">
+  <script>document.documentElement.classList.add("js");</script>
+  <link rel="stylesheet" href="estilo.css">
+  <link rel="stylesheet" href="efeitos.css">
+</head>
+<body>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+
+<header class="cabeca">
+  <a class="marca" href="#topo">[PREENCHER] Nome</a>
+  <button class="menu-botao" type="button" aria-expanded="false" aria-controls="menu">Menu</button>
+  <nav class="menu" id="menu" aria-label="Principal">
+    <a href="#prova">[PREENCHER] Seção</a>
+    <a href="#oferta">[PREENCHER] Seção</a>
+    <a href="#duvidas">Dúvidas</a>
+    <!-- A chamada única do site. Todos os botões principais levam a ela. -->
+    <a class="botao" href="https://exemplo.com.br/">[PREENCHER] Chamada</a>
+  </nav>
+</header>
+
+<main id="conteudo">
+
+<!-- PRIMEIRA TELA: o que é, pra quem, próximo passo. Uma imagem/forma que só este negócio teria. -->
+<section class="topo" id="topo">
+  <div class="topo-texto">
+    <p class="sobretitulo">[PREENCHER] Pra quem é / onde</p>
+    <h1>[PREENCHER] A promessa, em palavras que o cliente usaria</h1>
+    <p class="apoio">[PREENCHER] Uma frase que tira a principal dúvida.</p>
+    <div class="acoes">
+      <a class="botao" href="https://exemplo.com.br/">[PREENCHER] Chamada</a>
+      <a class="botao botao-fio" href="#prova">[PREENCHER] Ver como funciona</a>
+    </div>
+  </div>
+  <figure class="topo-imagem" data-paralaxe>
+    <!-- [PREENCHER] a imagem real (foto do lugar, do trabalho, do produto, da tela do app). Nada de foto de banco. -->
+    <img src="img/provisorio.svg" alt="[PREENCHER] O que a imagem mostra" width="1200" height="900" data-prof="6">
+  </figure>
+</section>
+
+<!-- PROVA: o que sustenta a promessa. Só fatos reais, com fonte anotada no PROJETO.md. -->
+<section class="secao" id="prova">
+  <h2 data-surge>[PREENCHER] Por que acreditar</h2>
+  <ul class="fatos">
+    <li data-surge><strong>[PREENCHER] Fato real</strong><span>[PREENCHER] Uma linha que prova.</span></li>
+    <li data-surge><strong>[PREENCHER] Fato real</strong><span>[PREENCHER] Uma linha que prova.</span></li>
+    <li data-surge><strong>[PREENCHER] Fato real</strong><span>[PREENCHER] Uma linha que prova.</span></li>
+  </ul>
+</section>
+
+<!-- OFERTA / COMO FUNCIONA: adapte a ordem e a forma ao tipo de site (references/tipos.md). -->
+<section class="secao secao-escura" id="oferta">
+  <h2 data-surge>[PREENCHER] O que você leva / como funciona</h2>
+  <ol class="passos">
+    <li data-surge><h3>[PREENCHER] Passo ou item</h3><p>[PREENCHER] O que acontece e o que a pessoa ganha.</p></li>
+    <li data-surge><h3>[PREENCHER] Passo ou item</h3><p>[PREENCHER] O que acontece e o que a pessoa ganha.</p></li>
+    <li data-surge><h3>[PREENCHER] Passo ou item</h3><p>[PREENCHER] O que acontece e o que a pessoa ganha.</p></li>
+  </ol>
+</section>
+
+<!-- DÚVIDAS: as objeções de verdade. <details> funciona sem JavaScript. -->
+<section class="secao" id="duvidas">
+  <h2 data-surge>Dúvidas comuns</h2>
+  <details><summary>[PREENCHER] Pergunta real de cliente</summary><p>[PREENCHER] Resposta direta.</p></details>
+  <details><summary>[PREENCHER] Pergunta real de cliente</summary><p>[PREENCHER] Resposta direta.</p></details>
+</section>
+
+<!-- FECHO: UMA chamada. -->
+<section class="secao fecho" id="fecho">
+  <h2 data-surge>[PREENCHER] O convite final</h2>
+  <a class="botao" href="https://exemplo.com.br/">[PREENCHER] Chamada</a>
+</section>
+
+</main>
+
+<footer class="rodape">
+  <p><strong>[PREENCHER] Nome</strong> · [PREENCHER] endereço, cidade · [PREENCHER] contato</p>
+  <p class="miudo">[PREENCHER] CNPJ ou aviso legal, se houver.</p>
+</footer>
+
+<script src="app.js" defer></script>
+<script src="efeitos.js" defer></script>
+</body>
+</html>

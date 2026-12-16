@@ -1,0 +1,98 @@
+/* Estúdio de Sites — esqueleto técnico. As variáveis abaixo são NEUTRAS de propósito:
+   troque todas pela direção aprovada (cor tirada da marca com paleta.mjs, fontes com caráter). */
+
+:root {
+  --fundo: #F7F5F0;          /* [PREENCHER] */
+  --tinta: #16181D;          /* [PREENCHER] texto */
+  --tinta-suave: #5B606B;
+  --principal: #16181D;      /* [PREENCHER] a cor da marca */
+  --sobre-principal: #FFFFFF;
+  --acento: #C8102E;         /* [PREENCHER] UM acento */
+  --escuro: #101216;
+  --titulo: Georgia, "Times New Roman", serif;       /* [PREENCHER] fonte de título com caráter */
+  --texto: system-ui, -apple-system, "Segoe UI", sans-serif;  /* [PREENCHER] */
+  --respiro: clamp(20px, 6vw, 96px);
+  --coluna: 68ch;
+  --raio: 14px;
+  --curva: cubic-bezier(.2, .8, .2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; scroll-padding-top: 90px; }
+body { margin: 0; font: 400 clamp(16px, 1.05vw + 12px, 19px)/1.55 var(--texto); color: var(--tinta); background: var(--fundo); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+img, svg, video { display: block; max-width: 100%; height: auto; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--acento); outline-offset: 3px; border-radius: 4px; }
+
+h1, h2, h3 { font-family: var(--titulo); line-height: 1.04; letter-spacing: -.02em; text-wrap: balance; }
+h1 { font-size: clamp(40px, 6.4vw, 104px); }
+h2 { font-size: clamp(30px, 4vw, 60px); margin-bottom: clamp(24px, 4vh, 48px); }
+h3 { font-size: clamp(20px, 1.6vw, 26px); margin-bottom: 8px; }
+
+.pular { position: absolute; left: 12px; top: -60px; z-index: 100; padding: 10px 16px; background: var(--tinta); color: var(--fundo); border-radius: 8px; }
+.pular:focus { top: 12px; }
+
+.botao { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 26px; border-radius: 999px; background: var(--principal); color: var(--sobre-principal); font-weight: 700; text-decoration: none; white-space: nowrap; transition: transform .25s var(--curva), box-shadow .25s; }
+.botao:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
+.botao:active { transform: translateY(1px); }
+.botao-fio { background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; }
+
+/* ---------- cabeçalho ---------- */
+.cabeca { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px var(--respiro); background: color-mix(in srgb, var(--fundo) 88%, transparent); backdrop-filter: blur(10px); }
+.marca { font: 700 20px/1 var(--titulo); text-decoration: none; padding: 12px 0; }
+.menu { display: flex; align-items: center; gap: clamp(14px, 2vw, 30px); }
+.menu a:not(.botao) { text-decoration: none; padding: 12px 4px; font-weight: 600; }
+.menu a:not(.botao):hover { text-decoration: underline; text-underline-offset: 6px; }
+.menu-botao { display: none; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 2px solid currentColor; background: none; font-weight: 700; }
+
+/* ---------- primeira tela ---------- */
+.topo { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(24px, 5vw, 80px); padding: clamp(40px, 9vh, 110px) var(--respiro) clamp(60px, 12vh, 140px); min-height: calc(100svh - 72px); }
+.sobretitulo { font-weight: 700; font-size: .8em; letter-spacing: .12em; text-transform: uppercase; color: var(--acento); margin-bottom: 18px; }
+.apoio { max-width: 46ch; margin-top: 22px; font-size: 1.15em; color: var(--tinta-suave); }
+.acoes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.topo-imagem img { width: 100%; border-radius: var(--raio); aspect-ratio: 4 / 3; object-fit: cover; }
+
+/* ---------- seções ---------- */
+.secao { padding: clamp(70px, 13vh, 160px) var(--respiro); }
+.secao-escura { background: var(--escuro); color: #fff; }
+.fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: clamp(20px, 3vw, 48px); }
+.fatos strong { display: block; font: 700 clamp(22px, 2vw, 30px)/1.15 var(--titulo); margin-bottom: 8px; }
+.fatos span { color: var(--tinta-suave); }
+.passos { display: grid; gap: clamp(18px, 3vh, 34px); max-width: var(--coluna); counter-reset: passo; }
+.passos li { counter-increment: passo; display: grid; grid-template-columns: auto 1fr; column-gap: 22px; }
+.passos li::before { content: counter(passo, decimal-leading-zero); grid-row: span 2; font: 700 clamp(28px, 3vw, 44px)/1 var(--titulo); color: var(--acento); }
+.passos p { opacity: .8; }
+details { max-width: var(--coluna); border-top: 1px solid color-mix(in srgb, var(--tinta) 18%, transparent); }
+summary { cursor: pointer; padding: 20px 0; font-weight: 700; min-height: 48px; }
+details p { padding: 0 0 22px; color: var(--tinta-suave); }
+.fecho { text-align: center; }
+.fecho h2 { max-width: 18ch; margin-inline: auto; }
+
+.rodape { padding: 40px var(--respiro); background: var(--escuro); color: #fff; }
+.rodape .miudo { margin-top: 8px; font-size: .85em; opacity: .7; }
+
+/* ---------- revelações: só com JavaScript; sem ele, tudo já aparece ---------- */
+.js [data-surge] { opacity: 0; transform: translateY(26px); transition: opacity .8s var(--curva), transform .8s var(--curva); transition-delay: calc(var(--ordem, 0) * 90ms); }
+.js [data-surge].surgiu { opacity: 1; transform: none; }
+
+/* ---------- celular: composição própria ---------- */
+@media (max-width: 760px) {
+  .menu-botao { display: inline-flex; align-items: center; }
+  .js .menu { display: none; position: absolute; left: 0; right: 0; top: 100%; flex-direction: column; align-items: stretch; gap: 4px; padding: 12px var(--respiro) 20px; background: var(--fundo); box-shadow: 0 20px 30px rgba(0, 0, 0, .12); }
+  .js .menu.aberto { display: flex; }
+  html:not(.js) .cabeca { flex-wrap: wrap; }
+  html:not(.js) .menu-botao { display: none; }
+  .menu a:not(.botao) { padding: 14px 4px; }
+  .topo { grid-template-columns: 1fr; min-height: 0; padding-top: 28px; }
+  .topo-imagem { order: -1; }
+  .acoes .botao { flex: 1 1 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .js [data-surge] { opacity: 1; transform: none; transition: none; }
+  .botao { transition: none; }
+}
