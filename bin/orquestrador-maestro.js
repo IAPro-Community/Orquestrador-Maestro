@@ -516,7 +516,10 @@ async function runInstall(args, injectedFlags = []) {
       const harnessInstaller = require(path.join(rootDir, "runtime", "integrations", "harness", "installer.js"));
       const summary = harnessInstaller.installDetectedHarnesses({ home, packageRoot: rootDir, dryRun: isDryRunInstall, hosts });
       for (const entry of summary.results) {
-        if (entry.skipped) continue;
+        if (entry.skipped) {
+          if (entry.note) console.error(`Aviso: harness ${entry.host} pulado (${entry.reason}). ${entry.note}`);
+          continue;
+        }
         if (entry.error) console.error(`Aviso: harness ${entry.host} nao configurado (${entry.error}).`);
         else console.log(`Harness ${entry.host}: ${entry.action}${entry.dryRun ? " (dry-run)" : ""} -> ${entry.targetPath}`);
       }
