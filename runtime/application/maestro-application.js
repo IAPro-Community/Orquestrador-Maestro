@@ -42,6 +42,8 @@ const {
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 const { samePhysicalPath } = require("../runs/workspace-authority");
+const { supportsModelLock } = require("../providers/model-lock");
+const { checkSessionScope } = require("../interaction/session-scope");
 
 // A run may execute in any live, attached Git worktree of the registered
 // project's repository (worktree isolation is the point); unrelated
@@ -461,8 +463,19 @@ class MaestroApplication {
     if (!request || typeof request.description !== "string" || request.description.trim() === "") throw new TypeError("description is required");
     const provider = this.providers.get(request.providerId || "codex");
     if (!provider) throw new Error(`provider unavailable: ${request.providerId || "codex"}`);
+    if (request.interactiveScope && !supportsModelLock(provider, request.model)) {
+      const error = new Error("Modelo explícito não verificável por este adaptador");
+      error.code = "MODEL_LOCK_DISPATCH_UNSUPPORTED";
+      throw error;
+    }
     const installation = await provider.detect();
     if (!installation.installed) throw new Error(`provider not installed: ${provider.id}`);
+    if (request.interactiveScope?.stage === "implement" &&
+        Number(String(installation.version || "").match(/\b(\d+)\.\d+\.\d+\b/)?.[1]) !== request.interactiveScope.toolMajor) {
+      const error = new Error("Versão do OpenCode mudou durante a sessão");
+      error.code = "OPENCODE_PERMISSION_VERSION_UNSUPPORTED";
+      throw error;
+    }
     const policy = getPolicy(request.policyId || "standard");
     const semanticChange = classifyChange({
       text: request.description,
@@ -537,7 +550,7 @@ class MaestroApplication {
       }
     }));
     const reviewPreflight = this.governance.features.independentReview && reviewRequired(cognitiveBudget)
-      && (typeof provider.supportsReadOnlyReview !== "function" || !provider.supportsReadOnlyReview())
+      && (request.interactiveScope || typeof provider.supportsReadOnlyReview !== "function" || !provider.supportsReadOnlyReview())
       ? "reviewer-capability-unavailable" : null;
     const approvalGranted = request.approval?.approved === true || request.approval?.userDecision === "approved" || request.planApproval?.approved === true || request.planApproval?.userDecision === "approved";
     const approvalPreflight = cognitiveBudget.humanApproval && !approvalGranted
@@ -554,6 +567,10 @@ class MaestroApplication {
       ...(request.durableSubmissionId ? { durableSubmissionId: request.durableSubmissionId, durableManifestId: request.durableManifestId } : {}),
       ...(request.semanticTask ? { semanticTask: request.semanticTask } : {}),
       ...(request.riskOverride ? { riskOverride: request.riskOverride } : {}),
+      ...(request.interactiveScope ? { interactiveSession: {
+        stage: request.interactiveScope.stage, branch: request.interactiveScope.branch,
+        requestedModel: request.model
+      } } : {}),
       cognitiveBudget,
       resolution,
       delegation,
@@ -874,7 +891,17 @@ class MaestroApplication {
       // Dispatch is already fenced by the supervisor before this method
       // starts. An abort racing with provider startup is delivered to the
       // returned handle and reconciled through the normal cancelled result.
-      handle = await provider.execute({ prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: executionTimeoutMs, onEvent: (event) => this.record(run.id, event.type, event) });
+      if (request.interactiveScope) {
+        if (signal?.aborted) throw new Error("SESSION_CANCELLED");
+        const scopeBlock = checkSessionScope(workspacePath, { ...request.interactiveScope, stage: "plan" });
+        if (scopeBlock) throw new Error(scopeBlock);
+        if (verifierBaseline?.unsafe) throw new Error("VERIFICATION_BASELINE_UNSAFE");
+        if (request.interactiveScope.stage === "implement" && !preDispatchCommands?.length)
+          throw new Error("VERIFICATION_COMMANDS_MISSING");
+      }
+      handle = await provider.execute({ sessionStage: request.interactiveScope?.stage,
+        sessionAllowedPaths: request.interactiveScope?.allowedPaths,
+        sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: executionTimeoutMs, onEvent: (event) => this.record(run.id, event.type, event) });
       this.activeRuns.set(run.id, handle);
       // Cancellation may race with provider.execute() returning the handle.
       // Register first, then inspect aborted, so neither ordering is missed.
@@ -926,7 +953,7 @@ class MaestroApplication {
         primaryUsage: {
           tool: provider.id,
           provider: "unknown",
-          model: request.model && request.model !== "default" ? request.model : "unknown",
+          model: !request.interactiveScope && request.model && request.model !== "default" ? request.model : "unknown",
           tokenInput: null, tokenOutput: null, cachedInputTokens: null,
           tokenSource: "unavailable", usageScope: "unknown", modelCalls: 0
         },
@@ -994,7 +1021,18 @@ class MaestroApplication {
       error.code = "PROCESS_TERMINATION_UNCERTAIN";
       throw error;
     }
-    const executionStatus = result.cancelled ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === 0 ? "completed" : "failed";
+    let modelLock = null;
+    if (request.interactiveScope) {
+      try { modelLock = await provider.observeModelLock(request.model, result, { workspacePath }); }
+      catch { /* Metadata unavailable must not imply the requested model ran. */ }
+      if (!modelLock) modelLock = { requested: request.model, observed: [], source: "unavailable",
+        verified: false, code: "MODEL_LOCK_UNVERIFIED" };
+    }
+    const scopeBlock = request.interactiveScope
+      ? checkSessionScope(workspacePath, request.interactiveScope) : null;
+    const stageBlock = result.sessionPolicyChanged ? "OPENCODE_POLICY_CHANGED" : modelLock && !modelLock.verified ? modelLock.code : scopeBlock;
+    const executionStatus = result.cancelled ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === 0 && !stageBlock ? "completed" : "failed";
+    if (modelLock) await this.record(run.id, "provider.model_observed", modelLock);
     let primaryChildAgents = [];
     try {
       primaryChildAgents = [...extractChildAgents({ providerId: provider.id, stdout: result?.stdout })];
@@ -1009,10 +1047,11 @@ class MaestroApplication {
     // (args with prompt, stdout/stderr) stays ephemeral in memory for parsers.
     let primaryUsageSummary = null;
     try {
-      const parsed = parseProviderUsage({ providerId: provider.id, stdout: result?.stdout, stderr: result?.stderr, model: request.model });
-      primaryUsageSummary = { tool: parsed.tool, provider: parsed.provider, model: parsed.model, sessionId: parsed.sessionId, tokenInput: parsed.tokenInput, tokenOutput: parsed.tokenOutput, cachedInputTokens: parsed.cachedInputTokens, cachedOutputTokens: parsed.cachedOutputTokens, reasoningTokens: parsed.reasoningTokens, tokenSource: parsed.tokenSource, usageComplete: parsed.usageComplete === true, costUSD: parsed.costUSD, costSource: parsed.costSource };
+      const parsed = parseProviderUsage({ providerId: provider.id, stdout: result?.stdout, stderr: result?.stderr, model: request.interactiveScope ? undefined : request.model });
+      const observedModel = modelLock ? (modelLock.observed.length === 1 ? modelLock.observed[0] : "unknown") : parsed.model;
+      primaryUsageSummary = { tool: parsed.tool, provider: parsed.provider, model: observedModel, sessionId: parsed.sessionId, tokenInput: parsed.tokenInput, tokenOutput: parsed.tokenOutput, cachedInputTokens: parsed.cachedInputTokens, cachedOutputTokens: parsed.cachedOutputTokens, reasoningTokens: parsed.reasoningTokens, tokenSource: parsed.tokenSource, usageComplete: parsed.usageComplete === true, costUSD: parsed.costUSD, costSource: parsed.costSource };
     } catch { primaryUsageSummary = null; }
-    await this.store.saveExecution({ ...execution, status: executionStatus, completedAt: new Date().toISOString(), metadata: { summary: durableExecutionSummary(result, { providerId: provider.id }), engineeringContract: executionPackage.engineeringContract, usage: primaryUsageSummary } });
+    await this.store.saveExecution({ ...execution, status: executionStatus, completedAt: new Date().toISOString(), metadata: { summary: durableExecutionSummary(result, { providerId: provider.id }), engineeringContract: executionPackage.engineeringContract, usage: primaryUsageSummary, ...(modelLock ? { modelLock } : {}), ...(stageBlock ? { stageBlock } : {}) } });
     const changes = diff(workspacePath);
     const artifact = core.createArtifact({ id: id("artifact"), runId: run.id, stepId: step.id, type: "DIFF", name: "git-diff", createdAt: new Date().toISOString(), metadata: durableChangeArtifactMetadata(before, changes) });
     await this.store.saveArtifact(artifact); await this.record(run.id, "artifact.created", { artifactId: artifact.id, type: artifact.type });
@@ -1026,14 +1065,17 @@ class MaestroApplication {
     const verificationReason = request.verificationNotApplicableReason
       || request.semanticTask?.verification?.reason
       || null;
+    if (request.interactiveScope?.stage === "implement" && !stageBlock && !verifierConfigDrift && executionStatus === "completed") {
+      await this.record(run.id, "verification.started", { commands: commands.map(item => item.name) });
+    }
     let verification = await this.verification.verify({
       id: id("verification"),
       runId: run.id,
       // Never execute a verifier whose inputs were changed by the provider.
-      commands: verifierConfigDrift ? [] : commands,
+      commands: verifierConfigDrift || (request.interactiveScope && (stageBlock || executionStatus !== "completed")) ? [] : commands,
       cwd: workspacePath,
       timeoutMs: executionTimeoutMs,
-      notApplicable: !verifierConfigDrift && verificationApplicability,
+      notApplicable: !verifierConfigDrift && !stageBlock && verificationApplicability,
       notApplicableReason: verificationReason
     });
     if (verifierBaseline) {
@@ -1127,7 +1169,8 @@ class MaestroApplication {
     // A failed deterministic check must stop a durable DAG even under the
     // legacy compatibility policy; otherwise dependent tasks can run on bad code.
     const durableVerificationFailed = Boolean(verifierBaseline && verification.status === "failed");
-    const status = executionStatus === "completed" && !durableVerificationFailed && !reviewBlocking && !hasCriticalFinding && governance.blocking.length === 0 && (!strictGate || (verification.status === "passed" && completion.eligible)) ? "completed" : executionStatus === "cancelled" ? "cancelled" : executionStatus === "timed_out" ? "timed_out" : "failed";
+    const sessionVerificationFailed = request.interactiveScope?.stage === "implement" && verification.status !== "passed";
+    const status = executionStatus === "completed" && !sessionVerificationFailed && !durableVerificationFailed && !reviewBlocking && !hasCriticalFinding && governance.blocking.length === 0 && (!strictGate || (verification.status === "passed" && completion.eligible)) ? "completed" : executionStatus === "cancelled" ? "cancelled" : executionStatus === "timed_out" ? "timed_out" : "failed";
     const completedAt = new Date().toISOString();
     const finalizedResolution = finalizeResolution({
       contract: run.metadata.resolution,
@@ -1137,7 +1180,7 @@ class MaestroApplication {
       review,
       reason: unexpectedSubagents
         ? "delegation-contract-violated"
-        : governance.blocking[0] || (hasCriticalFinding ? "quality-finding" : reviewBlocking ? "review-blocking" : null),
+        : stageBlock || governance.blocking[0] || (hasCriticalFinding ? "quality-finding" : reviewBlocking ? "review-blocking" : null),
       needsAttention: unexpectedSubagents,
       now: completedAt
     });
@@ -1150,6 +1193,8 @@ class MaestroApplication {
       metadata: {
         ...run.metadata,
         ...(verifierConfigDrift ? { qualityFindings } : {}),
+        ...(modelLock ? { modelLock } : {}),
+        ...(stageBlock ? { stageBlock } : {}),
         ...(verifierBaseline ? { evidencePolicyVersion: 1 } : {}),
         resolution: finalizedResolution
       }
@@ -1173,7 +1218,8 @@ class MaestroApplication {
       let primaryUsage = null;
       let childAgents = [...primaryChildAgents];
       try {
-        primaryUsage = parseProviderUsage({ providerId: provider.id, stdout: result?.stdout, stderr: result?.stderr, model: request.model });
+        primaryUsage = parseProviderUsage({ providerId: provider.id, stdout: result?.stdout, stderr: result?.stderr, model: request.interactiveScope ? undefined : request.model });
+        if (modelLock) primaryUsage = { ...primaryUsage, model: modelLock.observed.length === 1 ? modelLock.observed[0] : "unknown" };
       } catch { primaryUsage = null; }
       let reviewUsage = null;
       try {
@@ -1256,7 +1302,7 @@ class MaestroApplication {
         : executionStatus !== "completed" ? "provider-failure"
         : governance.blocking.length > 0 ? "policy-block"
           : "validation-failure";
-    return { run: await this.store.getRun(run.id), verification, evidence: persistedEvidence, qualityFindings, review, engineeringContract: executionPackage.engineeringContract, changes, execution: result, failureClass, governanceWarnings: governance.warnings, governanceBlocking: governance.blocking, recommendations: governance.recommendations };
+    return { run: await this.store.getRun(run.id), verification, evidence: persistedEvidence, qualityFindings, review, engineeringContract: executionPackage.engineeringContract, changes, execution: result, failureClass, ...(modelLock ? { modelLock, stageBlock } : {}), governanceWarnings: governance.warnings, governanceBlocking: governance.blocking, recommendations: governance.recommendations };
   }
 
   async _recordTaskOutcomeTransition(taskId, runId, outcome) {

@@ -22,7 +22,7 @@ function optionalPositiveInteger(value, name) {
   return value;
 }
 
-const BLOCKED_ENV_KEYS = new Set(["LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "NODE_OPTIONS", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "BASH_ENV", "PYTHONPATH", "AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]);
+const BLOCKED_ENV_KEYS = new Set(["LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "BASH_ENV", "PYTHONPATH", "AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]);
 const BLOCKED_ENV_PREFIXES = ["MAESTRO_ADAPTIVE_", "MAESTRO_BENCHMARK_", "BENCHMARK_ADAPTIVE_"];
 
 function safeEnvironment(environment) {
@@ -78,6 +78,7 @@ function startProcess({ executable, args, request, providerId }) {
 
   let stdout = "";
   let stderr = "";
+  let stdoutTruncated = false;
   let cancelled = false;
   let timedOut = false;
   let settled = false;
@@ -102,6 +103,7 @@ function startProcess({ executable, args, request, providerId }) {
       command: executable,
       args: Object.freeze([...commandArgs]),
       stdout,
+      stdoutTruncated,
       stderr,
       cancelled,
       timedOut,
@@ -134,6 +136,7 @@ function startProcess({ executable, args, request, providerId }) {
 
   child.stdout.on("data", (chunk) => {
     const text = chunk.toString("utf8");
+    if (stdout.length + text.length > MAX_OUTPUT) stdoutTruncated = true;
     stdout = truncate(stdout, text);
     emit(request.onEvent, "provider.output", { providerId, stream: "stdout", chunk: text });
   });

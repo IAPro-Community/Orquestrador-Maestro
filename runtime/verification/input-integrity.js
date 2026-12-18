@@ -146,4 +146,9 @@ function verifierConfigSnapshot(workspacePath) {
   return Object.freeze({ digest, unsafe, binding:Object.freeze(binding), inputCount:snapshot.length });
 }
 
-module.exports = { verifierConfigSnapshot };
+function isVerifierPath(relative) {
+  const segments = String(relative || "").split("/");
+  return VERIFIER_CONFIG_FILES.includes(segments.at(-1)) ||
+    segments.some(segment => ROOTS.includes(segment)) || TEST.test(relative);
+}
+module.exports = { verifierConfigSnapshot, isVerifierPath };

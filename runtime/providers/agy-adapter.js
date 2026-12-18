@@ -3,6 +3,7 @@
 const { capabilities } = require("../core");
 const { ProviderAdapter } = require("./provider-adapter");
 const { detectExecutable, startProcess } = require("./process-execution");
+const { MODEL, checkModelLock } = require("./model-lock");
 const { assertSandboxHonourable } = require("./sandbox-contract");
 
 class AgyAdapter extends ProviderAdapter {
@@ -17,6 +18,8 @@ class AgyAdapter extends ProviderAdapter {
   // read-only filesystem mode, so read-only review is refused (fail-closed)
   // instead of silently running with write access.
   async capabilities() { return capabilities({ headless: true, structuredEvents: true, streaming: true, sessionResume: true, toolApproval: true, sandboxControl: true, modelSelection: true }); }
+  supportsExplicitModelLock(model) { return typeof model === "string" && model !== "default" && MODEL.test(model); }
+  observeModelLock(model, result) { return checkModelLock(this.id, model, result.stdout, result.stdoutTruncated); }
   async execute(request) {
     // `agy --print` consumes the next positional as its prompt, so every other
     // flag must come first and `--print` must be the last flag. Passing
@@ -25,6 +28,15 @@ class AgyAdapter extends ProviderAdapter {
     const args = [...this.commandPrefixArgs, "--output-format", "stream-json"];
     if (request.model && request.model !== "default") args.push("--model", request.model);
     if (request.mode) args.push("--mode", request.mode);
+    if (request.sessionStage === "plan") {
+      // Official per-session settings, not a rewrite of the user's settings.
+      // Deny write/tool execution even if a persistent allow rule exists.
+      args.push("--settings", JSON.stringify({
+        toolPermission: "request-review", useG1Credits: false,
+        permissions: { deny: ["write_file(*)", "command(*)", "unsandboxed(*)",
+          "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] }
+      }));
+    }
     assertSandboxHonourable({
       requested: request.sandbox,
       providerId: this.id,

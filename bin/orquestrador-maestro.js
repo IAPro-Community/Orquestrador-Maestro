@@ -129,6 +129,7 @@ Uso:
   orquestrador-maestro benchmark run [scenario] [--scenario ID] [--condition CONDITION] [opcoes]
   orquestrador-maestro benchmark validate <scenario>
   orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|suite> [opcoes]
+  orquestrador-maestro session [--project-path PATH] [--profile-file JSON]
   orquestrador-maestro run [--provider ID] [--profile ID] [--policy ID] [--workspace PATH] "tarefa"
   orquestrador-maestro go [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
   orquestrador-maestro plan [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
@@ -1171,6 +1172,7 @@ function runBenchmarkCommand(args) {
 }
 
 async function dispatch(command, args) {
+  if (command === "session") return require("../cli/commands/session").handleSessionCommand(args);
   if (command === "go" || command === "plan") {
     return handleGoCommand(args, command === "plan");
   }
@@ -1353,7 +1355,7 @@ function flushStream(stream) {
 }
 
 async function main() {
-  const [command = "--help", ...args] = process.argv.slice(2);
+  const [command = process.stdin.isTTY && process.stdout.isTTY ? "session" : "--help", ...args] = process.argv.slice(2);
   let exitCode = 0;
   let errorName = null;
 

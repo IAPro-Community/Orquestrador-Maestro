@@ -1,0 +1,103 @@
+"use strict";
+
+// Deliberately separate from usage telemetry: a requested model is not evidence.
+// Only structured provider envelopes count, never assistant text or stderr.
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
+const QUALIFIED_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
+function jsonEvents(stdout) {
+  return String(stdout || "").split("\n").flatMap(line => {
+    try { const event = JSON.parse(line); return event && typeof event === "object" ? [event] : []; }
+    catch { return []; }
+  });
+}
+function identity(value, pattern) {
+  return typeof value === "string" && pattern.test(value) ? value : null;
+}
+function checkModelLock(providerId, expected, stdout, truncated = false) {
+  const events = jsonEvents(stdout);
+  const observed = new Set();
+  let complete = false;
+  const sessions = new Set();
+  let error = false;
+  if (providerId === "agy") {
+    // Official headless init.model = active model, present with --model.
+    // Bind it to one successful result for the same conversation. A naked
+    // init or a value repeated by the model is never a completed execution.
+    let initCount = 0;
+    let resultCount = 0;
+    let initId = null;
+    let resultId = null;
+    let active = null;
+    for (const event of events) {
+      if (event.event === "error" || event.type === "error") error = true;
+      if (event.event === "init") {
+        initCount++;
+        initId = event.conversation_id || null;
+        active = identity(event.init?.model, MODEL);
+        if (active) observed.add(active);
+      }
+      if (event.event === "step_update" && event.step_update?.model) {
+        const model = identity(event.step_update.model, MODEL);
+        if (model) observed.add(model);
+      }
+      if (event.event === "result") {
+        resultCount++;
+        resultId = event.result?.conversation_id || null;
+        const model = identity(event.result?.model, MODEL);
+        if (model) observed.add(model);
+        if (event.result?.status !== "SUCCESS") error = true;
+      }
+    }
+    complete = initCount === 1 && resultCount === 1 && Boolean(active && initId && initId === resultId);
+  } else if (providerId === "opencode") {
+    let finishes = 0;
+    let attributed = 0;
+    for (const event of events) {
+      if (event.type === "error" || event.error) error = true;
+      // Step completion is evidence of an executed generation, not a model
+      // selection request. Require a provider-qualified model on every step.
+      if (event.type !== "step_finish") continue;
+      finishes++;
+      sessions.add(event.sessionID || event.session_id || null);
+      const provider = identity(event.providerID ?? event.part?.providerID, MODEL);
+      const model = identity(event.modelID ?? event.part?.modelID, MODEL);
+      if (provider && model) { observed.add(provider + "/" + model); attributed++; }
+    }
+    complete = finishes > 0 && finishes === attributed && sessions.size === 1 && !sessions.has(null);
+  }
+  const models = [...observed].sort();
+  const code = error ? "PROVIDER_REPORTED_ERROR" : models.some(model => model !== expected)
+    ? "MODEL_LOCK_MISMATCH" : truncated || !complete || models.length !== 1
+      ? "MODEL_LOCK_UNVERIFIED" : null;
+  return Object.freeze({ requested: expected, observed: models, source: "provider-events", verified: code === null, code });
+}
+
+function supportsModelLock(adapter, model) {
+  return typeof adapter?.supportsExplicitModelLock === "function" &&
+    adapter.supportsExplicitModelLock(model) === true &&
+    typeof adapter.observeModelLock === "function";
+}
+function opencodeSessionId(stdout) {
+  const events = jsonEvents(stdout);
+  const ids = new Set(events.filter(event => event.type === "step_finish")
+    .map(event => event.sessionID || event.session_id || null));
+  const id = ids.size === 1 ? [...ids][0] : null;
+  return typeof id === "string" && /^ses_[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
+}
+function checkOpenCodeExport(expected, sessionId, exported) {
+  const messages = exported?.messages;
+  if (exported?.info?.id !== sessionId || !Array.isArray(messages)) return null;
+  const assistants = messages.filter(message => message?.info?.role === "assistant");
+  if (!assistants.length || assistants.some(message => message.info.sessionID !== sessionId)) return null;
+  const observed = assistants.map(message => {
+    const provider = identity(message.info.providerID, MODEL);
+    const model = identity(message.info.modelID, MODEL);
+    return provider && model ? provider + "/" + model : null;
+  });
+  if (observed.includes(null)) return null;
+  const models = [...new Set(observed)].sort();
+  const verified = models.length === 1 && models[0] === expected;
+  return Object.freeze({ requested: expected, observed: models, source: "sanitized-session-metadata",
+    verified, code: verified ? null : "MODEL_LOCK_MISMATCH" });
+}
+module.exports = { MODEL, QUALIFIED_MODEL, jsonEvents, checkModelLock, supportsModelLock, opencodeSessionId, checkOpenCodeExport };

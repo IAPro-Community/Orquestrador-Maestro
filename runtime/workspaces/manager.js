@@ -59,8 +59,9 @@ class WorkspaceManager {
     return Object.freeze({ id: `${runId}-${stepId}`, path: directory, isolated: true });
   }
 
-  async createSessionWorktree({ repositoryPath, projectId, sessionId, ref = "HEAD", includeWorkingTree = true }) {
+  async createSessionWorktree({ repositoryPath, projectId, sessionId, ref = "HEAD", includeWorkingTree = true, branch }) {
     assertSafeSegment(projectId, "projectId"); assertSafeSegment(sessionId, "sessionId");
+    if (branch !== undefined) assertSafeSegment(branch, "branch");
     const repositoryRoot = path.resolve((await runGit(["rev-parse", "--show-toplevel"], repositoryPath)).trim());
     const directory = path.resolve(this.sessionRootDirectory, projectId, sessionId);
     const relative = path.relative(this.sessionRootDirectory, directory);
@@ -68,7 +69,7 @@ class WorkspaceManager {
     if (fs.existsSync(directory)) throw new Error(`workspace already exists: ${directory}`);
     fs.mkdirSync(path.dirname(directory), { recursive: true, mode: 0o700 });
     try {
-      await runGit(["worktree", "add", "--detach", directory, ref], repositoryRoot);
+      await runGit(["worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), directory, ref], repositoryRoot);
       if (includeWorkingTree) await this.copyWorkingTreeState(repositoryRoot, directory);
       return Object.freeze({ id: sessionId, path: directory, isolated: true, repositoryPath: repositoryRoot, ref });
     } catch (error) {
