@@ -41,6 +41,12 @@ if (kind === "agy") {
     if (permissions.bash !== "deny" || permissions.external_directory !== "deny" ||
         permissions.edit["form.js"] !== "allow" || permissions.edit["*"] !== "deny") process.exit(13);
   }
+  if (scenario === "slow") {
+    // Long-running executor for cancellation tests; leaves a pid marker for orphan checks.
+    fs.writeFileSync(path.join(process.env.HOME, "executor.pid"), String(process.pid));
+    setTimeout(() => process.exit(0), 120000);
+    return;
+  }
   if (scenario === "execution-error") { console.error("synthetic provider failed"); process.exit(7); }
   if (scenario === "quota") { console.error("429 quota exceeded"); process.exit(1); }
   if (scenario === "auth") { console.error("401 authentication required"); process.exit(1); }
