@@ -134,3 +134,16 @@ Known limits:
 - The timeout case runs through `MaestroApplication` directly: `runs.submit`
   has no way to set a short deadline.
 
+
+## Goal Loop com correção limitada (2026-12-23, Linux x86_64)
+
+SHA `edf9ab1`; opencode v2.4.6 e agy 1.6.3; Node v22.17.0. Verificadores fora do repositório, para que o valor esperado só chegue ao provider pelo relato de falha do Maestro.
+
+| Caso | Resultado |
+| --- | --- |
+| DAG OpenCode → AGY: falha, correção e revalidação | `PASS` em 3 submissões e 4 chamadas; custo desconhecido |
+| Mesma falha repetida (OpenCode) | `BLOCKED_NEEDS_USER` (`REPEATED_FAILURE_LIMIT`) após 3 chamadas |
+| Worker em `systemd --user`, `restart` com provider ativo | Run em curso drenado, cadeia retomada até `PASS` |
+| `SIGKILL` da unidade com provider ativo, depois `runs reconcile --apply` | `RECONCILIATION_REQUIRED`, sem novo dispatch |
+
+Os ensaios duraram minutos: **não** houve execução de uma noite inteira. Codex (sem login) e Claude (sem escrita no caminho durável) não participaram da correção.
