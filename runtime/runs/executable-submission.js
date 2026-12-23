@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const path = require("node:path");
+const { isDeniedCommand } = require("../governance/policy-enforcer");
 const { GraphValidator } = require("../planner/graph-validator");
 const { createTaskGraphProposal } = require("../planner/task-graph-proposal");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
@@ -51,7 +52,9 @@ function canonicalPlanDigest(semanticTasks) {
     title: task.title,
     objective: task.objective,
     dependsOn: [...task.dependsOn],
-    acceptanceCriteria: [...task.acceptanceCriteria]
+    acceptanceCriteria: [...task.acceptanceCriteria],
+    // Only when declared, so plans without checks keep their digest.
+    ...(task.checks?.length ? { checks: task.checks } : {})
   }));
   return hash(JSON.stringify(payload));
 }
@@ -66,7 +69,35 @@ function approvedTaskContent(task) {
     .map((criterion) => String(criterion).trim())
     .filter(Boolean)
     .join("\n");
-  return Object.freeze({ description, acceptanceText });
+  return Object.freeze({ description, acceptanceText,
+    ...(task.checks?.length ? { checks: task.checks } : {}) });
+}
+
+/** What the manifest's acceptanceDigest binds: the criteria and their proof commands. */
+function acceptanceBinding({ acceptanceText, checks }) {
+  return checks?.length ? `${acceptanceText}\n${JSON.stringify(checks)}` : acceptanceText;
+}
+
+// The human approves each command with the plan; it is the only way a
+// criterion can be proven. Provider claims never count.
+function validateChecks(task) {
+  if (task.checks === undefined) return undefined;
+  const criteria = task.acceptanceCriteria.map((criterion) => criterion.trim());
+  if (!Array.isArray(task.checks) || task.checks.length > 20) {
+    throw invalidParams("task.checks must be an array of up to 20 entries");
+  }
+  return Object.freeze(task.checks.map((check) => {
+    const criterion = typeof check?.criterion === "string" ? check.criterion.trim() : "";
+    const command = typeof check?.command === "string" ? check.command.trim() : "";
+    if (!criteria.includes(criterion) || !command || command.length > 500 ||
+        Object.keys(check).some((key) => !["criterion", "command"].includes(key))) {
+      throw invalidParams("each check needs a declared acceptance criterion and a command");
+    }
+    if (isDeniedCommand(command)) {
+      throw bad("check command is denied by policy", "POLICY_DENIED");
+    }
+    return Object.freeze({ criterion, command });
+  }));
 }
 
 function validateArtifact(artifact) {
@@ -131,7 +162,10 @@ function validateSubmissionPlan(plan) {
   if (!validation.valid || !validation.normalizedProposal?.tasks?.length) {
     throw bad("plan must pass Maestro DAG validation before durable submission", "PLAN_NOT_EXECUTABLE");
   }
-  return validation.normalizedProposal.tasks;
+  return validation.normalizedProposal.tasks.map((task) => {
+    const checks = validateChecks(plan.tasks.find((raw) => raw.id === task.id) || {});
+    return checks?.length ? Object.freeze({ ...task, checks }) : task;
+  });
 }
 
 function supportedSandbox(adapter, caps, requested) {
@@ -340,7 +374,7 @@ async function persistExecutableTasks({ store, projectId, planDigest, semanticTa
         semanticTaskId: task.id,
         executablePlanDigest: planDigest,
         promptDigest: hash(content.description),
-        acceptanceDigest: hash(content.acceptanceText)
+        acceptanceDigest: hash(acceptanceBinding(content))
       })
     });
   }
@@ -377,9 +411,9 @@ function createApprovedTaskResolver({ store }) {
     }
     const content = approvedTaskContent(candidates[0].metadata.semantic);
     if (hash(content.description) !== subject.promptDigest ||
-        hash(content.acceptanceText) !== subject.acceptanceDigest ||
+        hash(acceptanceBinding(content)) !== subject.acceptanceDigest ||
         hash(content.description) !== candidates[0].metadata.promptDigest ||
-        hash(content.acceptanceText) !== candidates[0].metadata.acceptanceDigest) {
+        hash(acceptanceBinding(content)) !== candidates[0].metadata.acceptanceDigest) {
       throw bad("approved executable artifact digest mismatch", "EXECUTABLE_ARTIFACT_MISMATCH");
     }
     return Object.freeze(content);
@@ -494,7 +528,7 @@ async function submitExecutablePlan({
         headCommit: binding.headCommit,
         branch: binding.branch,
         promptDigest: hash(content.description),
-        acceptanceDigest: hash(content.acceptanceText),
+        acceptanceDigest: hash(acceptanceBinding(content)),
         sandbox: assignment.sandbox,
         maxAttempts: DEFAULT_TASK_MAX_ATTEMPTS,
         maxDurationMs: DEFAULT_TASK_MAX_DURATION_MS,
@@ -540,6 +574,7 @@ module.exports = {
   validateApprovalReceipt,
   createTrustedApprovalVerifier,
   createApprovedTaskResolver,
+  acceptanceBinding,
   resolveProjectIdForRoot,
   submitExecutablePlan,
   validateArtifact,

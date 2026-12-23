@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { bad } = require("./submission-admission");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
+const { acceptanceBinding } = require("./executable-submission");
 const { bindingFromRealGitWorktree } = require("./workspace-authority");
 
 const hash = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -84,7 +85,7 @@ function createApplicationSubmissionPorts({
           hash(source.description) !== target.promptDigest ||
           typeof source.acceptanceText !== "string" ||
           Buffer.byteLength(source.acceptanceText, "utf8") > 8000 ||
-          hash(source.acceptanceText) !== target.acceptanceDigest) {
+          hash(acceptanceBinding(source)) !== target.acceptanceDigest) {
         throw bad("approved executable artifact digest mismatch",
           "EXECUTABLE_ARTIFACT_MISMATCH");
       }
@@ -106,6 +107,7 @@ function createApplicationSubmissionPorts({
         // during this trust-bound durable submission. Legacy one-shot Runs are
         // unaffected; goal acceptance is blocked if the verifier is changed.
         requireVerificationConfigIntegrity: true,
+        criterionChecks: source.checks || [],
         semanticTask: {
           id: target.taskId, objective: source.description,
           acceptanceCriteria: source.acceptanceText.split("\n").map((item) => item.trim()).filter(Boolean),

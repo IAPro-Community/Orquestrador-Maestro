@@ -499,3 +499,67 @@ test("a short task id admitted by the manifest also dispatches", async (t) => {
   await worker.step();
   assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "COMPLETED");
 });
+
+async function proofRun(t, { key, checkScript = "process.exit(0)", checks, onExecute }) {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"), checkScript);
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "check");
+  const execute = f.provider.execute.bind(f.provider);
+  f.provider.execute = async (request) => { onExecute?.(f.projectRoot); return execute(request); };
+  const params = submitParams(key);
+  params.artifact.sha256 = sha(params.artifact.content);
+  if (checks !== null) {
+    params.plan.tasks[0].checks = checks ||
+      [{ criterion: "README inspected without changes", command: "node check.js" }];
+  }
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  await createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-proof-0001", pollIntervalMs: 50
+  }).step();
+  const row = await f.store.getRunSubmission(ack.submissionId);
+  const [decision] = await f.store.listGoalLoopDecisions({ submissionId: ack.submissionId });
+  const proofs = (await f.store.listEvidence({ runId: row.runId }))
+    .filter((item) => item.producer === "DETERMINISTIC_VERIFIED");
+  return { status: row.status, decision: decision.decision, reason: decision.reason, proofs: proofs.length };
+}
+
+test("an approved check run by Maestro proves the criterion and the goal passes", async (t) => {
+  assert.deepEqual(await proofRun(t, { key: "submit-proof-pass-01" }),
+    { status: "COMPLETED", decision: "PASS", reason: undefined, proofs: 1 });
+});
+
+test("a criterion without an approved check never passes", async (t) => {
+  const result = await proofRun(t, { key: "submit-proof-none-01", checks: null });
+  assert.equal(result.decision, "BLOCKED_NEEDS_USER");
+  assert.equal(result.proofs, 0);
+});
+
+test("a failing check fails the run even though the provider exited zero", async (t) => {
+  const result = await proofRun(t, { key: "submit-proof-fail-01", checkScript: "process.exit(1)" });
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.proofs, 0);
+});
+
+test("a provider that rewrites the check gets no proof", async (t) => {
+  const result = await proofRun(t, {
+    key: "submit-proof-tamper-01", checkScript: "process.exit(1)",
+    onExecute: (root) => fs.writeFileSync(path.join(root, "check.js"), "process.exit(0)")
+  });
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.proofs, 0);
+  assert.notEqual(result.decision, "PASS");
+});
+
+test("checks are bound to declared criteria and obey the deny policy", async (t) => {
+  for (const [checks, code] of [
+    [[{ criterion: "something else", command: "node check.js" }], "INVALID_SUBMISSION_PARAMS"],
+    [[{ criterion: "README inspected without changes", command: "git push" }], "POLICY_DENIED"]
+  ]) {
+    await assert.rejects(proofRun(t, { key: "submit-proof-bad-001", checks }), { code });
+  }
+});

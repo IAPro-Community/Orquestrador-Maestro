@@ -12,7 +12,7 @@ const { estimateCost, addCosts, loadPricing } = require("../telemetry/cost-estim
 const HASH = /^[a-f0-9]{64}$/;
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECISIONS = new Set(["PASS", "CORRECTIVE_REVIEW", "BLOCKED_NEEDS_USER"]);
-const MAX_EVIDENCE_ITEMS = 10;
+const MAX_EVIDENCE_ITEMS = 20;
 
 function diagnosticCode(error, fallback) {
   const code = String(error?.code || "");
@@ -175,8 +175,8 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
         run.metadata?.semanticTaskId === task.taskId &&
         run.metadata?.semanticTask?.id === task.taskId;
       // Old, unclassified evidence or agent-reported claims are not proof.
-      // No current adapter is authorized to mint DETERMINISTIC_VERIFIED
-      // criterion receipts; the future trusted verifier must issue those.
+      // Only Maestro's run of an approved check mints DETERMINISTIC_VERIFIED
+      // criterion receipts; provider claims are recorded as AGENT_REPORTED.
       const evidence = verification?.runId === runId && boundTask &&
         run.metadata?.evidencePolicyVersion === 1
         ? rawEvidence.filter((item) => item?.runId === runId &&
@@ -184,6 +184,8 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
             item.producer === "DETERMINISTIC_VERIFIED" &&
             item.metadata?.provenance === "DETERMINISTIC_VERIFIED")
           .slice(0, MAX_EVIDENCE_ITEMS)
+          // Binding checked above: completion rules key on the plan task id.
+          .map((item) => ({ ...item, taskId: task.taskId }))
         : [];
       results.set(task.taskId, {
         status: "completed",
