@@ -1,5 +1,13 @@
 # Changelog
 
+## Não publicado
+
+- Segurança (#121): o terminal gerenciado aplica a deny-policy; `update` instala a versão exata resolvida; `memory import` descarta campos fora do schema e promoção forjada; telemetria envia só o nome das flags; configuração 0600; cache do manual OpenAI por usuário.
+- Windows (#106): `update` não tenta substituir a própria CLI em execução; mostra o comando a rodar.
+- Instalação (#107): link em quarentena não trava mais `install`/`update`; o sync não move links para a quarentena.
+- `verify` (#105): o limite de 64 diretórios conta apenas skills gerenciadas pelo Maestro.
+- Dependências (#89): `@types/node` alinhado ao Node 20; Dependabot ignora majors que quebram esse piso.
+
 ## 1.3.1 - 2026-12-16
 
 - Instalador Bash: substituição de placeholders compatível com BSD sed (macOS) e GNU sed, sem executar quatro processos sed auxiliares a cada arquivo (#94). Preserva caracteres especiais e calcula escapes uma vez.
