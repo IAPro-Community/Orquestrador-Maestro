@@ -1,0 +1,6 @@
+{ "version": 2, "id": "strong-cheap-reviewer",
+  "planner":  { "provider": "claude", "model": "claude-opus-5-5" },
+  "executor": { "provider": "claude", "model": "claude-haiku-5-5" },
+  "reviewer": { "provider": "codex", "model": "gpt-6-luna" },
+  "review": "auto",
+  "limits": { "planMaxTurns": 6, "implementMaxTurns": 16, "timeoutMs": 600000 }, "budget": { "maxCalls": 8 } }

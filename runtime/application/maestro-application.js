@@ -42,7 +42,7 @@ const {
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 const { samePhysicalPath } = require("../runs/workspace-authority");
-const { supportsModelLock } = require("../providers/model-lock");
+const { supportsModelLock, toolMajor } = require("../providers/model-lock");
 const { checkSessionScope } = require("../interaction/session-scope");
 
 // A run may execute in any live, attached Git worktree of the registered
@@ -272,7 +272,7 @@ function listSourceFiles(workspacePath, relativePath = "") {
 }
 
 class ProviderRegistry {
-  constructor(adapters = [new CodexAdapter(), new ClaudeAdapter(), new AgyAdapter(), new OpenCodeAdapter()]) {
+  constructor(adapters = [new CodexAdapter({ verifyModelFromSession: true }), new ClaudeAdapter(), new AgyAdapter(), new OpenCodeAdapter()]) {
     this.adapters = new Map(adapters.map((adapter) => [adapter.id, adapter]));
   }
   get(id) { return this.adapters.get(id) || null; }
@@ -470,8 +470,8 @@ class MaestroApplication {
     }
     const installation = await provider.detect();
     if (!installation.installed) throw new Error(`provider not installed: ${provider.id}`);
-    if (request.interactiveScope?.stage === "implement" &&
-        Number(String(installation.version || "").match(/\b(\d+)\.\d+\.\d+\b/)?.[1]) !== request.interactiveScope.toolMajor) {
+    if (request.interactiveScope?.stage === "implement" && request.interactiveScope.toolMajor !== undefined &&
+        toolMajor(installation.version) !== request.interactiveScope.toolMajor) {
       const error = new Error("Versão do OpenCode mudou durante a sessão");
       error.code = "OPENCODE_PERMISSION_VERSION_UNSUPPORTED";
       throw error;
@@ -826,8 +826,10 @@ class MaestroApplication {
     const before = snapshot(workspacePath);
     // Freeze verifier configuration BEFORE the provider can mutate it.
     // Only executable, trust-bound submissions enable this stricter gate.
+    // Tests named in an approved plan may change; everything else that decides the verdict stays frozen.
+    const verifierScope = { exclude: request.interactiveScope?.testPaths || [] };
     const verifierBaseline = request.requireVerificationConfigIntegrity === true
-      ? verifierConfigSnapshot(workspacePath) : null;
+      ? verifierConfigSnapshot(workspacePath, verifierScope) : null;
     const preDispatchCommands = verifierBaseline
       ? (request.verificationCommands || this.inferProjectVerification(workspacePath)) : null;
     // Approved per-criterion proof commands. Files they name are frozen too.
@@ -896,13 +898,13 @@ class MaestroApplication {
       // returned handle and reconciled through the normal cancelled result.
       if (request.interactiveScope) {
         if (signal?.aborted) throw new Error("SESSION_CANCELLED");
-        const scopeBlock = checkSessionScope(workspacePath, { ...request.interactiveScope, stage: "plan" });
+        const scopeBlock = checkSessionScope(workspacePath, { ...request.interactiveScope, stage: request.interactiveScope.stage === "review" ? "review" : "plan" });
         if (scopeBlock) throw new Error(scopeBlock);
         if (verifierBaseline?.unsafe) throw new Error("VERIFICATION_BASELINE_UNSAFE");
-        if (request.interactiveScope.stage === "implement" && !preDispatchCommands?.length)
+        if (request.interactiveScope.stage === "implement" && !preDispatchCommands?.length && request.verificationNotApplicable !== true)
           throw new Error("VERIFICATION_COMMANDS_MISSING");
       }
-      handle = await provider.execute({ sessionStage: request.interactiveScope?.stage,
+      handle = await provider.execute({ account: request.account, maxTurns: request.maxTurns, sessionStage: request.interactiveScope?.stage,
         sessionAllowedPaths: request.interactiveScope?.allowedPaths,
         sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: executionTimeoutMs, onEvent: (event) => this.record(run.id, event.type, event) });
       this.activeRuns.set(run.id, handle);
@@ -1026,7 +1028,7 @@ class MaestroApplication {
     }
     let modelLock = null;
     if (request.interactiveScope) {
-      try { modelLock = await provider.observeModelLock(request.model, result, { workspacePath }); }
+      try { modelLock = await provider.observeModelLock(request.model, result, { workspacePath, account: request.account, toolMajor: request.interactiveScope?.toolMajor }); }
       catch { /* Metadata unavailable must not imply the requested model ran. */ }
       if (!modelLock) modelLock = { requested: request.model, observed: [], source: "unavailable",
         verified: false, code: "MODEL_LOCK_UNVERIFIED" };
@@ -1036,6 +1038,9 @@ class MaestroApplication {
     const stageBlock = result.sessionPolicyChanged ? "OPENCODE_POLICY_CHANGED" : modelLock && !modelLock.verified ? modelLock.code : scopeBlock;
     const executionStatus = result.cancelled ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === 0 && !stageBlock ? "completed" : "failed";
     if (modelLock) await this.record(run.id, "provider.model_observed", modelLock);
+    // Only "<provider>:<profile>" is persisted: never an e-mail, account id or credential.
+    if (request.account) await this.record(run.id, "provider.account", { provider: request.account.provider,
+      profile: request.account.profile, requested: request.account.requested, balanced: request.account.balanced === true });
     let primaryChildAgents = [];
     try {
       primaryChildAgents = [...extractChildAgents({ providerId: provider.id, stdout: result?.stdout })];
@@ -1058,7 +1063,7 @@ class MaestroApplication {
     const changes = diff(workspacePath);
     const artifact = core.createArtifact({ id: id("artifact"), runId: run.id, stepId: step.id, type: "DIFF", name: "git-diff", createdAt: new Date().toISOString(), metadata: durableChangeArtifactMetadata(before, changes) });
     await this.store.saveArtifact(artifact); await this.record(run.id, "artifact.created", { artifactId: artifact.id, type: artifact.type });
-    const verifierAfter = verifierBaseline ? verifierConfigSnapshot(workspacePath) : null;
+    const verifierAfter = verifierBaseline ? verifierConfigSnapshot(workspacePath, verifierScope) : null;
     let verifierConfigDrift = Boolean(verifierBaseline &&
       (verifierBaseline.unsafe || verifierAfter.unsafe ||
         verifierBaseline.digest !== verifierAfter.digest));
@@ -1082,17 +1087,19 @@ class MaestroApplication {
       commands: verifierConfigDrift || (request.interactiveScope && (stageBlock || executionStatus !== "completed")) ? [] : commands,
       cwd: workspacePath,
       timeoutMs: executionTimeoutMs,
+      signal,
       notApplicable: !verifierConfigDrift && !stageBlock && verificationApplicability,
       notApplicableReason: verificationReason
     });
     if (verifierBaseline) {
-      const finalInputs = verifierConfigSnapshot(workspacePath);
+      const finalInputs = verifierConfigSnapshot(workspacePath, verifierScope);
       verifierConfigDrift = verifierConfigDrift || finalInputs.unsafe || finalInputs.digest !== verifierBaseline.digest ||
         checkInputs !== checkInputsDigest(workspacePath, criterionChecks);
       const provenance = Object.freeze({
         schemaVersion: 1, taskId: task.id, runId: run.id,
         ...verifierBaseline.binding,
         inputCount: verifierBaseline.inputCount,
+        ...(verifierScope.exclude.length ? { editableTests: [...verifierScope.exclude] } : {}),
         baselineDigest: verifierBaseline.digest,
         beforeVerificationDigest: verifierAfter.digest,
         afterVerificationDigest: finalInputs.digest,
@@ -1186,7 +1193,11 @@ class MaestroApplication {
     // A failed deterministic check must stop a durable DAG even under the
     // legacy compatibility policy; otherwise dependent tasks can run on bad code.
     const durableVerificationFailed = Boolean(verifierBaseline && verification.status === "failed");
-    const sessionVerificationFailed = request.interactiveScope?.stage === "implement" && verification.status !== "passed";
+    // A project without any verifier may still finish its run, but only through the explicit not-applicable skip the
+    // session asked for; the outcome then stays unvalidated and the diff goes to a human before reaching the project.
+    const sessionUnverifiedAccepted = request.verificationNotApplicable === true && verification.status === "skipped" &&
+      verification.metadata?.applicability === "not_applicable";
+    const sessionVerificationFailed = request.interactiveScope?.stage === "implement" && verification.status !== "passed" && !sessionUnverifiedAccepted;
     const status = executionStatus === "completed" && !sessionVerificationFailed && !durableVerificationFailed && !reviewBlocking && !hasCriticalFinding && governance.blocking.length === 0 && (!strictGate || (verification.status === "passed" && completion.eligible)) ? "completed" : executionStatus === "cancelled" ? "cancelled" : executionStatus === "timed_out" ? "timed_out" : "failed";
     const completedAt = new Date().toISOString();
     const finalizedResolution = finalizeResolution({
@@ -1197,8 +1208,10 @@ class MaestroApplication {
       review,
       reason: unexpectedSubagents
         ? "delegation-contract-violated"
-        : stageBlock || governance.blocking[0] || (hasCriticalFinding ? "quality-finding" : reviewBlocking ? "review-blocking" : null),
-      needsAttention: unexpectedSubagents,
+        : stageBlock || governance.blocking[0] || (hasCriticalFinding ? "quality-finding" : reviewBlocking ? "review-blocking" : null) ||
+          (sessionUnverifiedAccepted && request.interactiveScope ? "unverified-no-verifier" : null),
+      // Nothing proved an unverified session change: it needs a human, it is never "validated".
+      needsAttention: unexpectedSubagents || Boolean(sessionUnverifiedAccepted && request.interactiveScope),
       now: completedAt
     });
     const terminalStepRecord = { ...step, status: status === "completed" ? "completed" : status === "cancelled" ? "cancelled" : "failed", completedAt };
