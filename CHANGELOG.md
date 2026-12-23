@@ -8,6 +8,12 @@
 - `verify` (#105): o limite de 64 diretórios conta apenas skills gerenciadas pelo Maestro.
 - Dependências (#89): `@types/node` alinhado ao Node 20; Dependabot ignora majors que quebram esse piso.
 
+### Goal Loop e execução durável
+
+- Cada critério de aceite pode declarar um comando de verificação aprovado; só ele prova o critério (#67).
+- Correção automática limitada por `goalPolicy`, opt-in via `MAESTRO_GOAL_LOOP=bounded` (#67).
+- Corrigidos: id curto de tarefa corrompia o ledger; OpenCode 2.x travava headless; processos descendentes sobreviviam ao cancelamento (#48).
+
 ## 1.3.1 - 2026-12-16
 
 - Instalador Bash: substituição de placeholders compatível com BSD sed (macOS) e GNU sed, sem executar quatro processos sed auxiliares a cada arquivo (#94). Preserva caracteres especiais e calcula escapes uma vez.

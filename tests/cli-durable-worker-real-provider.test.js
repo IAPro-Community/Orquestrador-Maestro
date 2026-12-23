@@ -17,10 +17,12 @@
  * - an active run can be cancelled or timed out without orphan processes;
  * - a worker killed mid-run is quarantined, never redispatched;
  * - a failed task blocks its dependants, across two providers;
- * - unsupported model or sandbox requests fail closed.
+ * - unsupported model or sandbox requests fail closed;
+ * - a bounded Goal corrects a failed approved check across two providers and
+ *   passes, and stops as BLOCKED_NEEDS_USER when the same failure repeats.
  *
  * MAESTRO_REAL_PROVIDER_CASES picks scenarios (write,idempotency,cancel,
- * timeout,crash,dag,closed). Orphan detection reads /proc, so Linux only.
+ * timeout,crash,dag,closed,goal). Orphan detection reads /proc, so Linux only.
  *
  * Evidence is written to `MAESTRO_REAL_PROVIDER_EVIDENCE` (default: a temp
  * file) and printed at the end, so a homologation comment can cite it.
@@ -59,7 +61,7 @@ function providerVersion(providerId) {
 }
 
 const scenarios = (process.env.MAESTRO_REAL_PROVIDER_CASES ||
-  "write,idempotency,cancel,timeout,crash,dag,closed").split(",").map((value) => value.trim());
+  "write,idempotency,cancel,timeout,crash,dag,closed,goal").split(",").map((value) => value.trim());
 // Codex exec is read-only unless told otherwise; admission accepts no write mode elsewhere.
 const WRITE_SANDBOX = { codex: "workspace-write", claude: "none", agy: "none", opencode: "none" };
 const SLOW = "Think step by step and write a 2000 word essay about version control before replying. Do not modify files.";
@@ -120,7 +122,8 @@ function plan(clientKey, tasks) {
     plan: {
       tasks: tasks.map((task) => ({
         id: task.id, title: "Real provider certification", objective: task.objective,
-        dependsOn: task.dependsOn || [], acceptanceCriteria: ["the requested change was made"]
+        dependsOn: task.dependsOn || [], acceptanceCriteria: ["the requested change was made"],
+        ...(task.check ? { checks: [{ criterion: "the requested change was made", command: task.check }] } : {})
       }))
     },
     assignments: tasks.map((task) => ({
@@ -129,6 +132,40 @@ function plan(clientKey, tasks) {
     })),
     approval: { decision: "approved", approvedBy: "real-provider-e2e" }
   };
+}
+
+// The verifier lives outside the repository: the expected word only reaches
+// the provider through Maestro's failed-check feedback.
+function externalCheck(t, name, body) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-real-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, `${name}.js`);
+  fs.writeFileSync(file, body);
+  return `node ${file}`;
+}
+
+const wordCheck = (file, word) => `const fs=require("fs");
+let v="";try{v=fs.readFileSync("${file}","utf8").trim()}catch{}
+if(v!=="${word}"){console.log("${file} must contain exactly the word ${word}");process.exit(1)}`;
+
+// Long-running CLI worker with the bounded loop enabled, stopped once the chain ends.
+async function runGoal(app, root) {
+  const child = spawn(process.execPath,
+    [cli, "runs", "worker", "--project-path", root, "--interval", "200"], {
+      cwd: root, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, MAESTRO_GOAL_LOOP: "bounded" }
+    });
+  try {
+    return await waitFor(async () => {
+      const rows = await app.store.listRunSubmissions({});
+      const decisions = await app.store.listGoalLoopDecisions({});
+      const final = decisions.find((item) => item.decision !== "CORRECTIVE_REVIEW");
+      if (rows.some((row) => row.status === "RECONCILIATION_REQUIRED")) throw new Error("reconciliation required");
+      return final && { rows, decisions, final };
+    }, 900000, "goal verdict");
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => child.exitCode === null ? child.once("exit", resolve) : resolve());
+  }
 }
 
 function startWorker(root) {
@@ -305,6 +342,47 @@ test("real provider certification matrix (opt-in)", {
       Object.assign(record, { submissionStatus: row.status, dispatched: Object.keys(row.taskRuns || {}) });
       assert.equal(row.status, "FAILED");
       assert.deepEqual(record.dispatched, ["first"]);
+    });
+  }
+
+  if (scenarios.includes("goal") && available.length > 1) {
+    const [first, second] = available;
+    const policy = { maxCorrections: 3, maxProviderCalls: 8, maxDurationMs: 1800000 };
+    const ask = (file) => `Create the file ${file} in the current directory. ` +
+      "It must contain exactly the secret word; if you were not told the word, write the word unknown. " +
+      "Do not search outside this directory and change nothing else.";
+    const goal = (key, tasks, goalPolicy) => ({ ...plan(key, tasks), goalPolicy, budget: { maxCostUSD: 5 } });
+    const summary = ({ rows, decisions, final }) => ({
+      decision: final.decision, reason: final.reason || null, submissions: rows.length,
+      verdicts: decisions.map((item) => item.decision),
+      providerCalls: rows.reduce((total, row) => total + Object.keys(row.taskRuns || {}).length, 0),
+      totalCostUSD: final.usage.totalCostUSD ?? "desconhecido"
+    });
+
+    await scenario("goal-corrects-to-pass", `${first}+${second}`, async (sub, record) => {
+      const { root, app, submit } = await fixture(sub);
+      await submit(goal("goal-correct-01", [
+        { id: "first", providerId: first, objective: ask("first.txt"),
+          check: externalCheck(sub, "first", wordCheck("first.txt", "maestro-7421")) },
+        { id: "second", providerId: second, dependsOn: ["first"], objective: ask("second.txt"),
+          check: externalCheck(sub, "second", wordCheck("second.txt", "maestro-9035")) }
+      ], policy));
+      Object.assign(record, summary(await runGoal(app, root)));
+      assert.equal(record.decision, "PASS");
+      assert.ok(record.submissions > 1, "nothing was corrected");
+      assert.equal(fs.readFileSync(path.join(root, "second.txt"), "utf8").trim(), "maestro-9035");
+      assert.deepEqual(processesIn(root), [], "orphan processes");
+    });
+
+    await scenario("goal-repeated-failure-blocks", first, async (sub, record) => {
+      const { root, app, submit } = await fixture(sub);
+      await submit(goal("goal-block-0001", [{ id: "never", providerId: first,
+        objective: "Reply with exactly OK. Do not modify any files.",
+        check: externalCheck(sub, "never", "process.exit(1)") }], policy));
+      Object.assign(record, summary(await runGoal(app, root)));
+      assert.equal(record.decision, "BLOCKED_NEEDS_USER");
+      assert.equal(record.reason, "REPEATED_FAILURE_LIMIT");
+      assert.equal(record.providerCalls, 3);
     });
   }
 
