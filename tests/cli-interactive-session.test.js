@@ -12,7 +12,7 @@ const cli = path.resolve(__dirname, "../bin/orquestrador-maestro.js");
 function run(t, scenario, approval = "sim", planApproval = "sim") {
   const f = fixture(scenario);
   t.after(f.cleanup);
-  const response = spawnSync(process.execPath, [cli, "session", "--project-path", f.root], {
+  const response = spawnSync(process.execPath, [cli, "session", "--project-path", f.root, "--profile", "neon-deepseek"], {
     env: f.env, cwd: f.root, encoding: "utf8", timeout: 30000,
     input: ["1", "ORIGINAL_TASK_MARKER: rejeitar nome vazio ou espaços; aceitar Matemática e preservar UI",
       approval, planApproval, "/plan", "/diff", "/tests", "/exit", ""].join("\n")
@@ -46,6 +46,13 @@ test("full interactive CLI: two simulated CLIs, plan, diff, real final tests, is
   assert.equal(result.store.runs.length, 2);
   assert.ok(result.store.runs.every(item => item.metadata.modelLock.verified));
   assert.equal(result.store.verifications.find(item => item.status === "passed").checks.length, 1);
+});
+
+test("a plan that also lists a test file keeps only the editable files", { skip: process.platform === "win32" }, t => {
+  const result = run(t, "plan-mixed-scope");
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /CONCLUÍDO/);
+  assert.match(result.output, /Arquivos:\n  - form\.js\nRestrições:/);
 });
 
 for (const [scenario, reason, validatorRan] of [

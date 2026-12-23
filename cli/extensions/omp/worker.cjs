@@ -1,69 +1,166 @@
 "use strict";
-// Private, one-shot stdio transport; the existing task session owns every run.
+// Private, one-shot stdio transport; the existing interactive session owns every run.
+// Host → worker: start, approval, continue, decision, cancel. Worker → host: one JSON object per line.
 const readline = require("node:readline");
 const { createRuntimeApplication } = require("../../shared-context");
-const { executeTaskSession, loadTaskProfile } = require("../../../runtime/interaction/task-session");
+const { runMode, failureTail } = require("../../../runtime/interaction/session-modes");
+const { getProfile, getActive } = require("../../../runtime/interaction/profiles");
+const { total } = require("../../../runtime/telemetry/session-usage");
+const { sessionsOf, dropRun, recordPending, settleResult, lockProject } = require("../../../runtime/interaction/result-lifecycle");
+const { createActivityTracker } = require("../../../runtime/interaction/activity");
+const conversation = require("../../../runtime/interaction/conversation");
+
+const codeOf = (error, fallback) => typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code) ? error.code : fallback;
+
+// chosen: picked in this OMP session, wins over everything. preferred: saved choice, only for roles without an account.
+function withAccounts(profile, chosen = {}, preferred = {}) {
+  if (profile.version !== 2) return profile;
+  const role = spec => {
+    const account = chosen[spec?.provider] || spec?.account || preferred[spec?.provider];
+    return spec && typeof account === "string" ? Object.freeze({ ...spec, account }) : spec;
+  };
+  return Object.freeze({ ...profile, planner: role(profile.planner), executor: role(profile.executor), ...(profile.reviewer ? { reviewer: role(profile.reviewer) } : {}) });
+}
+// The plan is always shown; it only stops the flow when a mistake would be expensive.
+const needsApproval = (plan, level) => ["COMPLEX", "DEEP"].includes(level) || plan.files.length > 5 || plan.tests?.length > 0 || plan.steps?.length > 1;
 
 async function main() {
+  const projectPath = process.cwd();
   const input = readline.createInterface({ input: process.stdin, terminal: false });
   const controller = new AbortController();
-  const state = {};
-  let answer, started = false, taskResolve;
-  const taskPromise = new Promise(resolve => { taskResolve = resolve; });
-  const stop = () => { controller.abort(); taskResolve(null); answer?.(false); };
+  // At most one question is open at a time; each accepts only its own answer.
+  let waiting = null, started = false, startResolve;
+  const startPromise = new Promise(resolve => { startResolve = resolve; });
+  const stop = () => { controller.abort(); startResolve(null); const w = waiting; waiting = null; w?.resolve(w.fallback); };
   const emit = (type, data = {}) => process.stdout.write(JSON.stringify({ type, ...data }) + "\n");
+  const question = (frame, data, reply, valid, fallback) => new Promise(resolve => {
+    if (controller.signal.aborted) return resolve(fallback);
+    waiting = { reply, valid, resolve, fallback };
+    emit(frame, data);
+  });
   input.on("close", stop);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  process.on("SIGHUP", stop);
   input.on("line", line => {
     if (line.length > 20000) return stop();
     let msg;
     try { msg = JSON.parse(line); } catch { return stop(); }
     if (msg?.type === "cancel") return stop();
-    if (!started && msg?.type === "start" && typeof msg.task === "string" && msg.approved === true) {
-      started = true; taskResolve(msg.task); return;
+    if (!started && msg?.type === "start" && msg.approved === true && (typeof msg.task === "string" || msg.review === true)) {
+      started = true; startResolve(msg); return;
     }
-    if (answer && msg?.type === "approval" && typeof msg.approved === "boolean") {
-      const resolve = answer; answer = undefined; resolve(msg.approved); return;
-    }
+    const value = waiting && msg?.type === waiting.reply ? msg.approved ?? msg.action : undefined;
+    if (value !== undefined && waiting.valid(value)) { const { resolve } = waiting; waiting = null; resolve(value); return; }
     stop();
   });
-  let unsubscribe;
+  const bool = value => typeof value === "boolean";
+  let unsubscribe, task = "", state = {};
+  const summary = { runs: 0, provider: null };
+  let pending = null, release;
+
+  const decide = result => settleResult(projectPath, result,
+    view => question("decision-required", view, "decision", value => ["apply", "adjust", "fix", "discard", "later"].includes(value), "later"));
+
   try {
-    const task = await taskPromise;
-    if (!task || controller.signal.aborted) throw Object.assign(new Error(), { code: "SESSION_CANCELLED" });
-    const profile = loadTaskProfile();
-    const app = await createRuntimeApplication(process.cwd());
+    const start = await startPromise;
+    if (!start || controller.signal.aborted) throw Object.assign(new Error(), { code: "SESSION_CANCELLED" });
+    release = lockProject(projectPath);
+    pending = conversation.getPending(projectPath);
+    if (start.review === true) {
+      if (!pending) throw Object.assign(new Error(), { code: "PENDING_NOTHING" });
+      const applied = await decide(pending);
+      emit("result", { ok: true, applied, verification: pending.verified ? "passed" : "unverified", runs: 0, mode: "review", tokens: {} });
+      return;
+    }
+    task = start.task;
+    const active = getActive();
+    const mode = typeof start.mode === "string" ? start.mode : active.mode;
+    const profile = withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {}, active.accounts || {});
+    const app = await createRuntimeApplication(projectPath);
+    const tracker = createActivityTracker(text => emit("activity", { text }));
     unsubscribe = app.subscribe(event => {
       if (event.type === "verification.started") emit("stage", { stage: "verify" });
+      if (event.type === "provider.output" && event.data?.stream === "stdout") tracker.push(event.data.chunk);
     });
-    await executeTaskSession({
-      app, projectPath: process.cwd(), profile, task, approvedPlannerUse: true,
-      state, signal: controller.signal,
-      approvePlan: (plan, commands) => new Promise(resolve => {
-        if (controller.signal.aborted) return resolve(false);
-        answer = resolve;
-        emit("approval-required", { plan, checks: commands.map(c => c.command) });
-      }),
+    let level = null;
+    const outcome = await runMode({
+      app, projectPath, profile, task, mode, approvedPlannerUse: true, flexible: true, state,
+      // An undecided result is the starting point; otherwise the project exactly as it is now.
+      ...(pending ? { base: "previous", previous: pending, repair: pending.repair || "" } : { base: "project" }),
+      context: conversation.recall(projectPath),
+      signal: controller.signal, limits: start.limits, autoContinue: start.autoContinue === true,
+      onStrategy: pick => { level = pick.level; emit("strategy", { mode: pick.mode, strategy: pick.strategy, level: pick.level }); },
+      approvePlan: (plan, commands) => {
+        const view = { objective: plan.objective, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
+          acceptanceCriteria: plan.acceptanceCriteria, steps: (plan.steps || []).length > 1 ? plan.steps.map(step => step.objective) : [] };
+        if (!needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
+        return question("approval-required", { plan: view, checks: commands.map(c => c.command) }, "approval", bool, false);
+      },
+      approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure }, "continue", bool, false),
       onStage: (stage, data) => {
-        if (stage === "workspace") emit("workspace", { path: data.workspace });
-        if (stage === "plan" || stage === "implement") emit("stage", { stage, provider: data.provider, model: data.model });
-        if (stage === "result") emit("run", { stage: data.stage, id: data.result.run.id,
-          status: data.result.run.status, observed: data.result.modelLock?.observed || [],
-          verified: data.result.modelLock?.verified === true });
+        if (stage === "workspace") { tracker.workspace(data.workspace); emit("workspace", { path: data.workspace }); }
+        if (stage === "answer") emit("answer", { text: data.answer.slice(0, 20000) });
+        if (stage === "step") emit("step", { index: data.index, total: data.total, objective: data.objective });
+        // Plan mode ends before any approval step, so the plan itself must be handed over for display.
+        if (stage === "plan-ready" && mode === "plan") emit("plan-ready", { plan: { objective: data.objective, files: data.files, constraints: data.constraints, acceptanceCriteria: data.acceptanceCriteria } });
+        if (stage === "plan" || stage === "implement" || stage === "review") {
+          summary.provider = data.provider;
+          tracker.reset();
+          emit("stage", { stage, provider: data.provider, model: data.model, account: data.account });
+        }
+        if (stage === "result") {
+          summary.runs++;
+          emit("run", { stage: data.stage, id: data.result.run.id, status: data.result.run.status,
+            observed: data.result.modelLock?.observed || [], verified: data.result.modelLock?.verified === true,
+            // Only what the harness reported; null fields stay null.
+            usage: data.usage ? { input: data.usage.inputTokens, output: data.usage.outputTokens, cached: data.usage.cachedInputTokens } : null });
+        }
       }
     });
-    emit("result", { ok: true, verification: state.implement.verification.status });
+    state = outcome.state;
+    const last = state.last || state;
+    const goalFailed = outcome.mode === "goal" && !["PASS", "UNVERIFIED"].includes(outcome.decision);
+    if (goalFailed) throw Object.assign(new Error(), { code: outcome.reason, outcome });
+    const verification = last.unverified && last.implement ? "unverified" : last.implement?.verification?.status ?? "not-applicable";
+    let applied = null;
+    if (last.implement) {
+      const result = recordPending(projectPath, { last, pending, state, task, extra: { verified: verification === "passed" } });
+      conversation.remember(projectPath, { task, files: last.planArtifact.files, outcome: "pending" });
+      if (!controller.signal.aborted) applied = await decide(result);
+    } else {
+      // An answer or a plan changes nothing: its worktree has no further use.
+      dropRun(projectPath, state);
+      conversation.remember(projectPath, { task, files: last.planArtifact?.files, outcome: last.answer ? "answered" : "failed" });
+    }
+    emit("result", { ok: Boolean(last.answer || last.planArtifact), applied, answered: Boolean(last.answer), verification, runs: summary.runs, mode: outcome.mode, strategy: outcome.strategy, level: outcome.level,
+      iterations: outcome.iterations, decision: outcome.decision ?? null,
+      review: last.review ? { verdict: last.review.verdict, findings: last.review.findings.length } : null,
+      tokens: Object.fromEntries(Object.entries(last.usage || {}).map(([stage, usage]) => [stage, usage ? total(usage) : null])) });
   } catch (error) {
-    const code = typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code) ? error.code : "SESSION_ERROR";
-    emit("result", { ok: false, code });
+    const code = codeOf(error, "SESSION_ERROR");
+    // Maestro's own reasons only (blocked() messages); anything else is reduced to its code.
+    const message = code !== "SESSION_ERROR" && typeof error.message === "string" && error.message && error.message !== code ? error.message.slice(0, 240) : undefined;
+    const last = state.last || state;
+    let applied = null;
+    try {
+      const repair = last.implement?.verification?.status === "failed" ? failureTail(last) : "";
+      if (task) conversation.remember(projectPath, { task, files: last.planArtifact?.files, outcome: "failed" });
+      if (repair && !controller.signal.aborted) {
+        // The edit exists and only the tests disagree: let the user see it, fix it or drop it.
+        applied = await decide(recordPending(projectPath, { last, pending, state, task, extra: { verified: false, repair } }));
+      } else dropRun(projectPath, state); // nothing usable; an earlier pending result is kept
+    } catch { /* cleanup is best effort; the original reason is what matters */ }
+    emit("result", { ok: false, code, message, applied, provider: error.provider || summary.provider, runs: summary.runs, iterations: error.outcome?.iterations });
     process.exitCode = 1;
   } finally {
+    release?.();
     unsubscribe?.();
     input.close();
     process.stdin.destroy();
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+    process.off("SIGHUP", stop);
   }
 }
 main().catch(() => { process.exitCode = 1; });

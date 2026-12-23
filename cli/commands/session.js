@@ -43,13 +43,21 @@ function printResult({ stage, result }, log) {
 }
 async function handleSessionCommand(args, { input = process.stdin, output = process.stdout, createApp = createRuntimeApplication } = {}) {
   if (args.includes("--help") || args.includes("-h")) {
-    output.write("Uso: orquestrador-maestro session [--project-path PATH] [--profile-file JSON]\n");
+    output.write("Uso: orquestrador-maestro session [--project-path PATH] [--profile ID | --profile-file JSON]\n");
     return 0;
   }
-  const options = parseRuntimeArgs(args, ["--project-path", "--profile-file"]);
+  const options = parseRuntimeArgs(args, ["--project-path", "--profile-file", "--profile"]);
   if (options.values.length) throw new Error("Use session e descreva a tarefa dentro do terminal.");
-  const profile = loadTaskProfile(options.profileFile);
+  // Same profile the TUI uses: an explicit file, then an explicit id, then the active choice.
+  const profiles = require("../../runtime/interaction/profiles");
   const log = message => output.write(String(message) + "\n");
+  if (!options.profileFile && !options.profile) {
+    // Same first-use choice as the TUI: a profile built from what is installed.
+    const first = await require("../../runtime/interaction/first-run").ensureFirstRun().catch(() => ({ created: false }));
+    if (first.created) log("Primeiro uso: " + first.summary);
+    else if (first.reason) log("Aviso: " + first.reason);
+  }
+  const profile = options.profileFile ? loadTaskProfile(options.profileFile) : profiles.getProfile(options.profile || profiles.getActive().profile);
   const rl = readline.createInterface({ input, output, terminal: Boolean(input.isTTY && output.isTTY) });
   const iterator = rl[Symbol.asyncIterator]();
   const ask = async text => {
@@ -69,8 +77,8 @@ async function handleSessionCommand(args, { input = process.stdin, output = proc
     if (choice && choice !== "1") throw new Error("Perfil inválido.");
     const task = await ask("Tarefa: ");
     if (!task) return 0;
-    log("A sessão usa HEAD em worktree própria; alterações locais não entram. Ferramentas/contas oficiais, sem fallback.");
-    if ((await ask("Autoriza uma execução do Neon (pode usar cota contratada)? [sim/N]: ")) !== "sim") {
+    log("A sessão usa HEAD em worktree própria; alterações locais não entram. Esta sessão não aplica o resultado: a alteração fica na worktree para você revisar. Ferramentas/contas oficiais, sem fallback.");
+    if ((await ask("Autoriza o planejador " + profile.planner.provider + "/" + profile.planner.model + " (pode usar cota contratada)? [sim/N]: ")) !== "sim") {
       log("BLOQUEADO: MODEL_USE_NOT_APPROVED"); return 1;
     }
     const app = await createApp(path.resolve(options.projectPath));
@@ -87,7 +95,7 @@ async function handleSessionCommand(args, { input = process.stdin, output = proc
         signal: controller.signal, approvePlan: async (plan, commands) => {
           printPlan(plan, log);
           log("Verificações: " + commands.map(command => command.command).join(", "));
-          return (await ask("Aprova plano e autoriza uma execução do DeepSeek (pode usar cota)? [sim/N]: ")) === "sim";
+          return (await ask("Aprova plano e autoriza o implementador " + profile.executor.provider + "/" + profile.executor.model + " (pode usar cota)? [sim/N]: ")) === "sim";
         },
         onStage: (stage, data) => {
           if (stage === "workspace") log("Worktree: " + data.workspace + " | " + data.branch);
@@ -97,7 +105,9 @@ async function handleSessionCommand(args, { input = process.stdin, output = proc
         }
       });
       exit = 0;
-      log("CONCLUÍDO: plano aprovado, modelo comprovado e verificações passaram.");
+      log(state.unverified
+        ? "CONCLUÍDO SEM TESTES (não verificado): o projeto não tem scripts de teste; revise o diff na worktree antes de usar."
+        : "CONCLUÍDO: plano aprovado, modelo comprovado e verificações passaram.");
     } catch (error) {
       log("BLOQUEADO: " + (error.code || "SESSION_ERROR") + " — " + safeText(sanitizeDiagnostic(error.message)));
     } finally { unsubscribe(); }

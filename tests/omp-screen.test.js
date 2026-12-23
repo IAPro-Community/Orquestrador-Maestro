@@ -1,0 +1,61 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { activityOf, createActivityTracker } = require("../runtime/interaction/activity");
+
+test("keys: legacy and kitty encodings, releases ignored", async () => {
+  const { parseKey } = await import("../cli/extensions/omp/screen.mjs");
+  const cases = { "\x1b": "escape", "\x1b[27u": "escape", "\x1b[27;1u": "escape", "\r": "enter", "\x1b[13u": "enter", "\x1b[A": "up", "\x1bOB": "down", "\x1b[1;1A": "up", "\x1b[6~": "pagedown", "q": "q" };
+  for (const [raw, key] of Object.entries(cases)) assert.equal(parseKey(raw), key, JSON.stringify(raw));
+  assert.equal(parseKey("\x1b[1;1:3A"), null);
+  assert.equal(parseKey("texto colado"), null);
+});
+test("decision screen: move, open the diff, scroll, go back, choose", async () => {
+  const { ask, colorDiff } = await import("../cli/extensions/omp/screen.mjs");
+  const patch = "diff --git a/x.js b/x.js\nindex 1..2 100644\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-old\n+new\x1b[2J\n" + "+line\n".repeat(60);
+  let view;
+  const ctx = { ui: { custom: factory => new Promise(resolve => { view = factory({ requestRender() {}, size: () => ({ rows: 20, columns: 80 }) }, {}, {}, resolve); }) } };
+  const picked = ask(ctx, { title: "Pronto", options: [{ key: "apply", label: "Aplicar" }, { key: "view", label: "Ver diff" }, { key: "discard", label: "Descartar" }], body: colorDiff(patch) });
+  const text = () => view.render(80).join("\n");
+  assert.match(text(), /❯ Aplicar/);
+  view.handleInput("\x1b[B"); view.handleInput("\r");
+  assert.match(text(), /\x1b\[32m\+new/);
+  assert.doesNotMatch(text(), /\x1b\[2J|index 1/, "terminal control in a diff is neutralised");
+  const first = text(); view.handleInput("\x1b[6~"); assert.notEqual(text(), first);
+  view.handleInput("\x1b"); assert.match(text(), /❯ Ver diff/);
+  view.handleInput("\x1b[B"); view.handleInput("\r");
+  assert.equal(await picked, "discard");
+});
+test("decision screen fills the terminal and never exceeds its width", async () => {
+  const { ask, wrap } = await import("../cli/extensions/omp/screen.mjs");
+  let view;
+  const ctx = { ui: { custom: factory => new Promise(resolve => { view = factory({ requestRender() {}, size: () => ({ rows: 24, columns: 40 }) }, {}, {}, resolve); }) } };
+  const long = "uma frase longa que precisa continuar na linha de baixo sem cortar";
+  ask(ctx, { title: "Pronto", lines: [long], options: [{ key: "view", label: "Ver diff" }], body: ["\x1b[32m+" + "x".repeat(100) + "\x1b[0m"] });
+  const plain = () => view.render(40).map(line => line.replace(/\x1b\[\d+m/g, ""));
+  const check = rows => { assert.equal(rows.length, 24); assert.ok(rows.every(row => [...row].length <= 40)); };
+  check(plain()); assert.match(plain()[0], /Pronto/);
+  assert.equal(wrap(long, 38).join(""), long);
+  view.handleInput("\r"); check(plain());
+  assert.equal(plain().join("").match(/x/g).length, 100, "a long diff row is wrapped, not cut");
+});
+test("activity: tool and project path only, for every harness", () => {
+  const w = "/w";
+  const claude = (name, input) => ({ type: "assistant", message: { content: [{ type: "text", text: "SECRET" }, { type: "tool_use", name, input }] } });
+  assert.equal(activityOf(claude("Read", { file_path: "/w/a.js" }), w), "lendo a.js");
+  assert.equal(activityOf(claude("Edit", { file_path: "/w/src/a.js" }), w), "editando src/a.js");
+  assert.equal(activityOf(claude("Read", { file_path: "/etc/passwd" }), w), "lendo arquivos", "paths outside the task are not shown");
+  assert.equal(activityOf(claude("Bash", { command: "echo SECRET" }), w), "executando um comando");
+  assert.equal(activityOf({ type: "item.started", item: { type: "command_execution", command: "SECRET" } }, w), "executando um comando");
+  assert.equal(activityOf({ type: "item.completed", item: { type: "file_change", changes: [{ path: "/w/b.js" }] } }, w), "editando b.js");
+  assert.equal(activityOf({ type: "tool_use", part: { tool: "edit", state: { input: { filePath: "/w/c.js" } } } }, w), "editando c.js");
+  assert.equal(activityOf({ type: "assistant", message: { content: [{ type: "text", text: "SECRET" }] } }, w), null);
+  const seen = []; let now = 0;
+  const tracker = createActivityTracker(text => seen.push(text), { now: () => now });
+  tracker.workspace(w);
+  const line = JSON.stringify(claude("Read", { file_path: "/w/a.js" })) + "\n";
+  tracker.push(line.slice(0, 20)); tracker.push(line.slice(20)); tracker.push(line);
+  tracker.push(JSON.stringify(claude("Edit", { file_path: "/w/a.js" })) + "\n"); now = 600;
+  tracker.push(JSON.stringify(claude("Edit", { file_path: "/w/a.js" })) + "\n");
+  assert.deepEqual(seen, ["lendo a.js", "editando a.js"], "split chunks joined, repeats and bursts dropped");
+});

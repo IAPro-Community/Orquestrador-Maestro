@@ -1,0 +1,180 @@
+// Runs one request through the Maestro worker and shows it: progress line, plan, answer and the final decision.
+import { createInterface } from "node:readline";
+import { createRequire } from "node:module";
+import { ask, clean, colorDiff, parseKey } from "./screen.mjs";
+
+const { hint } = createRequire(import.meta.url)("./hints.cjs");
+export const STAGE_LABEL = { plan: "planejamento", implement: "implementação", review: "revisão" };
+const STEP_NAME = { plan: "Plano", implement: "Edição", verify: "Testes", review: "Revisão" };
+const WORDS = { completed: "concluído", failed: "falhou", cancelled: "cancelado", running: "em execução", needs_attention: "requer revisão",
+  direct: "estratégia direta", planned: "com plano", maestro: "automático", plan: "só plano", goal: "correção", review: "revisão", "n/a": "" };
+export const label = value => WORDS[value] ?? clean(value);
+export const FIX_LIMITS = { maxIterations: 3, maxCalls: 6 };
+const RETRY_ACCOUNT = new Set(["ACCOUNT_EXHAUSTED", "ACCOUNT_UNAVAILABLE", "ACCOUNT_AUTH_REQUIRED", "ACCOUNT_NOT_FOUND", "PROVIDER_QUOTA_OR_RATE_LIMIT", "PROVIDER_AUTH_REQUIRED"]);
+const qualified = (provider, model) => { const m = clean(model); return m.startsWith(clean(provider) + "/") ? m : clean(provider) + "/" + m; };
+const fileList = files => files.map(f => clean(f.path) + (f.added == null ? " (binário)" : " +" + Number(f.added) + " -" + Number(f.removed)));
+export const planLines = p => [clean(p.objective), "", ...(p.steps?.length ? ["Passos:", ...p.steps.map((s, i) => "  " + (i + 1) + ". " + clean(s)), ""] : []),
+  "Arquivos:", ...p.files.map(f => "  " + clean(f) + (p.create?.includes(f) ? " (novo)" : p.tests?.includes(f) ? " (teste)" : "")),
+  ...(p.constraints?.length ? ["Restrições:", ...p.constraints.map(c => "  " + clean(c))] : []), ...(p.acceptanceCriteria?.length ? ["Pronto quando:", ...p.acceptanceCriteria.map(c => "  " + clean(c))] : [])];
+
+// Projects Maestro stages into the OMP Agent Hub through ctx.startAgent. Display only: the agent body
+// stays pending and is ended with close() so OMP never delivers a "job completed" notice to the host
+// model (a normal return costs one extra host inference turn; measured in tests/e2e).
+function createHub(ctx, onCancel) {
+  let current;
+  const end = async () => {
+    const stage = current;
+    current = undefined;
+    if (stage) await stage.started?.close().catch(() => {});
+  };
+  return {
+    async begin(stage, { provider, model, session, account }) {
+      await end();
+      if (typeof ctx.startAgent !== "function") return;
+      const entry = {};
+      try {
+        entry.started = await ctx.startAgent({
+          name: "maestro-" + stage,
+          agent: "maestro:" + stage,
+          description: [STAGE_LABEL[stage], qualified(provider, model), account && "conta " + clean(account), session && "sessão " + session].filter(Boolean).join(" · "),
+          // Hub transcripts are persisted by OMP: the task text and plan must not be written there.
+          task: "Estágio de " + STAGE_LABEL[stage] + " controlado pelo Maestro" + (session ? " (sessão " + session + ")" : "") + ".",
+          model: qualified(provider, model),
+          onMessage: () => { throw new Error("Agente controlado pelo Maestro; tecle Esc na conversa principal para interromper."); }
+        }, agent => new Promise(() => {
+          entry.agent = agent;
+          agent.signal.addEventListener("abort", () => { if (current === entry) onCancel(); }, { once: true });
+        }));
+        current = entry;
+        entry.agent?.setActivity(STAGE_LABEL[stage] + " em andamento");
+      } catch {
+        // Hub projection is optional: a refused agent (job limit, duplicate id) must not stop the run.
+      }
+    },
+    activity(text) { current?.agent?.setActivity(clean(text)); },
+    end
+  };
+}
+
+// "✔ Plano   ● editando form.js (12s)   ○ Testes      Esc cancela"
+export function createProgress(ctx, now = Date.now) {
+  let steps = ["plan", "implement", "verify"], current = -1, since = now(), activity = "", prefix = "", note = "";
+  const draw = () => ctx.ui.setWidget("maestro", [
+    (prefix ? prefix + "   " : "") + steps.map((step, index) => index < current ? "✔ " + STEP_NAME[step]
+      : index === current ? "● " + (activity || STEP_NAME[step]) + " (" + Math.max(0, Math.round((now() - since) / 1000)) + "s)" : "○ " + STEP_NAME[step]).join("   ") + "      Esc cancela",
+    ...(note ? [note] : [])]);
+  const timer = setInterval(draw, 1000);
+  timer.unref?.();
+  return {
+    draw,
+    set({ direct, planOnly }) { steps = planOnly ? ["plan"] : direct ? ["implement", "verify"] : ["plan", "implement", "verify"]; draw(); },
+    stage(name) { if (!steps.includes(name)) steps.push(name); current = steps.indexOf(name); since = now(); activity = ""; draw(); },
+    activity(text) { activity = clean(text); draw(); },
+    step(index, total) { prefix = "Passo " + index + "/" + total; draw(); },
+    note(text) { note = clean(text).slice(0, 200); draw(); },
+    stop() { clearInterval(timer); ctx.ui.setWidget("maestro", undefined); }
+  };
+}
+
+// Resolves with { result, code, provider } — code is null on success. `control.cancel` is set while a run is active.
+export async function runRequest({ ctx, pi, launch, start, control, details }) {
+  const started = Date.now();
+  let cancelled = false, child, completion, result, workspace = "", dialog = false, answer = "";
+  const runs = [];
+  control.cancel = () => { cancelled = true; if (child?.stdin.writable) child.stdin.write('{"type":"cancel"}\n'); };
+  const hub = createHub(ctx, () => control.cancel?.());
+  const progress = createProgress(ctx);
+  const offKeys = ctx.ui.onTerminalInput?.(data => {
+    if (dialog || parseKey(data) !== "escape") return undefined;
+    progress.note("Cancelando…"); control.cancel?.();
+    return { consume: true };
+  });
+  const show = async (view) => { dialog = true; try { return cancelled ? undefined : await ask(ctx, view); } finally { dialog = false; } };
+  const post = (text, customType = "maestro") => pi.sendMessage({ customType, content: text, display: true, excludeFromContext: true }, { triggerTurn: false });
+  let failure = null;
+  try {
+    child = launch(ctx.cwd);
+    child.stdin.on("error", () => { cancelled = true; });
+    completion = new Promise(resolve => {
+      child.once("error", () => resolve({ code: null }));
+      child.once("close", code => resolve({ code }));
+    });
+    const send = (msg) => { if (child.stdin.writable) child.stdin.write(JSON.stringify(msg) + "\n"); };
+    if (!start.review) progress.draw();
+    send({ type: "start", approved: true, ...start });
+    for await (const line of createInterface({ input: child.stdout })) {
+      if (line.length > 2e6) throw new Error("invalid frame");
+      const msg = JSON.parse(line);
+      if (msg.type === "workspace") workspace = clean(msg.path);
+      else if (msg.type === "strategy") progress.set({ direct: msg.strategy === "direct", planOnly: msg.mode === "plan" });
+      else if (msg.type === "activity") { progress.activity(msg.text); hub.activity(msg.text); }
+      else if (msg.type === "step") progress.step(Number(msg.index), Number(msg.total));
+      else if (msg.type === "plan") progress.note("Plano: " + msg.plan.objective + " · " + msg.plan.files.join(", "));
+      else if (msg.type === "stage") {
+        progress.stage(msg.stage);
+        if (STAGE_LABEL[msg.stage]) await hub.begin(msg.stage, { provider: msg.provider, model: msg.model, session: workspace.split(/[\\/]/).at(-1), account: msg.account });
+        else hub.activity("testes do projeto em andamento");
+      } else if (msg.type === "run") {
+        const tokens = msg.usage && (msg.usage.input != null || msg.usage.output != null) ? " · tokens: entrada " + (msg.usage.input ?? "?") + ", saída " + (msg.usage.output ?? "?") + (msg.usage.cached ? ", cache " + msg.usage.cached : "") : "";
+        runs.push((STAGE_LABEL[msg.stage] || clean(msg.stage)) + ": " + label(msg.status) + " · " + clean(msg.observed?.join(", ")) + (msg.verified ? " (modelo confirmado)" : " (modelo NÃO confirmado)") + tokens + " · " + clean(msg.id));
+        hub.activity(clean(msg.stage) + " " + clean(msg.status) + " · " + (msg.verified ? "modelo confirmado: " + clean(msg.observed?.join(", ")) : "modelo NÃO confirmado"));
+      } else if (msg.type === "answer") answer = clean(msg.text);
+      else if (msg.type === "plan-ready") {
+        // Shown only here: a plan is never written to the OMP transcript.
+        await show({ title: "Plano pronto (nada foi alterado)", lines: planLines(msg.plan), options: [{ key: "close", label: "Fechar" }] });
+      } else if (msg.type === "approval-required") {
+        const yes = await show({ title: "Revise o plano antes de continuar", options: [{ key: "yes", label: "Executar" }, { key: "no", label: "Cancelar" }],
+          lines: [...planLines(msg.plan), ...(msg.plan.tests?.length ? ["", "Atenção: testes serão alterados, então eles deixam de ser uma prova independente."] : []),
+            ...(msg.checks.length ? [] : ["", "Atenção: este projeto não tem testes; confira o diff no final."])] });
+        send({ type: "approval", approved: yes === "yes" && !cancelled });
+      } else if (msg.type === "continue-required") {
+        const again = await show({ title: "Tentativa " + Number(msg.iteration) + " não passou nos testes", options: [{ key: "yes", label: "Tentar de novo" }, { key: "no", label: "Parar" }] });
+        send({ type: "continue", approved: again === "yes" && !cancelled });
+      } else if (msg.type === "decision-required") {
+        progress.stop();
+        const files = fileList(msg.files);
+        details.files = files;
+        const verdict = msg.failed ? "✖ Os testes do projeto falharam." : msg.verified ? "✔ Os testes do projeto passaram." : "! Sem testes: confira o diff antes de aplicar.";
+        const action = await show({
+          title: msg.failed ? "A alteração foi feita, mas os testes falharam" : "Pronto",
+          lines: [verdict, ...(msg.testsChanged ? ["! Testes foram alterados nesta tarefa: eles não são prova independente."] : []), "", ...files.slice(0, 20).map(f => "  " + f), ...(files.length > 20 ? ["  … e mais " + (files.length - 20)] : []),
+            "", "Seu projeto só muda se você aplicar. Nada é commitado."],
+          options: msg.failed
+            ? [{ key: "fix", label: "Tentar corrigir (até " + FIX_LIMITS.maxIterations + " tentativas, " + FIX_LIMITS.maxCalls + " chamadas)" }, { key: "view", label: "Ver diff" }, { key: "apply", label: "Aplicar mesmo assim" }, { key: "discard", label: "Descartar" }]
+            : [{ key: "apply", label: "Aplicar no projeto" }, { key: "view", label: "Ver diff" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }],
+          start: !msg.failed && !msg.verified ? 1 : 0, escape: "decide depois",
+          body: [...colorDiff(msg.patch), ...(msg.patchTruncated ? ["", "(diff grande: o restante está em " + clean(msg.workspace) + ")"] : [])]
+        });
+        send({ type: "decision", action: action || "later" });
+      } else if (msg.type === "result") {
+        if (result) throw new Error("duplicate result");
+        result = msg;
+      } else throw new Error("unknown frame");
+    }
+    const exit = await completion;
+    if (cancelled) failure = "SESSION_CANCELLED";
+    else if (!result) failure = "TRANSPORT_FAILURE";
+    else if (!result.ok || exit.code !== 0) failure = result.code || "SESSION_ERROR";
+  } catch {
+    control.cancel?.();
+    child?.stdin.end();
+    if (completion) await completion;
+    failure = "TRANSPORT_FAILURE";
+  } finally {
+    offKeys?.();
+    progress.stop();
+    await hub.end();
+    child?.stdin.end();
+    control.cancel = undefined;
+  }
+  Object.assign(details, { runs, workspace, mode: result?.mode, strategy: result?.strategy, level: result?.level, iterations: result?.iterations?.length, code: failure, reason: result?.message });
+  // Shown once the run is over: whoever answers right away must find Maestro ready for the next request.
+  if (answer && !cancelled) post(answer, "Maestro");
+  const applied = result?.applied;
+  const seconds = Math.round((Date.now() - started) / 1000) + "s";
+  const say = (code, icon = "✖") => { const h = hint(code, { provider: result?.provider }); return icon + " " + h.what + "\n  " + h.action; };
+  if (applied?.ok) post("✔ Aplicado no projeto: " + (details.files || []).join(", ") + (result.verification === "passed" ? " · testes passaram" : result.verification === "unverified" ? " · sem testes" : "") + " · " + seconds);
+  else if (applied && applied.code !== "APPLY_PENDING") post(say(applied.code, applied.code === "APPLY_DECLINED" ? "–" : "✖"));
+  else if (failure && !applied && !(RETRY_ACCOUNT.has(failure))) post(say(failure) + (failure === "SESSION_CANCELLED" ? "" : " (" + clean(failure) + ")"));
+  return { result, code: failure, needsAccount: !applied && RETRY_ACCOUNT.has(failure), explain: () => post(say(failure) + " (" + clean(failure) + ")"), action: applied?.action, task: applied?.task, pending: applied?.code === "APPLY_PENDING" || ["APPLY_LOCAL_CHANGES", "APPLY_CONFLICT", "APPLY_FAILED"].includes(applied?.code) };
+}
