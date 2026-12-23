@@ -49,6 +49,37 @@ function checkModelLock(providerId, expected, stdout, truncated = false) {
       }
     }
     complete = initCount === 1 && resultCount === 1 && Boolean(active && initId && initId === resultId);
+  } else if (providerId === "claude") {
+    // Claude Code stream-json: one system/init, assistant messages and one result. The model is read from
+    // three independent structured places (init, every assistant message, result.modelUsage keys); any
+    // disagreement is a mismatch and a missing piece is unverified. Never from text content.
+    let initCount = 0;
+    let resultCount = 0;
+    let assistants = 0;
+    let attributed = 0;
+    let succeeded = false;
+    for (const event of events) {
+      if (event.type === "system" && event.subtype === "init") {
+        initCount++;
+        const model = identity(event.model, MODEL);
+        if (model) observed.add(model);
+      } else if (event.type === "assistant") {
+        // Claude Code writes "<synthetic>" for locally generated messages (no inference happened).
+        if (event.message?.model === "<synthetic>") continue;
+        assistants++;
+        const model = identity(event.message?.model, MODEL);
+        if (model) { observed.add(model); attributed++; }
+      } else if (event.type === "result") {
+        resultCount++;
+        succeeded = event.subtype === "success" && event.is_error === false;
+        if (!succeeded) error = true;
+        for (const key of Object.keys(event.modelUsage || {})) {
+          const model = identity(key, MODEL);
+          if (model) observed.add(model); else error = true;
+        }
+      } else if (event.type === "error") error = true;
+    }
+    complete = initCount === 1 && resultCount === 1 && succeeded && assistants > 0 && assistants === attributed;
   } else if (providerId === "opencode") {
     let finishes = 0;
     let attributed = 0;
@@ -84,7 +115,32 @@ function opencodeSessionId(stdout) {
   const id = ids.size === 1 ? [...ids][0] : null;
   return typeof id === "string" && /^ses_[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
 }
+// OpenCode 2.x export: assistant messages carry model: { id, providerID } and the session ends with outcome "succeeded".
+function checkOpenCodeV2Export(expected, sessionId, exported) {
+  const messages = exported?.messages;
+  if (exported?.info?.id !== sessionId || !Array.isArray(messages) || exported.info.outcome !== "succeeded") return null;
+  const assistants = messages.filter(message => message?.type === "assistant");
+  if (!assistants.length) return null;
+  const observed = assistants.map(message => {
+    const provider = identity(message.model?.providerID, MODEL);
+    const model = identity(message.model?.id, MODEL);
+    return provider && model ? provider + "/" + model : null;
+  });
+  if (observed.includes(null)) return null;
+  // The session-level model, when present, must agree with every assistant turn.
+  if (exported.info.model) {
+    const provider = identity(exported.info.model.providerID, MODEL);
+    const model = identity(exported.info.model.id, MODEL);
+    if (!provider || !model) return null;
+    observed.push(provider + "/" + model);
+  }
+  const models = [...new Set(observed)].sort();
+  const verified = models.length === 1 && models[0] === expected;
+  return Object.freeze({ requested: expected, observed: models, source: "sanitized-session-metadata",
+    verified, code: verified ? null : "MODEL_LOCK_MISMATCH" });
+}
 function checkOpenCodeExport(expected, sessionId, exported) {
+  if (Array.isArray(exported?.messages) && exported.messages.some(message => message?.type === "assistant")) return checkOpenCodeV2Export(expected, sessionId, exported);
   const messages = exported?.messages;
   if (exported?.info?.id !== sessionId || !Array.isArray(messages)) return null;
   const assistants = messages.filter(message => message?.info?.role === "assistant");
@@ -100,4 +156,9 @@ function checkOpenCodeExport(expected, sessionId, exported) {
   return Object.freeze({ requested: expected, observed: models, source: "sanitized-session-metadata",
     verified, code: verified ? null : "MODEL_LOCK_MISMATCH" });
 }
-module.exports = { MODEL, QUALIFIED_MODEL, jsonEvents, checkModelLock, supportsModelLock, opencodeSessionId, checkOpenCodeExport };
+// Major version out of a CLI banner: "2.4.6", "v2.4.6" and "opencode v2.4.6" all work (a bare \b would reject the "v").
+function toolMajor(version) {
+  const major = String(version || "").match(/(?:^|[^0-9A-Za-z.])v?(\d+)\.\d+\.\d+(?![0-9.])/)?.[1];
+  return major === undefined ? NaN : Number(major);
+}
+module.exports = { toolMajor, MODEL, QUALIFIED_MODEL, jsonEvents, checkModelLock, supportsModelLock, opencodeSessionId, checkOpenCodeExport };

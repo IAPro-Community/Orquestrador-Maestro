@@ -96,25 +96,31 @@ function runCommand(command, options = {}) {
     let timedOut = false;
     let settled = false;
     let escalation, deadline;
-    const killTimer = options.timeoutMs ? setTimeout(() => {
-      timedOut = true;
+    let cancelled = false;
+    const terminate = () => {
       signalManagedProcess(child, ownProcessGroup ? "SIGTERM" : "SIGKILL");
       escalation = setTimeout(() => { if (!settled) signalManagedProcess(child,"SIGKILL"); }, 2000);
       deadline = setTimeout(() => {
         if (settled) return;
         child.stdout?.destroy(); child.stderr?.destroy(); child.unref();
-        done({exitCode:1,stdout:out.value,stderr:err.value,durationMs:Date.now()-startedAt,timedOut:true,terminationUncertain:true,error:"PROCESS_TERMINATION_UNCERTAIN"});
+        done({exitCode:1,stdout:out.value,stderr:err.value,durationMs:Date.now()-startedAt,timedOut,terminationUncertain:true,error:"PROCESS_TERMINATION_UNCERTAIN"});
       },7000);
-    }, options.timeoutMs) : null;
+    };
+    const killTimer = options.timeoutMs ? setTimeout(() => { timedOut = true; terminate(); }, options.timeoutMs) : null;
+    const abort = () => { if (!settled && !timedOut) { cancelled = true; terminate(); } };
+    options.signal?.addEventListener("abort", abort, { once: true });
     const done = (result) => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener("abort", abort);
       if (killTimer) clearTimeout(killTimer);
       if (escalation) clearTimeout(escalation);
       if (deadline) clearTimeout(deadline);
-      if (timedOut && ownProcessGroup) signalManagedProcess(child,"SIGKILL");
-      resolve(result);
+      if ((timedOut || cancelled) && ownProcessGroup) signalManagedProcess(child,"SIGKILL");
+      // A cancelled check never counts as passed, whatever the process answered while dying.
+      resolve(cancelled ? { ...result, exitCode: 1, error: result.error || "VERIFICATION_CANCELLED" } : result);
     };
+    if (options.signal?.aborted) abort();
     if (child.stdout) child.stdout.on("data", (chunk) => append(out, String(chunk)));
     if (child.stderr) child.stderr.on("data", (chunk) => append(err, String(chunk)));
     child.on("error", (error) => { done({ exitCode: 1, stdout: out.value, stderr: err.value + String((error && error.message) || error), durationMs: Date.now() - startedAt, timedOut, truncated: out.truncated || err.truncated, error: String((error && error.message) || error) }); });
@@ -125,10 +131,11 @@ function runCommand(command, options = {}) {
 }
 
 class VerificationEngine {
-  async verify({ id, runId, commands, cwd, timeoutMs, notApplicable = false, notApplicableReason = null }) {
+  async verify({ id, runId, commands, cwd, timeoutMs, signal, notApplicable = false, notApplicableReason = null }) {
     const checks = [];
     for (const entry of commands || []) {
-      const result = await runCommand(entry.command, { cwd, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
+      if (signal?.aborted && checks.length) break; // cancelled: the failed check stands, nothing else starts
+      const result = await runCommand(entry.command, { cwd, signal, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
       checks.push(createVerificationCheck({
         name: entry.name,
         command: sanitizeDiagnostic(entry.command, { maxChars: 2000 }),

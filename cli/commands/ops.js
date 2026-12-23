@@ -586,7 +586,7 @@ function handleRouteCommand(args) {
   if (!description) throw new Error('Informe a intenção: orquestrador-maestro route explain "tarefa"');
 
   const { SkillRouterV3 } = require(path.join(rootDir, "runtime", "planner", "skill-router-v3"));
-  const installedRoot = resolveMaestroRoot({ home: process.env.HOME || process.env.USERPROFILE || os.homedir() });
+  const installedRoot = resolveMaestroRoot();
   const bundledRoot = path.join(rootDir, "orquestrador");
   const maestroRoot = hasV3SkillManifest(installedRoot) ? installedRoot : bundledRoot;
   const router = new SkillRouterV3({ maestroRoot });

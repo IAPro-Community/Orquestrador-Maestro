@@ -3,6 +3,11 @@
 const { capabilities } = require("../core");
 const { ProviderAdapter } = require("./provider-adapter");
 const { detectExecutable, startProcess } = require("./process-execution");
+const { checkModelLock } = require("./model-lock");
+
+// Full model IDs only (e.g. claude-haiku-5-5): aliases like "haiku" resolve silently to whatever is current,
+// so they could never match the model Claude Code reports back.
+const CLAUDE_MODEL = /^claude-[a-z0-9][a-z0-9.-]{1,62}$/;
 
 class ClaudeAdapter extends ProviderAdapter {
   constructor({ executable = "claude", commandPrefixArgs = [] } = {}) {
@@ -16,12 +21,41 @@ class ClaudeAdapter extends ProviderAdapter {
     return capabilities({ headless: true, structuredEvents: true, streaming: true, sessionResume: true, toolApproval: true, modelSelection: true, mcp: true });
   }
 
+  supportsExplicitModelLock(model) { return typeof model === "string" && CLAUDE_MODEL.test(model); }
+  observeModelLock(model, result) { return checkModelLock(this.id, model, result.stdout, result.stdoutTruncated); }
+
   async execute(request) {
     const args = [...this.commandPrefixArgs, "--print", "--output-format", "stream-json", "--include-partial-messages", "--verbose"];
     if (request.model && request.model !== "default") args.push("--model", request.model);
     if (request.permissionMode) args.push("--permission-mode", request.permissionMode);
+    if (request.sessionStage) args.push(...sessionPolicyArgs(request));
     return startProcess({ executable: this.executable, args, request, providerId: this.id });
   }
 }
 
-module.exports = { ClaudeAdapter };
+// Interactive sessions: tool permissions are decided before any action. Headless Claude Code denies every
+// tool that is not allowed, so a path-scoped Edit/Write allow-list is a pre-dispatch fence (the post-run
+// diff check in session-scope stays as the second layer). "=" form keeps the trailing prompt positional.
+const SAFE_PATH = /^[A-Za-z0-9._@+\-]+(?:\/[A-Za-z0-9._@+\-]+)*$/;
+const DENIED_TOOLS = ["Bash", "Task", "WebFetch", "WebSearch", "NotebookEdit"];
+function sessionPolicyArgs(request) {
+  const readOnly = ["Read", "Glob", "Grep"];
+  const turns = Number.isInteger(request.maxTurns) && request.maxTurns > 0 ? request.maxTurns
+    : request.sessionStage === "implement" ? 24 : 8;
+  if (request.sessionStage === "plan" || request.sessionStage === "review") {
+    return ["--permission-mode", "default", "--allowedTools=" + readOnly.join(","),
+      "--disallowedTools=" + [...DENIED_TOOLS, "Edit", "Write"].join(","), "--max-turns", String(turns)];
+  }
+  if (request.sessionStage === "implement") {
+    const paths = request.sessionAllowedPaths || [];
+    if (!paths.length || !paths.every(file => typeof file === "string" && SAFE_PATH.test(file) && !file.includes("..") && !file.startsWith("/"))) {
+      throw Object.assign(new Error("Caminhos permitidos inválidos para o Claude Code."), { code: "CLAUDE_SCOPE_UNSAFE" });
+    }
+    return ["--permission-mode", "default",
+      "--allowedTools=" + [...readOnly, ...paths.flatMap(file => ["Edit(" + file + ")", "Write(" + file + ")"])].join(","),
+      "--disallowedTools=" + DENIED_TOOLS.join(","), "--max-turns", String(turns)];
+  }
+  return [];
+}
+
+module.exports = { ClaudeAdapter, sessionPolicyArgs };

@@ -3,6 +3,7 @@
 const { spawn } = require("node:child_process");
 const { ownProcessGroup, signalManagedProcess } = require("./managed-process");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
+const { wrapWithAccount, createBannerFilter } = require("../accounts/nexus");
 
 function requiredPrompt(request) {
   if (!request || typeof request !== "object" || Array.isArray(request)) {
@@ -51,8 +52,10 @@ function emit(onEvent, type, data) {
   }
 }
 
-function startProcess({ executable, args, request, providerId }) {
+function startProcess({ executable: nativeExecutable, args: nativeArgs, request, providerId }) {
   const prompt = requiredPrompt(request);
+  // A resolved Nexus account runs the same official CLI inside that account's profile.
+  const { executable, args } = wrapWithAccount({ executable: nativeExecutable, args: nativeArgs, providerId, account: request.account });
   const timeoutMs = optionalPositiveInteger(request.timeoutMs, "execution request.timeoutMs");
   const startedAt = Date.now();
   const commandArgs = [...args, prompt];
@@ -140,11 +143,18 @@ function startProcess({ executable, args, request, providerId }) {
     stdout = truncate(stdout, text);
     emit(request.onEvent, "provider.output", { providerId, stream: "stdout", chunk: text });
   });
-  child.stderr.on("data", (chunk) => {
-    const text = chunk.toString("utf8");
+  // Through Nexus, stderr starts with an identity-bearing banner that must never reach the RunStore.
+  const bannerFilter = request.account ? createBannerFilter() : null;
+  const takeStderr = (text) => {
+    if (!text) return;
     stderr = truncate(stderr, text);
     emit(request.onEvent, "provider.output", { providerId, stream: "stderr", chunk: text });
+  };
+  child.stderr.on("data", (chunk) => {
+    const text = chunk.toString("utf8");
+    takeStderr(bannerFilter ? bannerFilter.push(text) : text);
   });
+  child.stderr.once("end", () => { if (bannerFilter) takeStderr(bannerFilter.flush()); });
   child.once("error", (error) => finish({ exitCode: null, signal: null, error: error.message }));
   child.once("close", (exitCode, signal) => finish({ exitCode, signal, error: undefined }));
 

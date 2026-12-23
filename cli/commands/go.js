@@ -52,7 +52,7 @@ async function handleGoCommand(args, planningOnly = false) {
   const s = p.spinner();
   s.start("Classificando intenção");
   const routerV2 = new IntentRouter({});
-  const installedRouterRoot = resolveMaestroRoot({ home: process.env.HOME || process.env.USERPROFILE || os.homedir() });
+  const installedRouterRoot = resolveMaestroRoot();
   const bundledRouterRoot = path.join(rootDir, "orquestrador");
   const routerV3 = new SkillRouterV3({
     maestroRoot: hasV3SkillManifest(installedRouterRoot)

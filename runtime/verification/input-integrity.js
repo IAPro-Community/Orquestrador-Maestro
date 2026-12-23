@@ -93,7 +93,8 @@ function readBounded(workspacePath, relative, cap) {
     return bytes.subarray(0, offset);
   } finally { fs.closeSync(fd); }
 }
-function verifierConfigSnapshot(workspacePath) {
+// exclude: test files the approved plan is allowed to change. Configuration files can never be excluded.
+function verifierConfigSnapshot(workspacePath, { exclude = [] } = {}) {
   const paths = new Set(VERIFIER_CONFIG_FILES);
   let unsafe = false;
   try {
@@ -118,6 +119,7 @@ function verifierConfigSnapshot(workspacePath) {
     if (error?.code !== "ENOENT") unsafe = true;
   }
   try { collectInputs(workspacePath, paths); } catch { unsafe = true; }
+  for (const file of exclude) if (isTestPath(file)) paths.delete(file);
   let totalBytes = 0;
   const snapshot = [];
   for (const relative of [...paths].sort()) {
@@ -151,6 +153,10 @@ function isVerifierPath(relative) {
   return VERIFIER_CONFIG_FILES.includes(segments.at(-1)) ||
     segments.some(segment => ROOTS.includes(segment)) || TEST.test(relative);
 }
+// A test itself, as opposed to the configuration or scripts that decide how tests run.
+function isTestPath(relative) {
+  return TEST.test(String(relative || "")) && !VERIFIER_CONFIG_FILES.includes(String(relative).split("/").at(-1));
+}
 // Workspace files named by approved check commands (e.g. `node check.js`).
 // Changing or creating one during the Run invalidates the proof; files they
 // import indirectly are not covered.
@@ -173,4 +179,4 @@ function checkInputsDigest(workspacePath, checks = []) {
   return hash.digest("hex");
 }
 
-module.exports = { verifierConfigSnapshot, isVerifierPath, checkInputsDigest };
+module.exports = { verifierConfigSnapshot, isVerifierPath, isTestPath, checkInputsDigest };

@@ -5,6 +5,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { isSensitivePath } = require("../git/monitor");
+
+const MAX_UNTRACKED_BYTES = 10 * 1024 * 1024;
 
 function runGit(args, cwd, { input, encoding = "utf8" } = {}) {
   return new Promise((resolve, reject) => {
@@ -79,12 +82,18 @@ class WorkspaceManager {
   }
 
   async copyWorkingTreeState(repositoryRoot, worktreePath) {
-    const patch = await runGit(["diff", "--binary", "HEAD"], repositoryRoot, { encoding: null });
+    // Staged or modified credential files stay out of the copy, like untracked ones.
+    const changed = await runGit(["diff", "--name-only", "--no-renames", "-z", "HEAD"], repositoryRoot);
+    const excluded = changed.split("\0").filter(file => file && isSensitivePath(file)).map(file => `:(top,exclude,literal)${file}`);
+    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
     if (patch.length > 0) await runGit(["apply", "--binary", "--whitespace=nowarn", "-"], worktreePath, { input: patch });
     const untracked = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], repositoryRoot, { encoding: null });
     for (const relativePath of untracked.toString("utf8").split("\0").filter(Boolean)) {
       const source = path.resolve(repositoryRoot, relativePath); const target = path.resolve(worktreePath, relativePath);
       if (!source.startsWith(`${repositoryRoot}${path.sep}`) || !target.startsWith(`${worktreePath}${path.sep}`)) throw new Error("untracked path escaped workspace");
+      // Credentials never reach an agent's copy; nested repositories, links and very large files are not task input.
+      const info = fs.lstatSync(source);
+      if (isSensitivePath(relativePath) || !info.isFile() || info.size > MAX_UNTRACKED_BYTES) continue;
       fs.mkdirSync(path.dirname(target), { recursive: true }); fs.cpSync(source, target, { recursive: true, dereference: false });
     }
   }
