@@ -166,3 +166,11 @@ test("provider subprocess environment strips adaptive benchmark identity and non
     }
   }
 });
+
+test("OpenCodeAdapter runs 2.x with a private server and leaves 1.x untouched", async () => {
+  for (const [version, expected] of [["opencode v2.4.6", true], ["1.14.0", false]]) {
+    const adapter = new OpenCodeAdapter({ executable: process.execPath });
+    adapter.detect = async () => ({ installed: true, version });
+    assert.equal(await adapter.needsStandalone(), expected, version);
+  }
+});
