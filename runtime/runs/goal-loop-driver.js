@@ -145,7 +145,10 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
     .filter((dep) => taskOutcomes[dep] && taskOutcomes[dep] !== "completed");
   const results = new Map();
   for (const task of manifest.tasks) {
-    const runId = submission.taskRuns?.[task.taskId];
+    // A correction keeps earlier validated Runs under their own submission.
+    const preserved = submission.correction?.preserved?.[task.taskId];
+    const runId = preserved?.runId || submission.taskRuns?.[task.taskId];
+    const owner = preserved ? await store.getRunSubmission(preserved.submissionId) : submission;
     if (!runId) {
       const deps = failedDeps(task.taskId);
       results.set(task.taskId, {
@@ -171,7 +174,7 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
       // trusting arbitrary provider text or cross-run receipts.
       const rawEvidence = await store.listEvidence({ runId }) || [];
       const modern = run.metadata?.durableSubmissionId || run.metadata?.durableManifestId;
-      const boundTask = (modern ? matchesDurableTask(run, await store.getTask(run.taskId), submission, task.taskId) : run.taskId === task.taskId) &&
+      const boundTask = (modern ? matchesDurableTask(run, await store.getTask(run.taskId), owner, task.taskId) : run.taskId === task.taskId) &&
         run.metadata?.semanticTaskId === task.taskId &&
         run.metadata?.semanticTask?.id === task.taskId;
       // Old, unclassified evidence or agent-reported claims are not proof.
@@ -197,11 +200,17 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
     } else {
       results.set(task.taskId, {
         status: "failed",
+        // Only a verifier that ran on untouched inputs justifies a correction.
+        correctable: verification?.status === "failed" &&
+          verification.metadata?.inputIntegrity?.status === "BOUNDED_INPUTS_MATCH",
         error: `task run ended ${run.status}`,
         verification,
         failureFingerprint: failureFingerprint({
           taskId: task.taskId, runStatus: run.status,
-          verificationStatus: verification?.status
+          verificationStatus: manifest.goalPolicy
+            ? JSON.stringify((verification?.checks || []).filter((check) => check.exitCode !== 0)
+              .map((check) => [check.name, check.exitCode]))
+            : verification?.status
         })
       });
     }
@@ -276,6 +285,27 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
   });
 }
 
+/** The original submission followed by every correction up to this one. */
+async function goalChain(store, submission) {
+  const chain = [submission];
+  while (chain[0].correction && chain.length <= 6) {
+    const parent = await store.getRunSubmission(chain[0].correction.parentSubmissionId);
+    if (!parent) throw bad("correction parent is missing", "RUN_STORE_CORRUPTED");
+    chain.unshift(parent);
+  }
+  return chain;
+}
+
+async function providerCalls(store, chain) {
+  let calls = 0;
+  for (const row of chain) {
+    for (const runId of Object.values(row.taskRuns || {})) {
+      calls += Math.max(1, ((await store.listExecutions?.({ runId })) || []).length);
+    }
+  }
+  return calls;
+}
+
 /**
  * Assess a finished submission with the read-only correction policy and
  * persist the decision as a durable audit record. Corrective dispatch is
@@ -305,7 +335,8 @@ async function assessSubmissionGoal({
   // Run were dependency-blocked by the supervisor and never dispatched.
   const taskOutcomes = {};
   for (const task of manifest.tasks) {
-    const runId = submission.taskRuns?.[task.taskId];
+    const runId = submission.correction?.preserved?.[task.taskId]?.runId ||
+      submission.taskRuns?.[task.taskId];
     if (runId) {
       const run = await store.getRun(runId);
       taskOutcomes[task.taskId] = run?.status || "unknown";
@@ -320,9 +351,11 @@ async function assessSubmissionGoal({
   // Lineage: every prior decision over the same approved artifact, bounded.
   // Decisions of the submission under assessment are excluded: a replay of
   // the same terminal evidence must not count itself as a new iteration.
+  const chain = manifest.goalPolicy ? await goalChain(store, submission) : null;
   const history = (await store.listGoalLoopDecisions({ projectId: submission.projectId }) || [])
     .filter((row) => row.artifactDigest === submission.artifactDigest &&
-      row.submissionId !== submissionId)
+      row.submissionId !== submissionId &&
+      (!chain || chain.some((link) => link.id === row.submissionId)))
     .slice(-100);
   const priorEntries = history.flatMap((row) =>
     Object.entries(row.failureFingerprints || {})
@@ -332,7 +365,7 @@ async function assessSubmissionGoal({
     if (result?.failureFingerprint) failureFingerprints[taskId] = result.failureFingerprint;
   }
 
-  const elapsedMs = Math.max(0, now.getTime() - Date.parse(submission.createdAt));
+  const elapsedMs = Math.max(0, now.getTime() - Date.parse((chain?.[0] || submission).createdAt));
   let cost;
   try {
     cost = await collectSubmissionCost({
@@ -351,12 +384,15 @@ async function assessSubmissionGoal({
     results,
     planDigest: manifest.planDigest,
     limits: {
-      // v1 corrective policy: bounded audit lineage; corrective dispatch
-      // always requires fresh human approval regardless of these limits.
-      maxIterations: 3,
+      // Without an approved goalPolicy a correction always needs fresh approval.
+      maxIterations: manifest.goalPolicy ? manifest.goalPolicy.maxCorrections + 1 : 3,
       maxRepeatSameFailure: 2,
       maxTotalCostUSD: submission.maxCostUSD,
-      maxDurationMs: submission.maxDurationMs
+      maxDurationMs: manifest.goalPolicy?.maxDurationMs || submission.maxDurationMs,
+      ...(chain ? { bounded: {
+        maxProviderCalls: manifest.goalPolicy.maxProviderCalls,
+        providerCalls: await providerCalls(store, chain)
+      } } : {})
     },
     usage: {
       iterations: history.length + 1,
@@ -405,4 +441,4 @@ async function assessSubmissionGoal({
   return Object.freeze({ decision: decisionFromRecord(record), record });
 }
 
-module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost };
+module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost, goalChain };

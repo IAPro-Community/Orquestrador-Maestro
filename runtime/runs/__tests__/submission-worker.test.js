@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildRunReport } = require("../run-report");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -562,4 +563,79 @@ test("checks are bound to declared criteria and obey the deny policy", async (t)
   ]) {
     await assert.rejects(proofRun(t, { key: "submit-proof-bad-001", checks }), { code });
   }
+});
+
+// Provider shim: writes result.txt with the content chosen for each attempt.
+async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5 }) {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"),
+    "const v=require('fs').readFileSync('result.txt','utf8');console.log('got '+v);process.exit(v==='ok'?0:1)");
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "check");
+  const prompts = [];
+  const execute = f.provider.execute.bind(f.provider);
+  f.provider.execute = async (request) => {
+    prompts.push(JSON.stringify(request));
+    fs.writeFileSync(path.join(f.projectRoot, "result.txt"),
+      outputs[Math.min(prompts.length, outputs.length) - 1]);
+    return execute(request);
+  };
+  const params = submitParams(key);
+  params.artifact.sha256 = sha(params.artifact.content);
+  params.plan.tasks[0].checks = [{ criterion: "README inspected without changes", command: "node check.js" }];
+  if (goalPolicy) params.goalPolicy = goalPolicy;
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-goal-0001", pollIntervalMs: 50, goalCorrection
+  });
+  for (let i = 0; i < steps; i++) await worker.step();
+  const rows = (await f.store.listRunSubmissions({}))
+    .sort((a, b) => (a.correction?.iteration || 0) - (b.correction?.iteration || 0));
+  const decisions = await f.store.listGoalLoopDecisions({});
+  const last = decisions.find((item) => item.submissionId === rows.at(-1).id);
+  const report = await buildRunReport({ store: f.store, runId: Object.values(rows.at(-1).taskRuns)[0],
+    projectId: rows[0].projectId });
+  return { rows, prompts, report, decision: last.decision, reason: last.reason };
+}
+
+const POLICY = { maxCorrections: 3, maxProviderCalls: 10, maxDurationMs: 600000 };
+
+test("a failed check is corrected once and revalidated to PASS", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-fix-01", outputs: ["bad", "ok"], goalPolicy: POLICY });
+  assert.equal(run.decision, "PASS");
+  assert.equal(run.rows.length, 2);
+  assert.equal(run.rows[1].correction.parentSubmissionId, run.rows[0].id);
+  assert.deepEqual(run.report.goal.attempts.map((item) => item.decision), ["CORRECTIVE_REVIEW", "PASS"]);
+  assert.equal(run.report.goal.totalCostUSD, "desconhecido");
+  assert.match(run.prompts[1], /previous attempt failed verification[\s\S]*got bad/i);
+});
+
+test("the same failure repeated stops with BLOCKED_NEEDS_USER", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-loop-01", outputs: ["bad"], goalPolicy: POLICY, steps: 6 });
+  assert.equal(run.reason, "REPEATED_FAILURE_LIMIT");
+  assert.equal(run.prompts.length, 3);
+});
+
+test("approved call and correction limits stop the chain", async (t) => {
+  const calls = await goalChainRun(t, { key: "submit-goal-calls-1", outputs: ["bad"],
+    goalPolicy: { ...POLICY, maxProviderCalls: 1 } });
+  assert.equal(calls.reason, "PROVIDER_CALL_BUDGET_EXHAUSTED");
+  assert.equal(calls.prompts.length, 1);
+  const once = await goalChainRun(t, { key: "submit-goal-once-01", outputs: ["bad"],
+    goalPolicy: { ...POLICY, maxCorrections: 1 } });
+  assert.equal(once.reason, "ITERATION_BUDGET_EXHAUSTED");
+  assert.equal(once.prompts.length, 2);
+});
+
+test("no correction without an approved policy or with the flag off", async (t) => {
+  const none = await goalChainRun(t, { key: "submit-goal-none-01", outputs: ["bad"] });
+  assert.equal(none.prompts.length, 1);
+  const off = await goalChainRun(t, { key: "submit-goal-off-001", outputs: ["bad"],
+    goalPolicy: POLICY, goalCorrection: false });
+  assert.equal(off.decision, "CORRECTIVE_REVIEW");
+  assert.equal(off.prompts.length, 1);
 });

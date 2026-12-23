@@ -30,6 +30,25 @@ function validateDigest(value, name) {
   return value.toLowerCase();
 }
 
+// Links a bounded Goal correction to the chain it continues. Preserved tasks
+// keep their validated Run and are never dispatched again.
+function normalizeCorrection(input) {
+  if (!input || typeof input !== "object" || !Number.isInteger(input.iteration) ||
+      input.iteration < 1 || input.iteration > 5) throw bad("invalid correction binding");
+  const map = (value, entry) => Object.fromEntries(Object.keys(value || {}).sort()
+    .map((taskId) => [validateTaskID(taskId), entry(value[taskId])]));
+  return Object.freeze({
+    rootSubmissionId: validateID(input.rootSubmissionId, "rootSubmissionId"),
+    parentSubmissionId: validateID(input.parentSubmissionId, "parentSubmissionId"),
+    iteration: input.iteration,
+    preserved: map(input.preserved, (value) => ({
+      runId: validateID(value?.runId, "runId"),
+      submissionId: validateID(value?.submissionId, "submissionId")
+    })),
+    feedbackRuns: map(input.feedbackRuns, (runId) => validateID(runId, "runId"))
+  });
+}
+
 function normalizeAdmission(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw bad("admission must be an object");
   const projectId = validateID(input.projectId, "projectId");
@@ -89,7 +108,8 @@ function normalizeAdmission(input) {
     projectId, planDigest, artifactDigest, workspaceFingerprint, approvalDigest,
     taskCount, providers: Object.freeze([...providers]), maxAttempts, maxDurationMs, maxCostUSD,
     ...(manifestId ? { manifestId } : {}),
-    ...(extraWorkspaceFingerprints ? { extraWorkspaceFingerprints } : {})
+    ...(extraWorkspaceFingerprints ? { extraWorkspaceFingerprints } : {}),
+    ...(input.correction === undefined ? {} : { correction: normalizeCorrection(input.correction) })
   };
   const requestDigest = crypto.createHash("sha256").update(JSON.stringify(immutable)).digest("hex");
   return Object.freeze({ clientKey, requestDigest, ...immutable });

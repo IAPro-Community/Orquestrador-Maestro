@@ -435,7 +435,7 @@ async function submitExecutablePlan({
   if (!params || typeof params !== "object" || Array.isArray(params)) {
     throw invalidParams("submission parameters must be an object");
   }
-  const allowed = new Set(["clientKey", "artifact", "approvedModelUse", "plan", "assignments", "approval", "budget"]);
+  const allowed = new Set(["clientKey", "artifact", "approvedModelUse", "plan", "assignments", "approval", "budget", "goalPolicy"]);
   for (const key of Object.keys(params)) {
     if (!allowed.has(key)) throw invalidParams("Unknown submission parameter: " + key);
   }
@@ -515,6 +515,7 @@ async function submitExecutablePlan({
     planDigest,
     artifactDigest: artifact.sha256,
     maxCostUSD: budget.maxCostUSD,
+    ...(params.goalPolicy === undefined ? {} : { goalPolicy: params.goalPolicy }),
     tasks: semanticTasks.map((task) => {
       const assignment = assignments.find((item) => item.taskId === task.id);
       const content = approvedTaskContent(task);
