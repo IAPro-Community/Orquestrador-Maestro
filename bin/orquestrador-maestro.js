@@ -337,14 +337,18 @@ function runCliUpdate(args) {
   }
 
   const target = resolveUpdateTarget();
+  // Install the exact version just resolved, never a moving dist-tag.
+  const spec = target.version && target.version !== packageJson.version
+    ? `${packageJson.name}@${target.version}`
+    : target.spec;
   if (target.promotedFrom) {
     console.log(`Release candidate disponível: ${target.promotedFrom} → ${target.channel} (${target.version}).`);
   }
-  console.log(`Atualizando a CLI npm para ${target.spec}...`);
+  console.log(`Atualizando a CLI npm para ${spec}...`);
   // Capture npm output to classify permission failures without exposing raw
   // registry/auth diagnostics. npm still writes its own local debug log.
   const result = runNpm([
-    "install", "-g", target.spec, "--force", "--prefer-online"
+    "install", "-g", spec, "--force", "--prefer-online"
   ], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const { npmPermissionHint } = require("../orquestrador/lib/install-diagnostics");
   const hint = npmPermissionHint(result);
