@@ -210,6 +210,10 @@ async function superviseSubmissionOnce({
         if (!dispatchedAny) return await cancelBeforeDispatch();
         break;
       }
+      if (claimed.correction?.preserved[task.taskId]) {
+        outcomes.set(task.taskId, "completed");
+        continue;
+      }
       if (!task.dependsOn.every((dep) => outcomes.get(dep) === "completed")) {
         // A failed/blocked dependency invalidates only its descendants.
         outcomes.set(task.taskId, "blocked");

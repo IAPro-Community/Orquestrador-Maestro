@@ -262,6 +262,29 @@ function Copy-TreePreservingJson {
   }
 }
 
+function Remove-QuarantineLinks {
+  # A quarantined skill that was itself a link would otherwise abort every later
+  # run. Only the link is removed (never followed); its target is recorded.
+  param([string]$CoreRoot)
+  $quarantine = Join-Path (Join-Path $CoreRoot "skill-library") "disabled-native"
+  if (-not (Test-Path -LiteralPath $quarantine -PathType Container)) { return }
+  foreach ($path in @($CoreRoot, (Join-Path $CoreRoot "skill-library"), $quarantine)) {
+    if (((Get-Item -LiteralPath $path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+  }
+  $pending = New-Object System.Collections.Generic.Stack[string]
+  $pending.Push($quarantine)
+  while ($pending.Count -gt 0) {
+    foreach ($child in @(Get-ChildItem -LiteralPath $pending.Pop() -Force)) {
+      if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Add-Content -LiteralPath (Join-Path $quarantine "removed-links.txt") -Value "$($child.FullName) -> $($child.Target)" -Encoding UTF8
+        $child.Delete()
+      } elseif ($child.PSIsContainer) {
+        $pending.Push($child.FullName)
+      }
+    }
+  }
+}
+
 function Backup-Path {
   param([string]$Path, [string]$Label)
   if (-not (Test-Path -LiteralPath $Path)) { return }
@@ -708,6 +731,8 @@ if ($ListTargets -or $DryRun) {
 
 if ($Uninstall) {
   if ($includeCore) {
+    Remove-QuarantineLinks -CoreRoot $TargetOrquestrador
+    Remove-QuarantineLinks -CoreRoot $LegacyOrquestrador
     Backup-Path -Path $TargetOrquestrador -Label $TargetOrquestradorName
     Backup-Path -Path $LegacyOrquestrador -Label $LegacyOrquestradorName
     Backup-Path -Path $TargetAgents -Label "AGENTS.md"
@@ -772,6 +797,8 @@ if ($Uninstall) {
   return
 }
 
+Remove-QuarantineLinks -CoreRoot $TargetOrquestrador
+Remove-QuarantineLinks -CoreRoot $LegacyOrquestrador
 Backup-Path -Path $TargetOrquestrador -Label $TargetOrquestradorName
 Backup-Path -Path $LegacyOrquestrador -Label $LegacyOrquestradorName
 Backup-Path -Path $TargetAgents -Label "AGENTS.md"

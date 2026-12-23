@@ -151,4 +151,26 @@ function isVerifierPath(relative) {
   return VERIFIER_CONFIG_FILES.includes(segments.at(-1)) ||
     segments.some(segment => ROOTS.includes(segment)) || TEST.test(relative);
 }
-module.exports = { verifierConfigSnapshot, isVerifierPath };
+// Workspace files named by approved check commands (e.g. `node check.js`).
+// Changing or creating one during the Run invalidates the proof; files they
+// import indirectly are not covered.
+function checkInputsDigest(workspacePath, checks = []) {
+  const root = path.resolve(workspacePath);
+  const hash = crypto.createHash("sha256");
+  const names = checks.flatMap((check) => check.command.split(/\s+/))
+    .map((token) => token.replace(/^["']+|["']+$/g, ""))
+    .filter((token) => token && !token.startsWith("-") && /[./\\]/.test(token));
+  for (const name of [...new Set(names)].sort()) {
+    const file = path.resolve(root, name);
+    if (!file.startsWith(root + path.sep)) continue;
+    let content = "absent";
+    try {
+      const stat = fs.lstatSync(file);
+      content = stat.isFile() ? fs.readFileSync(file) : `${stat.mode}:${stat.isSymbolicLink() ? fs.readlinkSync(file) : ""}`;
+    } catch (error) { if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error; }
+    hash.update(name).update("\0").update(content).update("\0");
+  }
+  return hash.digest("hex");
+}
+
+module.exports = { verifierConfigSnapshot, isVerifierPath, checkInputsDigest };

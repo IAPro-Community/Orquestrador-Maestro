@@ -74,7 +74,7 @@ function projectIdForPath(workspacePath) { return `project-${crypto.createHash("
 // project tests cannot be changed. Capturing config and directly referenced
 // local test scripts before dispatch prevents an agent from making the
 // verifier vacuous while preserving the package.json text.
-const { verifierConfigSnapshot } = require("../verification/input-integrity");
+const { verifierConfigSnapshot, checkInputsDigest } = require("../verification/input-integrity");
 
 // Ephemeral provider stream vs durable telemetry contract:
 // - provider.started / provider.output / provider.completed carry raw chunks
@@ -830,6 +830,9 @@ class MaestroApplication {
       ? verifierConfigSnapshot(workspacePath) : null;
     const preDispatchCommands = verifierBaseline
       ? (request.verificationCommands || this.inferProjectVerification(workspacePath)) : null;
+    // Approved per-criterion proof commands. Files they name are frozen too.
+    const criterionChecks = verifierBaseline ? (request.criterionChecks || []) : [];
+    const checkInputs = checkInputsDigest(workspacePath, criterionChecks);
     const engineeringContract = request.engineeringContract
       || buildEngineeringContract({ task: request.semanticTask || task, missionBrief: request.missionBrief });
     const interaction = request.interactionProfile
@@ -1059,7 +1062,11 @@ class MaestroApplication {
     let verifierConfigDrift = Boolean(verifierBaseline &&
       (verifierBaseline.unsafe || verifierAfter.unsafe ||
         verifierBaseline.digest !== verifierAfter.digest));
-    const commands = preDispatchCommands || request.verificationCommands || this.inferProjectVerification(workspacePath);
+    verifierConfigDrift = verifierConfigDrift || checkInputs !== checkInputsDigest(workspacePath, criterionChecks);
+    const commands = [
+      ...(preDispatchCommands || request.verificationCommands || this.inferProjectVerification(workspacePath)),
+      ...criterionChecks.map((check, index) => ({ name: `criterion-${index + 1}`, command: check.command }))
+    ];
     const verificationApplicability = request.verificationNotApplicable === true
       || request.semanticTask?.verification?.applicability === "not_applicable";
     const verificationReason = request.verificationNotApplicableReason
@@ -1080,7 +1087,8 @@ class MaestroApplication {
     });
     if (verifierBaseline) {
       const finalInputs = verifierConfigSnapshot(workspacePath);
-      verifierConfigDrift = verifierConfigDrift || finalInputs.unsafe || finalInputs.digest !== verifierBaseline.digest;
+      verifierConfigDrift = verifierConfigDrift || finalInputs.unsafe || finalInputs.digest !== verifierBaseline.digest ||
+        checkInputs !== checkInputsDigest(workspacePath, criterionChecks);
       const provenance = Object.freeze({
         schemaVersion: 1, taskId: task.id, runId: run.id,
         ...verifierBaseline.binding,
@@ -1090,7 +1098,7 @@ class MaestroApplication {
         afterVerificationDigest: finalInputs.digest,
         commandsDigest: crypto.createHash("sha256").update(JSON.stringify(commands || [])).digest("hex"),
         status: verifierConfigDrift ? "DRIFT_DETECTED" : "BOUNDED_INPUTS_MATCH",
-        criterionProof: false
+        criterionProof: criterionChecks.length > 0 && !verifierConfigDrift
       });
       // A verifier that never executed is "skipped", not "failed": drift blocks
       // the verifier from running, so there is no check result to fail. The run
@@ -1154,9 +1162,18 @@ class MaestroApplication {
           ...await this._persistProducedEvidence({ ...evidenceBinding, evidence: evidenceEntries(result.evidence), provenance: "AGENT_REPORTED" })
         ])
       : await this._persistProducedEvidence({ ...evidenceBinding, evidence: producedEvidence });
-    // Until the verifier can bind a specific criterion to a trusted check,
-    // no self-reported receipt may satisfy that criterion in a durable Run.
-    const acceptanceEvidence = verifierBaseline ? [] : persistedEvidence;
+    // Only Maestro's own run of an approved check proves a criterion in a
+    // durable Run; no self-reported receipt may satisfy it.
+    const proofs = verifierConfigDrift ? [] : await this._persistProducedEvidence({
+      ...evidenceBinding,
+      provenance: "DETERMINISTIC_VERIFIED",
+      evidence: criterionChecks
+        .filter((check, index) => verification.checks?.some(
+          (result) => result.name === `criterion-${index + 1}` && result.exitCode === 0))
+        .map((check) => ({ type: "verification-check", acceptanceCriterion: check.criterion,
+          content: `approved check exited 0: ${check.command}` }))
+    });
+    const acceptanceEvidence = verifierBaseline ? proofs : persistedEvidence;
     const completionTask = request.semanticTask
       ? { ...request.semanticTask, id: task.id }
       : { id: task.id, acceptanceCriteria: [] };
@@ -1302,7 +1319,7 @@ class MaestroApplication {
         : executionStatus !== "completed" ? "provider-failure"
         : governance.blocking.length > 0 ? "policy-block"
           : "validation-failure";
-    return { run: await this.store.getRun(run.id), verification, evidence: persistedEvidence, qualityFindings, review, engineeringContract: executionPackage.engineeringContract, changes, execution: result, failureClass, ...(modelLock ? { modelLock, stageBlock } : {}), governanceWarnings: governance.warnings, governanceBlocking: governance.blocking, recommendations: governance.recommendations };
+    return { run: await this.store.getRun(run.id), verification, evidence: [...persistedEvidence, ...proofs], qualityFindings, review, engineeringContract: executionPackage.engineeringContract, changes, execution: result, failureClass, ...(modelLock ? { modelLock, stageBlock } : {}), governanceWarnings: governance.warnings, governanceBlocking: governance.blocking, recommendations: governance.recommendations };
   }
 
   async _recordTaskOutcomeTransition(taskId, runId, outcome) {

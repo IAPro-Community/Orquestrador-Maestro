@@ -39,7 +39,7 @@ O [guia de instalação](docs/installation.md) é voltado a usuários do Maestro
 3. Faça alterações pequenas e coesas, preservando contratos existentes. Inclua testes quando modificar comportamento.
 4. Atualize documentação, exemplos e changelog quando a mudança alterar a experiência ou o contrato público.
 5. Execute as verificações relevantes e descreva quaisquer limitações de ambiente.
-6. **Contribuição externa:** abra PR para `v1` com motivo, solução, testes, riscos e migração. **Manutenção autorizada:** registre essas evidências no commit ou na issue da mudança direta em `v1`.
+6. **Contribuição externa:** abra PR para `main` com motivo, solução, testes, riscos e migração. **Manutenção autorizada:** registre essas evidências no commit ou na issue da mudança direta em `main`.
 
 Ao adicionar ou atualizar um workflow em `.github/workflows/`, fixe cada Action em um SHA completo de 40 caracteres e mantenha um comentário com a versão legível (por exemplo, `uses: actions/checkout@<40-character-SHA> # vX`). O GitHub rejeita referências por tag neste repositório. Para atualizar uma Action, confira o SHA no repositório oficial do fornecedor; não copie um SHA sem confirmar que ele corresponde à versão comentada.
 

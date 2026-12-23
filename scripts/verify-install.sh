@@ -130,6 +130,19 @@ count_dirs() {
   find "$path" -maxdepth 1 -type d ! -path "$path" | wc -l | tr -d ' '
 }
 
+# Budget applies to directories Maestro installed; other tools' skills are not ours to remove.
+count_managed_dirs() {
+  local path="$1"
+  if [ -f "$path/.orquestrador-managed-skills.json" ] && command -v node >/dev/null 2>&1; then
+    node -e '
+      const fs = require("fs"), p = require("path"), root = process.argv[1];
+      const state = JSON.parse(fs.readFileSync(p.join(root, ".orquestrador-managed-skills.json"), "utf8"));
+      console.log(Object.keys(state.skills).filter((name) => fs.existsSync(p.join(root, name))).length);
+    ' "$path" 2>/dev/null && return 0
+  fi
+  count_dirs "$path"
+}
+
 count_files() {
   local path="$1"
   if [ ! -d "$path" ]; then echo 0; return 0; fi
@@ -241,9 +254,9 @@ if [ "$CORE_ONLY" = false ]; then
 $spec
 EOF
     assert_path "$root_path" "Native skill root $program"
-    dir_count="$(count_dirs "$root_path")"
+    dir_count="$(count_managed_dirs "$root_path")"
     if [ "${dir_count:-0}" -gt "${max_dirs:-0}" ]; then
-      add_issue "Native skill root $program is oversized for low-token operation ($dir_count directories > $max_dirs): $root_path"
+      add_issue "Native skill root $program is oversized for low-token operation ($dir_count managed directories > $max_dirs): $root_path"
     fi
   done
   assert_path "$HOME_PATH/.agents/skills/orquestrador-maestro/SKILL.md" "Freebuff shared Maestro skill"

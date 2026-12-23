@@ -12,7 +12,7 @@ const { validateStoredExecutableManifest } = require("./executable-manifest");
  */
 async function admitManifestBoundSubmission({
   store, manifestId, projectRoot, workspacePath, clientKey, approvalDigest,
-  verifyApproval, extraWorkspaces
+  verifyApproval, extraWorkspaces, correction
 } = {}) {
   validateID(manifestId, "manifestId");
   validateID(clientKey, "clientKey");
@@ -81,7 +81,8 @@ async function admitManifestBoundSubmission({
     maxCostUSD: manifest.maxCostUSD,
     workspaceFingerprint: primary.fingerprint,
     ...(extraFingerprints.length > 0 ? { extraWorkspaceFingerprints: extraFingerprints } : {}),
-    workspacePaths
+    workspacePaths,
+    ...(correction ? { correction } : {})
   };
   return admitCanonicalWorktreeSubmission({
     store, projectRoot, workspacePath, input: submission,

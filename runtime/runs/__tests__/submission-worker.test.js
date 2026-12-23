@@ -1,5 +1,6 @@
 "use strict";
 
+const { buildRunReport } = require("../run-report");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -480,4 +481,177 @@ test("provider cannot promote its own criterion claims to independent evidence",
   assert.equal(proof[0].metadata.provenance, "AGENT_REPORTED");
   assert.notEqual(run.metadata.resolution.outcome.state, "validated");
   assert.notEqual(outcome.goalLoop?.decision, "PASS");
+});
+
+test("a short task id admitted by the manifest also dispatches", async (t) => {
+  const f = await fixture(t);
+  const params = submitParams("submit-worker-short-id");
+  params.plan.tasks[0].id = "fix";
+  params.assignments[0].taskId = "fix";
+  params.artifact.sha256 = sha(params.artifact.content);
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-short-id-001", pollIntervalMs: 50
+  });
+  await worker.step();
+  assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "COMPLETED");
+});
+
+async function proofRun(t, { key, checkScript = "process.exit(0)", checks, onExecute }) {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"), checkScript);
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "check");
+  const execute = f.provider.execute.bind(f.provider);
+  f.provider.execute = async (request) => { onExecute?.(f.projectRoot); return execute(request); };
+  const params = submitParams(key);
+  params.artifact.sha256 = sha(params.artifact.content);
+  if (checks !== null) {
+    params.plan.tasks[0].checks = checks ||
+      [{ criterion: "README inspected without changes", command: "node check.js" }];
+  }
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  await createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-proof-0001", pollIntervalMs: 50
+  }).step();
+  const row = await f.store.getRunSubmission(ack.submissionId);
+  const [decision] = await f.store.listGoalLoopDecisions({ submissionId: ack.submissionId });
+  const proofs = (await f.store.listEvidence({ runId: row.runId }))
+    .filter((item) => item.producer === "DETERMINISTIC_VERIFIED");
+  return { status: row.status, decision: decision.decision, reason: decision.reason, proofs: proofs.length };
+}
+
+test("an approved check run by Maestro proves the criterion and the goal passes", async (t) => {
+  assert.deepEqual(await proofRun(t, { key: "submit-proof-pass-01" }),
+    { status: "COMPLETED", decision: "PASS", reason: undefined, proofs: 1 });
+});
+
+test("a criterion without an approved check never passes", async (t) => {
+  const result = await proofRun(t, { key: "submit-proof-none-01", checks: null });
+  assert.equal(result.decision, "BLOCKED_NEEDS_USER");
+  assert.equal(result.proofs, 0);
+});
+
+test("a failing check fails the run even though the provider exited zero", async (t) => {
+  const result = await proofRun(t, { key: "submit-proof-fail-01", checkScript: "process.exit(1)" });
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.proofs, 0);
+});
+
+test("a provider that rewrites the check gets no proof", async (t) => {
+  const result = await proofRun(t, {
+    key: "submit-proof-tamper-01", checkScript: "process.exit(1)",
+    onExecute: (root) => fs.writeFileSync(path.join(root, "check.js"), "process.exit(0)")
+  });
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.proofs, 0);
+  assert.notEqual(result.decision, "PASS");
+});
+
+test("checks are bound to declared criteria and obey the deny policy", async (t) => {
+  for (const [checks, code] of [
+    [[{ criterion: "something else", command: "node check.js" }], "INVALID_SUBMISSION_PARAMS"],
+    [[{ criterion: "README inspected without changes", command: "git push" }], "POLICY_DENIED"]
+  ]) {
+    await assert.rejects(proofRun(t, { key: "submit-proof-bad-001", checks }), { code });
+  }
+});
+
+// Provider shim: writes result.txt with the content chosen for each attempt.
+async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5, dag = false }) {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"),
+    "const v=require('fs').readFileSync('result.txt','utf8');console.log('got '+v);process.exit(v==='ok'?0:1)");
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "check");
+  const prompts = [];
+  const execute = f.provider.execute.bind(f.provider);
+  f.provider.execute = async (request) => {
+    prompts.push(JSON.stringify(request));
+    fs.writeFileSync(path.join(f.projectRoot, "result.txt"),
+      outputs[Math.min(prompts.length, outputs.length) - 1]);
+    return execute(request);
+  };
+  const params = submitParams(key);
+  params.artifact.sha256 = sha(params.artifact.content);
+  params.plan.tasks[0].checks = [{ criterion: "README inspected without changes", command: "node check.js" }];
+  if (dag) {
+    const [first] = params.plan.tasks;
+    params.plan.tasks = [{ ...first, id: "first" }, { ...first, id: "second", dependsOn: ["first"] }];
+    params.assignments = ["first", "second"].map((taskId) => ({ ...params.assignments[0], taskId }));
+  }
+  if (goalPolicy) params.goalPolicy = goalPolicy;
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-goal-0001", pollIntervalMs: 50, goalCorrection
+  });
+  for (let i = 0; i < steps; i++) await worker.step();
+  const rows = (await f.store.listRunSubmissions({}))
+    .sort((a, b) => (a.correction?.iteration || 0) - (b.correction?.iteration || 0));
+  const decisions = await f.store.listGoalLoopDecisions({});
+  const last = decisions.find((item) => item.submissionId === rows.at(-1).id);
+  const report = await buildRunReport({ store: f.store, runId: Object.values(rows.at(-1).taskRuns)[0],
+    projectId: rows[0].projectId });
+  return { rows, prompts, report, decision: last.decision, reason: last.reason };
+}
+
+const POLICY = { maxCorrections: 3, maxProviderCalls: 10, maxDurationMs: 600000 };
+
+test("a failed check is corrected once and revalidated to PASS", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-fix-01", outputs: ["bad", "ok"], goalPolicy: POLICY });
+  assert.equal(run.decision, "PASS");
+  assert.equal(run.rows.length, 2);
+  assert.equal(run.rows[1].correction.parentSubmissionId, run.rows[0].id);
+  assert.deepEqual(run.report.goal.attempts.map((item) => item.decision), ["CORRECTIVE_REVIEW", "PASS"]);
+  assert.equal(run.report.goal.totalCostUSD, "desconhecido");
+  assert.match(run.prompts[1], /previous attempt failed verification[\s\S]*got bad/i);
+});
+
+test("the same failure repeated stops with BLOCKED_NEEDS_USER", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-loop-01", outputs: ["bad"], goalPolicy: POLICY, steps: 6 });
+  assert.equal(run.reason, "REPEATED_FAILURE_LIMIT");
+  assert.equal(run.prompts.length, 3);
+});
+
+test("approved call and correction limits stop the chain", async (t) => {
+  const calls = await goalChainRun(t, { key: "submit-goal-calls-1", outputs: ["bad"],
+    goalPolicy: { ...POLICY, maxProviderCalls: 1 } });
+  assert.equal(calls.reason, "PROVIDER_CALL_BUDGET_EXHAUSTED");
+  assert.equal(calls.prompts.length, 1);
+  const once = await goalChainRun(t, { key: "submit-goal-once-01", outputs: ["bad"],
+    goalPolicy: { ...POLICY, maxCorrections: 1 } });
+  assert.equal(once.reason, "ITERATION_BUDGET_EXHAUSTED");
+  assert.equal(once.prompts.length, 2);
+});
+
+test("no correction without an approved policy or with the flag off", async (t) => {
+  const none = await goalChainRun(t, { key: "submit-goal-none-01", outputs: ["bad"] });
+  assert.equal(none.prompts.length, 1);
+  const off = await goalChainRun(t, { key: "submit-goal-off-001", outputs: ["bad"],
+    goalPolicy: POLICY, goalCorrection: false });
+  assert.equal(off.decision, "CORRECTIVE_REVIEW");
+  assert.equal(off.prompts.length, 1);
+});
+
+test("a corrected DAG keeps the validated task and re-runs only the failed one", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-dag-001", goalPolicy: POLICY,
+    outputs: ["ok", "bad", "ok"], dag: true });
+  assert.equal(run.decision, "PASS");
+  assert.equal(run.rows.length, 2);
+  assert.equal(run.rows[1].status, "COMPLETED");
+  assert.deepEqual(Object.keys(run.rows[1].correction.preserved), ["first"]);
+  assert.deepEqual(Object.keys(run.rows[1].taskRuns), ["second"]);
+  assert.equal(run.prompts.length, 3);
 });

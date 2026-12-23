@@ -1,6 +1,6 @@
 # Execução durável de Runs — admissão, worker, DAG e Goal Loop
 
-**Status:** experimental. A admissão, o worker persistente, o dispatch por DAG e a avaliação do Goal Loop estão implementados e cobertos por testes automatizados. A suíte completa passou na CI pública em `1c3cb32` para Linux, Windows (Node 20 e 24) e macOS (Node 20 e 24). Continuam pendentes: homologação com CLIs reais de provider, macOS arm64, restart durante execução e dois clientes em hosts distintos. O E2E usa um provider shim. Não trate esta superfície como execução de produção homologada nem habilite autonomia por padrão.
+**Status:** experimental. A admissão, o worker persistente, o dispatch por DAG e a avaliação do Goal Loop estão implementados e cobertos por testes automatizados. A suíte completa passou na CI pública em `1c3cb32` para Linux, Windows (Node 20 e 24) e macOS (Node 20 e 24). Os ensaios com CLIs reais em Linux estão em [REAL_PROVIDER_CERTIFICATION.md](../product/REAL_PROVIDER_CERTIFICATION.md); seguem pendentes Windows, macOS e dois clientes em hosts distintos. O E2E usa um provider shim. Não trate esta superfície como execução de produção homologada nem habilite autonomia por padrão.
 
 O contrato tem duas responsabilidades separadas:
 
@@ -30,7 +30,7 @@ worker Maestro (processo separado ou bridge --with-worker)
   ├─ falha bloqueia apenas descendentes
   ├─ agrega o terminal de todos os Runs de tarefa
   └─ Goal Loop avalia o terminal
-       └─ persiste decisão; nunca re-despacha sozinho
+       └─ persiste decisão; só re-despacha com goalPolicy aprovada e opt-in
 ```
 
 ## Como habilitar
@@ -65,6 +65,54 @@ Limites dos comandos:
 A recuperação de avaliações terminais ausentes é feita em lotes limitados pelo worker: ela somente persiste decisões de Goal faltantes, sem reivindicar ou redespachar providers. Falhas de supervisão e avaliação são reportadas em diagnósticos sanitizados; erros repetidos não eliminam a pausa de polling. Ao encerrar o stdin do Bridge, o consumidor deixa de adquirir trabalho e drena o processamento em andamento. Isso não equivale a cancelar providers ou garantir sobrevivência após crash.
 
 O worker não é supervisionado pelo sistema operacional. `bridge --with-worker` mantém o worker vivo apenas enquanto o processo do Bridge estiver vivo; `runs worker` precisa ser mantido por um supervisor externo se o uso for contínuo.
+
+## Prova por critério e correção limitada
+
+Cada tarefa do plano pode declarar `checks`, um comando por critério de aceite:
+
+```json
+"acceptanceCriteria": ["os testes passam"],
+"checks": [{ "criterion": "os testes passam", "command": "node --test tests/x.test.js" }]
+```
+
+- Os comandos entram no `planDigest` e no recibo de aprovação; passam pela deny-policy e rodam sem shell no worktree, **sem sandbox**. Aprove só o que você executaria.
+- Só o exit zero observado pelo Maestro grava evidência `DETERMINISTIC_VERIFIED`. Relato do provider nunca prova critério; critério sem check termina em `BLOCKED_NEEDS_USER`.
+- Arquivos citados no comando são congelados: alterá-los durante o Run invalida a prova. Arquivos que eles importam indiretamente não são cobertos.
+
+`runs.submit` aceita também `goalPolicy` (todos os campos obrigatórios), coberta pela mesma aprovação:
+
+```json
+"goalPolicy": { "maxCorrections": 2, "maxProviderCalls": 8, "maxDurationMs": 3600000 },
+"budget": { "maxCostUSD": 5 }
+```
+
+A correção só é admitida por um worker iniciado com `MAESTRO_GOAL_LOOP=bounded` (desligado por padrão). Cada tentativa é uma nova submissão ligada à anterior, com o mesmo manifesto e recibo; repete apenas as tarefas afetadas e envia ao provider a saída redigida dos checks que falharam.
+
+A cadeia para quando: passa; a mesma falha se repete; acaba um limite (correções, chamadas, duração ou custo); o verificador ou seus insumos mudaram; a falha não veio de um check; o resultado é incerto (`RECONCILIATION_REQUIRED`); ou a submissão em curso é cancelada. Custo não informado pelo provider fica `desconhecido` e é limitado só por correções, chamadas e duração; custo informado precisa caber em `budget.maxCostUSD` (o padrão 0 bloqueia qualquer custo maior que zero). `maestro run report RUN_ID` mostra tentativas, veredito, motivo de parada e custo.
+
+## Worker supervisionado (systemd, Linux)
+
+```ini
+# ~/.config/systemd/user/maestro-worker.service
+[Unit]
+Description=Maestro durable worker
+
+[Service]
+Environment=MAESTRO_GOAL_LOOP=bounded
+# Ajuste o PATH para alcançar node e as CLIs de provider.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env maestro runs worker --project-path %h/projects/app
+Restart=on-failure
+RestartSec=5
+# Ao parar, sinaliza só o worker e espera o Run em curso terminar.
+KillMode=mixed
+TimeoutStopSec=15min
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now maestro-worker` e, para continuar após o logout, `loginctl enable-linger`. Um reinício no meio de um provider deixa a submissão para `runs reconcile`; ela nunca é repetida sozinha.
 
 ## Capability `runsSubmit`
 
@@ -187,12 +235,12 @@ Depois que uma submissão atinge `COMPLETED`, `FAILED`, `BLOCKED` ou `TIMED_OUT`
 As decisões possíveis são:
 
 - `PASS`: as evidências disponíveis satisfazem o objetivo. No caminho durável, isso exige todas as tarefas `completed`, verificação e evidência vinculadas ao mesmo Run/tarefa, `Resolution.outcome.state=validated` e contrato de aceitação não vazio.
-- `CORRECTIVE_REVIEW`: a política delimitada identifica tarefas falhadas e preserva os ramos independentes já verificados. Essa decisão existe no contrato, mas o driver durável atual registra `totalCostUSD: null`; sem custo real medido, a política bloqueia a correção com `COST_USAGE_UNAVAILABLE`. O worker, portanto, hoje tende a persistir `BLOCKED_NEEDS_USER` para falhas.
+- `CORRECTIVE_REVIEW`: a política delimitada identifica tarefas falhadas e preserva os ramos independentes já verificados. Sem `goalPolicy` aprovada, custo não medido bloqueia com `COST_USAGE_UNAVAILABLE` e nada é repetido; com ela, vale a seção "Prova por critério e correção limitada".
 - `BLOCKED_NEEDS_USER`: falta evidência, orçamento, custo verificável ou a falha se repete além do limite; a decisão precisa de intervenção humana.
 
-**Integridade dos terminais e evidências:** a finalização de manifesto confere todos os Runs vinculados e as tarefas esperadas do DAG; uma tarefa sem Run só é admissível se estiver bloqueada por dependência não concluída. O primeiro Run não basta. Evidências vindas do pedido ou provider ficam como `REQUEST_REPORTED` / `AGENT_REPORTED`, sem autoridade para satisfazer critérios no Runtime durável. O Goal rejeita evidências históricas sem proveniência e ainda não possui emissor de prova determinística por critério. Um teste genérico verde não substitui essa prova. Decisões históricas imutáveis não são reescritas; não tratá-las como certificação sob a nova política. O fluxo convencional (não durável) mantém a semântica legada. Isso limita deliberadamente os claims de validação até a implementação do vínculo de critérios da #82.
+**Integridade dos terminais e evidências:** a finalização de manifesto confere todos os Runs vinculados e as tarefas esperadas do DAG; uma tarefa sem Run só é admissível se estiver bloqueada por dependência não concluída. O primeiro Run não basta. Evidências vindas do pedido ou provider ficam como `REQUEST_REPORTED` / `AGENT_REPORTED`, sem autoridade para satisfazer critérios no Runtime durável. O Goal rejeita evidências históricas sem proveniência, e só o check aprovado executado pelo Maestro emite prova determinística por critério. Um teste genérico verde não substitui essa prova. Decisões históricas imutáveis não são reescritas; não tratá-las como certificação sob a nova política. O fluxo convencional (não durável) mantém a semântica legada.
 
-O Goal Loop **não re-despacha** nenhuma tarefa. Uma correção só pode acontecer com um novo `runs.submit`, novo recibo de aprovação e orçamento explícito; o caminho durável atual bloqueia a correção enquanto não houver contabilização de custo confiável. As decisões guardam `failedTaskIds`, `affectedTaskIds`, `preservedTaskIds`, fingerprints determinísticos de falha e usage auditável, sem guardar prompt ou output bruto. Reavaliar o mesmo terminal devolve a decisão já persistida em vez de duplicar histórico.
+Fora da `goalPolicy` opt-in, o Goal Loop **não re-despacha** nenhuma tarefa: uma correção exige novo `runs.submit` e novo recibo de aprovação. As decisões guardam `failedTaskIds`, `affectedTaskIds`, `preservedTaskIds`, fingerprints determinísticos de falha e usage auditável, sem guardar prompt ou output bruto. Reavaliar o mesmo terminal devolve a decisão já persistida em vez de duplicar histórico.
 
 `Run.status=completed` registra conclusão operacional do provider, não aprovação do Goal. `Verification.status=passed` atesta checks executados, mas não prova isoladamente cada critério de negócio.
 
@@ -272,5 +320,5 @@ Ref: [Maestro #48](https://github.com/IAPro-Community/Orquestrador-Maestro/issue
 - `maestro runs worker --once` emite diagnóstico JSON e retorna código não zero quando a supervisão ou recuperação operacional falha. `lastCompletedPollAt` registra o fim da sondagem; `lastSuccessfulPollAt` somente ciclos saudáveis. Erros de supervisão, recuperação e avaliação não são escondidos por uma consulta ao store bem-sucedida. A saúde é local ao processo, não uma sonda de liveness remota. Um Run funcionalmente falho pode ser processado por um worker saudável.
 - `maestro run report RUN_ID --project-path PATH` consolida o estado da execução, verificação vinculada, evidências por proveniência, submissões e impedimentos no projeto ativo; não despacha, não reabre o Goal e não expõe comandos, prompts ou saídas brutas. `RECORDED_VALIDATION` não é certificação de provider real.
 - O guard durável passa a hashear inputs conhecidos, scripts de verificação em diretórios convencionais e testes rastreados, com limites de arquivos/bytes e rejeição de paths inseguros. Compara HEAD/repositório/worktree e snapshots antes/depois da execução e após os checks. Mudanças nos inputs protegidos exigem revisão e nova aprovação; isso inclui alterações legítimas em testes existentes ou adicionados aos diretórios protegidos.
-- `Verification.metadata.inputIntegrity` registra digest inicial, antes/depois dos checks, digest dos comandos e vínculo Run/task/worktree/commit. `BOUNDED_INPUTS_MATCH` **não** é prova transitiva de toda a árvore, nem prova por critério. O runtime não emite `DETERMINISTIC_VERIFIED` apenas com exit code zero; o mecanismo de prova determinística por critério continua pendente na #82. Proteção TOCTOU completa requer ambiente isolado/imutável e autoridade do verificador.
+- `Verification.metadata.inputIntegrity` registra digest inicial, antes/depois dos checks, digest dos comandos e vínculo Run/task/worktree/commit. `BOUNDED_INPUTS_MATCH` **não** é prova transitiva de toda a árvore, nem prova por critério. O runtime só emite `DETERMINISTIC_VERIFIED` para o critério ligado a um check aprovado, nunca pelo exit code genérico. Proteção TOCTOU completa requer ambiente isolado/imutável e autoridade do verificador.
 - A recuperação continua conservadora: uma lease expirada é reconciliada/quarentenada, nunca redespachada automaticamente; decisões Goal terminais permanecem imutáveis.

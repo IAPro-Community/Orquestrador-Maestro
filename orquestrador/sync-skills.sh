@@ -363,7 +363,14 @@ move_native_extra() {
     return 1
   fi
 
-  mv "$src" "$destination"
+  if [ -L "$src" ]; then
+    # Never move a link into quarantine: record its target and remove only the link.
+    destination="$destination.link.txt"
+    printf '%s -> %s\n' "$src" "$(readlink "$src")" > "$destination"
+    rm "$src"
+  else
+    mv "$src" "$destination"
+  fi
   printf '%s\n' "$destination"
 }
 

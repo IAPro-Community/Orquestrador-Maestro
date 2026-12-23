@@ -188,6 +188,8 @@ Opcoes de install/update/uninstall:
   --non-interactive           Evita prompts interativos
   --verbose-paths             Mostra caminhos reais nos relatorios
 
+  Variavel ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE=1: update nao atualiza o pacote npm da CLI.
+
   Opcoes de targets:
   targets add <id> [--force]  Instala e habilita uma integracao
   targets remove <id>         Desabilita sem apagar arquivos humanos
@@ -332,20 +334,38 @@ function resolveGlobalCliPath() {
   return cliPath;
 }
 
+function runsFromGlobalShim(platform = process.platform, packageRoot = path.resolve(__dirname, "..")) {
+  if (platform !== "win32") return false;
+  const result = runNpm(["root", "-g"], { encoding: "utf8" });
+  if (result.error || result.status !== 0 || !result.stdout.trim()) return false;
+  const installed = path.join(result.stdout.trim(), "@iapro", "orquestrador-maestro-cli");
+  return path.resolve(installed).toLowerCase() === packageRoot.toLowerCase();
+}
+
 function runCliUpdate(args) {
   if (process.env.ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE === "1") {
     return null;
   }
 
   const target = resolveUpdateTarget();
+  // Install the exact version just resolved, never a moving dist-tag.
+  const spec = target.version && target.version !== packageJson.version
+    ? `${packageJson.name}@${target.version}`
+    : target.spec;
+  if (runsFromGlobalShim()) {
+    // Windows locks the running .cmd shim: npm would leave the CLI without a binary.
+    console.log(`No Windows a CLI não pode substituir a si mesma. Para atualizar, execute:\n  npm install -g ${spec} && orquestrador-maestro update`);
+    console.log("Prosseguindo com a versão instalada.");
+    return null;
+  }
   if (target.promotedFrom) {
     console.log(`Release candidate disponível: ${target.promotedFrom} → ${target.channel} (${target.version}).`);
   }
-  console.log(`Atualizando a CLI npm para ${target.spec}...`);
+  console.log(`Atualizando a CLI npm para ${spec}...`);
   // Capture npm output to classify permission failures without exposing raw
   // registry/auth diagnostics. npm still writes its own local debug log.
   const result = runNpm([
-    "install", "-g", target.spec, "--force", "--prefer-online"
+    "install", "-g", spec, "--force", "--prefer-online"
   ], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const { npmPermissionHint } = require("../orquestrador/lib/install-diagnostics");
   const hint = npmPermissionHint(result);

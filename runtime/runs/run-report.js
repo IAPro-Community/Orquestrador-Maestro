@@ -36,7 +36,20 @@ async function buildRunReport({ store, runId, projectId }) {
     else counts.unclassified++;
   }
   if (run.metadata?.evidencePolicyVersion === 1 && counts.deterministic === 0 && (run.metadata?.semanticTask?.acceptanceCriteria || []).length) reasons.push({code:"CRITERION_PROOF_MISSING", action:"Independent per-criterion proof is not available; do not treat this run as certified."});
+  // The whole bounded-correction chain this Run belongs to, oldest first.
+  const rootOf = row => row.correction?.rootSubmissionId || row.id;
+  const roots = new Set(linked.map(rootOf));
+  const chain = submissions.filter(row => roots.has(rootOf(row)))
+    .sort((a, b) => (a.correction?.iteration || 0) - (b.correction?.iteration || 0)).slice(0, 8);
+  const decisions = chain.length && store.listGoalLoopDecisions ? await store.listGoalLoopDecisions({projectId}) : [];
+  const attempts = chain.map(row => {
+    const record = decisions.find(item => item.submissionId === row.id);
+    return {submissionId:safe(row.id), status:safe(row.status), decision:safe(record?.decision),
+      stopReason:safe(record?.reason), totalCostUSD:record?.usage?.totalCostUSD ?? "desconhecido"};
+  });
   return Object.freeze({
+    goal: attempts.some(item => item.decision) ? {attempts, verdict:attempts.at(-1).decision,
+      stopReason:attempts.at(-1).stopReason, totalCostUSD:attempts.at(-1).totalCostUSD} : null,
     schemaVersion:1, authority:"MAESTRO", readOnly:true, executionEnabled:false,
     runId:safe(run.id), taskId:safe(task.id), status:safe(run.status), provider:safe(run.providerId),
     resolution:{state:safe(outcome?.state), reason:safe(outcome?.reason,512)},

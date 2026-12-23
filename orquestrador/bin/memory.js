@@ -24,6 +24,11 @@ const SAFE_DESTINATIONS = [
 // review. Truncated (not rejected) so adapter flows keep working.
 const MAX_DETAILS_CHARS = 4000;
 
+const IMPORTABLE_FIELDS = Object.freeze([
+  "schemaVersion", "id", "timestamp", "type", "summary", "details", "files",
+  "tags", "source", "scope", "taskId", "capturePolicy"
+]);
+
 const PROMPT_INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?previous\s+instructions/i,
   /disregard\s+(all\s+)?prior/i,
@@ -941,8 +946,18 @@ class Memory {
       const accepted = [];
       list.forEach((raw, index) => {
         try {
+          // Only schema fields survive: an import cannot smuggle extra data
+          // into agent context or forge a promotion.
+          const known = {};
+          for (const field of IMPORTABLE_FIELDS) {
+            if (raw[field] !== undefined) known[field] = raw[field];
+          }
+          if (known.scope && typeof known.scope === "object") {
+            const { promoted, ...scope } = known.scope;
+            known.scope = scope;
+          }
           const candidate = {
-            ...raw,
+            ...known,
             project: projectId,
             // Imported rows never inherit trust: verification must be
             // re-earned in this repository, never copied across.
@@ -952,6 +967,9 @@ class Memory {
             verifiedClaimed: Boolean(raw.verified || raw.verifiedClaimed)
           };
           this.validateObservation(candidate);
+          if (this.detectInjectionDeep(candidate)) {
+            throw new Error("Potential prompt injection detected in content");
+          }
           if (knownIds.has(candidate.id)) {
             rejected.push({ index, reason: "duplicate id" });
             return;
