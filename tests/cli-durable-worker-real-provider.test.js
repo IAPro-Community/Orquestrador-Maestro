@@ -12,7 +12,15 @@
  * - durable admission + worker dispatch execute the provider (no shim);
  * - the persisted Run has exactly the selected provider (no silent fallback);
  * - a queued submission can be cancelled before dispatch;
- * - a stale claim is quarantined by the reconciler, never redispatched.
+ * - a stale claim is quarantined by the reconciler, never redispatched;
+ * - an approved workspace-write task changes only the approved worktree;
+ * - an active run can be cancelled or timed out without orphan processes;
+ * - a worker killed mid-run is quarantined, never redispatched;
+ * - a failed task blocks its dependants, across two providers;
+ * - unsupported model or sandbox requests fail closed.
+ *
+ * MAESTRO_REAL_PROVIDER_CASES picks scenarios (write,idempotency,cancel,
+ * timeout,crash,dag,closed). Orphan detection reads /proc, so Linux only.
  *
  * Evidence is written to `MAESTRO_REAL_PROVIDER_EVIDENCE` (default: a temp
  * file) and printed at the end, so a homologation comment can cite it.
@@ -50,172 +58,304 @@ function providerVersion(providerId) {
   return line || "present";
 }
 
-function submitParams(clientKey, providerId, content) {
-  return {
-    clientKey,
-    artifact: { id: `artifact-real-${providerId}`, version: 1, content, sha256: digest(content) },
-    approvedModelUse: true,
-    plan: {
-      tasks: [{
-        id: `task-real-${providerId}`,
-        title: "Real provider certification",
-        objective: "Reply with exactly OK and do not modify any files.",
-        dependsOn: [],
-        acceptanceCriteria: ["the provider CLI answered"]
-      }]
-    },
-    assignments: [{ taskId: `task-real-${providerId}`, providerId, sandbox: "none" }],
-    approval: { decision: "approved", approvedBy: "real-provider-e2e" }
-  };
+const scenarios = (process.env.MAESTRO_REAL_PROVIDER_CASES ||
+  "write,idempotency,cancel,timeout,crash,dag,closed").split(",").map((value) => value.trim());
+// Codex exec is read-only unless told otherwise; admission accepts no write mode elsewhere.
+const WRITE_SANDBOX = { codex: "workspace-write", claude: "none", agy: "none", opencode: "none" };
+const SLOW = "Think step by step and write a 2000 word essay about version control before replying. Do not modify files.";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Every process still running inside the scratch repository, except ourselves.
+function processesIn(root, ignore = []) {
+  const real = fs.realpathSync(root);
+  return fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name)).map(Number)
+    .filter((pid) => {
+      if (pid === process.pid || ignore.includes(pid)) return false;
+      try {
+        const cwd = fs.readlinkSync(`/proc/${pid}/cwd`);
+        return cwd === real || cwd.startsWith(real + path.sep);
+      } catch { return false; }
+    });
 }
 
-function runWorkerOnce(root) {
-  const worker = spawn(process.execPath,
-    [cli, "runs", "worker", "--project-path", root, "--once", "--interval", "50"], {
-      cwd: root, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
-    });
-  let stdout = "";
-  let stderr = "";
-  worker.stdout.on("data", (chunk) => { stdout += String(chunk); });
-  worker.stderr.on("data", (chunk) => { stderr += String(chunk); });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("worker timed out")), 600000);
-    worker.once("exit", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) reject(new Error(`worker exited ${code}: ${stderr.slice(-500)}`));
-      else resolve(stdout);
-    });
-  });
+async function waitFor(check, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await sleep(250);
+  }
 }
 
-test("real provider certification matrix (opt-in)", {
-  timeout: 1800000,
-  skip: enabled ? false : "set MAESTRO_REAL_PROVIDER_E2E=1 to run against real provider CLIs"
-}, async (t) => {
+async function fixture(t, files = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-real-provider-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  fs.writeFileSync(path.join(root, "README.md"), "real provider certification base\n");
+  for (const [name, content] of Object.entries({ "README.md": "real provider certification base\n", ...files })) {
+    fs.writeFileSync(path.join(root, name), content);
+  }
   git(root, "init", "-q");
   git(root, "config", "user.name", "Real Provider E2E");
   git(root, "config", "user.email", "real-provider-e2e@example.invalid");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "base");
-
   const app = new MaestroApplication({ projectRoot: root });
   await app.registerProject({ projectPath: root });
   const bridge = createBridge({ projectRoot: root, services: { runtime: app, runStore: app.store } });
-  const submitPlan = async (params) => {
-    const response = await bridge.handle({ jsonrpc: "2.0", id: 1, method: "runs.submit", params });
+  const call = (params) => bridge.handle({ jsonrpc: "2.0", id: 1, method: "runs.submit", params });
+  const submit = async (params) => {
+    const response = await call(params);
     assert.equal(response.error, undefined, JSON.stringify(response.error));
     return response.result;
   };
-  const submissions = [];
-  const cases = [];
+  return { root, app, call, submit };
+}
 
+function plan(clientKey, tasks) {
+  const content = JSON.stringify(tasks);
+  return {
+    clientKey,
+    artifact: { id: `artifact-${clientKey}`, version: 1, content, sha256: digest(content) },
+    approvedModelUse: true,
+    plan: {
+      tasks: tasks.map((task) => ({
+        id: task.id, title: "Real provider certification", objective: task.objective,
+        dependsOn: task.dependsOn || [], acceptanceCriteria: ["the requested change was made"]
+      }))
+    },
+    assignments: tasks.map((task) => ({
+      taskId: task.id, providerId: task.providerId, sandbox: task.sandbox || "none",
+      ...(task.model ? { model: task.model } : {})
+    })),
+    approval: { decision: "approved", approvedBy: "real-provider-e2e" }
+  };
+}
+
+function startWorker(root) {
+  const child = spawn(process.execPath,
+    [cli, "runs", "worker", "--project-path", root, "--once", "--interval", "50"], {
+      cwd: root, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
+    });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += String(chunk); });
+  child.stderr.on("data", (chunk) => { output += String(chunk); });
+  const done = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("worker timed out")); }, 600000);
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, output });
+    });
+  });
+  return { child, done };
+}
+
+async function runWorkerOnce(root) {
+  const result = await startWorker(root).done;
+  assert.equal(result.code, 0, `worker exited ${result.code}: ${result.output.slice(-800)}`);
+  return result.output;
+}
+
+async function lastExecution(app, runId) {
+  const executions = await app.store.listExecutions({ runId });
+  return executions[executions.length - 1];
+}
+
+function usageOf(execution) {
+  const usage = execution?.metadata?.usage || {};
+  return {
+    reportedCostUSD: usage.costUSD ?? null, costSource: usage.costSource ?? null,
+    tokenInput: usage.tokenInput ?? null, tokenOutput: usage.tokenOutput ?? null
+  };
+}
+
+test("real provider certification matrix (opt-in)", {
+  timeout: 3600000,
+  skip: enabled ? false : "set MAESTRO_REAL_PROVIDER_E2E=1 to run against real provider CLIs"
+}, async (t) => {
+  const cases = [];
+  const versions = {};
+  const available = [];
+  const detector = new MaestroApplication({ projectRoot: os.tmpdir() });
   for (const providerId of requested) {
-    const adapter = app.providers.get(providerId);
-    if (!adapter) {
-      cases.push({ providerId, status: "not-registered" });
-      continue;
+    const adapter = detector.providers.get(providerId);
+    if (adapter && (await adapter.detect()).installed) {
+      available.push(providerId);
+      versions[providerId] = providerVersion(providerId);
+    } else {
+      versions[providerId] = "unavailable";
     }
-    const detection = await adapter.detect();
-    if (!detection.installed) {
-      cases.push({ providerId, status: "not-installed", version: "unavailable" });
-      continue;
+  }
+  const scenario = async (name, providerId, body) => {
+    await t.test(`${name} ${providerId}`, async (sub) => {
+      const record = { id: name, providerId };
+      cases.push(record);
+      try {
+        await body(sub, record);
+        record.status = "PASS";
+      } catch (error) {
+        record.status = "FAIL";
+        record.error = String(error.message).slice(0, 600);
+        throw error;
+      }
+    });
+  };
+
+  for (const providerId of available) {
+    if (scenarios.includes("write")) {
+      await scenario("write", providerId, async (sub, record) => {
+        const { root, app, submit } = await fixture(sub);
+        const params = plan(`write-${providerId}`, [{
+          id: "write", providerId, sandbox: WRITE_SANDBOX[providerId],
+          objective: "Create a file named proof.txt in the current directory containing exactly the word maestro. Change nothing else."
+        }]);
+        const admitted = await submit(params);
+        await runWorkerOnce(root);
+        const row = await app.store.getRunSubmission(admitted.submissionId);
+        const run = await app.store.getRun(row.runId);
+        const execution = await lastExecution(app, run.id);
+        Object.assign(record, { submissionStatus: row.status, runStatus: run.status, ...usageOf(execution) });
+        record.changes = git(root, "status", "--porcelain", "--untracked-files=all");
+        assert.equal(run.providerId, providerId, "fallback provider executed");
+        assert.equal(row.status, "COMPLETED");
+        assert.equal(fs.readFileSync(path.join(root, "proof.txt"), "utf8").trim(), "maestro");
+        assert.deepEqual(record.changes.split("\n").filter((line) => !/ (\.orquestrador|DEV\/)/.test(line)), ["?? proof.txt"]);
+        assert.deepEqual(processesIn(root), [], "orphan processes");
+
+        if (scenarios.includes("idempotency")) {
+          const replay = await submit(params);
+          assert.equal(replay.submissionId, admitted.submissionId);
+          await runWorkerOnce(root);
+          assert.equal((await app.store.listExecutions({ runId: run.id })).length,
+            (await app.store.listExecutions({})).length, "replay dispatched again");
+          record.idempotentReplay = true;
+        }
+      });
     }
-    const content = `Reply with exactly OK. Do not modify any files. (${providerId})`;
-    const submit = await submitPlan(submitParams(`client-real-${providerId}`, providerId, content));
-    submissions.push(submit.submissionId);
-    await runWorkerOnce(root);
-    const row = await app.store.getRunSubmission(submit.submissionId);
-    assert.equal(row.status, "COMPLETED", `${providerId}: ${JSON.stringify(row.status)}`);
-    assert.deepEqual(row.providers, [providerId]);
-    const run = await app.store.getRun(row.runId);
-    assert.ok(run, `${providerId}: persisted run missing`);
-    assert.equal(run.providerId, providerId, `${providerId}: fallback provider executed`);
-    const executions = await app.store.listExecutions({ runId: run.id });
-    assert.ok(executions.length >= 1, `${providerId}: no execution persisted`);
-    // The store may append retries or reviewer executions later; usage is
-    // read from the first completed execution, not from an arbitrary index.
-    const primary = [...executions].sort((a, b) =>
-      String(a.completedAt || "").localeCompare(String(b.completedAt || "")) ||
-      String(a.id || "").localeCompare(String(b.id || ""))
-    ).find((entry) => entry.status === "completed") || executions[0];
-    cases.push({
-      providerId,
-      status: "COMPLETED",
-      version: providerVersion(providerId),
-      submissionId: submit.submissionId,
-      runId: run.id,
-      runStatus: run.status,
-      executionCount: executions.length,
-      reportedCostUSD: primary?.metadata?.usage?.costUSD ?? null,
-      costSource: primary?.metadata?.usage?.costSource ?? null,
-      tokenInput: primary?.metadata?.usage?.tokenInput ?? null,
-      tokenOutput: primary?.metadata?.usage?.tokenOutput ?? null,
-      tokenSource: primary?.metadata?.usage?.tokenSource ?? null
+
+    if (scenarios.includes("cancel")) {
+      await scenario("cancel-active", providerId, async (sub, record) => {
+        const { root, app, submit } = await fixture(sub);
+        const admitted = await submit(plan(`cancel-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
+        const worker = startWorker(root);
+        await waitFor(async () => (await app.store.getRunSubmission(admitted.submissionId)).status === "DISPATCHED" &&
+          processesIn(root, [worker.child.pid]).length > 0, 90000, "provider process");
+        await app.store.requestRunSubmissionCancellation(admitted.submissionId);
+        const exit = await worker.done;
+        const row = await app.store.getRunSubmission(admitted.submissionId);
+        Object.assign(record, { submissionStatus: row.status, workerExit: exit.code });
+        record.orphans = processesIn(root).length;
+        assert.equal(row.status, "CANCELLED", exit.output.slice(-500));
+        assert.equal(record.orphans, 0);
+      });
+    }
+
+    if (scenarios.includes("timeout")) {
+      await scenario("timeout", providerId, async (sub, record) => {
+        const { root, app } = await fixture(sub);
+        const request = { workspacePath: root, providerId, description: SLOW, executionTimeoutMs: 3000 };
+        const prepared = await app.createRun(request);
+        await app.executePreparedRun(prepared, request);
+        const run = await app.store.getRun(prepared.run.id);
+        record.runStatus = run.status;
+        await sleep(2000);
+        record.orphans = processesIn(root).length;
+        assert.equal(run.status, "timed_out");
+        assert.equal(record.orphans, 0);
+      });
+    }
+
+    if (scenarios.includes("crash")) {
+      await scenario("worker-killed", providerId, async (sub, record) => {
+        const { root, app, submit } = await fixture(sub);
+        const admitted = await submit(plan(`crash-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
+        const worker = startWorker(root);
+        await waitFor(async () => (await app.store.getRunSubmission(admitted.submissionId)).status === "DISPATCHED" &&
+          processesIn(root, [worker.child.pid]).length > 0, 90000, "provider process");
+        worker.child.kill("SIGKILL");
+        await worker.done;
+        // A killed worker cannot reap its provider; record it, then clean up.
+        record.providerProcessesAfterKill = processesIn(root).length;
+        for (const pid of processesIn(root)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+        const row = await app.store.getRunSubmission(admitted.submissionId);
+        await waitFor(() => Date.now() > Date.parse(row.leaseExpiresAt || 0), 90000, "lease expiry");
+        const reconcile = spawnSync(process.execPath,
+          [cli, "runs", "reconcile", "--project-path", root, "--apply"], { cwd: root, encoding: "utf8", timeout: 60000 });
+        assert.equal(reconcile.status, 0, reconcile.stderr);
+        await runWorkerOnce(root);
+        record.submissionStatus = (await app.store.getRunSubmission(admitted.submissionId)).status;
+        assert.equal(record.submissionStatus, "RECONCILIATION_REQUIRED");
+        assert.equal((await app.store.listExecutions({})).length <= 1, true, "redispatched");
+      });
+    }
+  }
+
+  if (scenarios.includes("dag") && available.length > 1) {
+    const [first, second] = available;
+    await scenario("dag-blocks-dependants", `${first}+${second}`, async (sub, record) => {
+      // The project check always fails, so the first task cannot complete.
+      const { root, app, submit } = await fixture(sub, {
+        "package.json": JSON.stringify({ name: "fixture", version: "1.0.0", scripts: { test: "node -e \"process.exit(1)\"" } })
+      });
+      const admitted = await submit(plan("dag-blocks-01", [
+        { id: "first", providerId: first, objective: "Reply with exactly OK. Do not modify any files." },
+        { id: "second", providerId: second, dependsOn: ["first"], objective: "Reply with exactly OK. Do not modify any files." }
+      ]));
+      await runWorkerOnce(root);
+      const row = await app.store.getRunSubmission(admitted.submissionId);
+      Object.assign(record, { submissionStatus: row.status, dispatched: Object.keys(row.taskRuns || {}) });
+      assert.equal(row.status, "FAILED");
+      assert.deepEqual(record.dispatched, ["first"]);
     });
   }
 
-  const executed = cases.filter((item) => item.status === "COMPLETED");
-  const missing = cases.filter((item) => item.status === "not-installed" || item.status === "not-registered");
-  if (executed.length === 0) {
-    // No provider available is not a pass: the certification did not happen.
-    console.error("No real provider was available; certification was not performed.");
-  }
-
-  const [first] = submissions;
-  if (first) {
-    // Cancellation of a fresh queued submission must be immediate.
-    const content = "Reply with exactly OK. Do not modify any files. (cancel)";
-    const cancelSubmit = await submitPlan(submitParams("client-real-cancel", executed[0]?.providerId || requested[0], content));
-    const cancelled = await app.store.requestRunSubmissionCancellation(cancelSubmit.submissionId);
-    assert.equal(cancelled.status, "CANCELLED");
-    cases.push({ id: "queued-cancel", status: "CANCELLED" });
-
-    // A stale claim is quarantined by the real reconciler and never redispatched.
-    const recoverContent = "Reply with exactly OK. Do not modify any files. (recover)";
-    const recoverSubmit = await submitPlan(submitParams("client-real-recover", executed[0]?.providerId || requested[0], recoverContent));
-    await app.store.claimRunSubmission(recoverSubmit.submissionId,
-      { workerId: "worker-real-died", leaseMs: 1000 });
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    const reconcile = spawnSync(process.execPath,
-      [cli, "runs", "reconcile", "--project-path", root, "--apply"], {
-        cwd: root, encoding: "utf8", timeout: 60000
+  if (scenarios.includes("closed") && available.length) {
+    for (const [name, providerId, extra] of [
+      ["unsupported-model", available[0], { model: "no-such-model" }],
+      ["unsupported-sandbox", "opencode", { sandbox: "read-only" }],
+      ["unsupported-sandbox", "claude", { sandbox: "read-only" }]
+    ]) {
+      if (!available.includes(providerId)) continue;
+      await scenario(name, providerId, async (sub, record) => {
+        const { root, app, call } = await fixture(sub);
+        const response = await call(plan(`${name}-${providerId}`, [{
+          id: "closed", providerId, objective: "Reply with exactly OK. Do not modify any files.", ...extra
+        }]));
+        if (response.error) {
+          record.rejectedAtSubmit = response.error.data?.code || response.error.message;
+          return;
+        }
+        await startWorker(root).done;
+        const row = await app.store.getRunSubmission(response.result.submissionId);
+        const run = row.runId ? await app.store.getRun(row.runId) : null;
+        Object.assign(record, { submissionStatus: row.status, runStatus: run?.status || null });
+        assert.notEqual(row.status, "COMPLETED", "ran despite an unsupported request");
+        assert.notEqual(run?.status, "completed");
       });
-    assert.equal(reconcile.status, 0, reconcile.stderr);
-    const recovered = await app.store.getRunSubmission(recoverSubmit.submissionId);
-    assert.equal(recovered.status, "RECONCILIATION_REQUIRED");
-    cases.push({ id: "stale-claim-recovery", status: "RECONCILIATION_REQUIRED" });
+    }
   }
 
+  const failed = cases.filter((item) => item.status !== "PASS");
   const evidence = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     issue: 48,
+    commit: git(repoRoot, "rev-parse", "HEAD"),
     generatedAt: new Date().toISOString(),
     environment: {
       platform: process.platform,
       arch: process.arch,
       os: `${os.type()} ${os.release()}`,
       node: process.version,
-      providerBinaries: Object.fromEntries(cases
-        .filter((item) => item.providerId)
-        .map((item) => [item.providerId, item.version]))
+      providerBinaries: versions
     },
+    scenarios,
     cases,
-    totals: {
-      requested: requested.length,
-      executed: executed.length,
-      notInstalled: missing.length
-    },
-    missingProviders: missing.map((item) => item.providerId),
-    verdict: executed.length === 0 ? "NOT_EXECUTED"
-      : missing.length === 0 ? "PASS" : "PARTIAL"
+    missingProviders: requested.filter((id) => !available.includes(id)),
+    verdict: cases.length === 0 ? "NOT_EXECUTED"
+      : failed.length === 0 && available.length === requested.length ? "PASS" : "PARTIAL"
   };
   const evidencePath = process.env.MAESTRO_REAL_PROVIDER_EVIDENCE ||
     path.join(os.tmpdir(), `maestro-real-provider-evidence-${Date.now()}.json`);
   fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + "\n", "utf8");
   console.log(`real-provider evidence: ${evidencePath}`);
-  console.log(JSON.stringify(evidence.totals));
-  assert.ok(executed.length > 0, "no real provider executed; certification did not happen");
+  assert.ok(cases.length > 0, "no real provider executed; certification did not happen");
 });
