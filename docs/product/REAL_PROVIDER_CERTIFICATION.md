@@ -105,3 +105,32 @@ recovered through a host Goal API, so every `goal.*` capability stays
 `unknown` and `overnight` stays `BLOCKED`. `codex` reports no billed cost in
 this mode, and `agy` reports no cost at all, so both keep `costUSD: null` with
 `costSource: "unavailable"` instead of a number derived from tokens.
+
+### Recorded on Linux x86_64 (2026-12-23, Node v22.17.0, commit 7c9ede3)
+
+`claude 2.1.357`, `opencode v2.4.6`, `agy 1.6.3`. `codex-cli 0.179.0` was not
+authenticated on this host and is `NOT_TESTED`.
+
+| Case | claude | opencode | agy |
+| --- | --- | --- | --- |
+| Approved write reaches only the worktree | FAIL | PASS | PASS |
+| Replay of the same `clientKey` does not dispatch again | not reached | PASS | PASS |
+| Cancel an active run, no orphan processes | PASS | PASS | PASS |
+| Timeout, no orphan processes | PASS | PASS | PASS |
+| Killed worker is quarantined, never redispatched | PASS | PASS | PASS |
+
+A failed task blocked its dependant in a `claude` + `opencode` DAG. A
+model-specific request and a sandbox request from `claude` or `opencode` were
+rejected at submission.
+
+Known limits:
+
+- **`claude` cannot write through durable submission.** Headless `--print`
+  needs an edit permission that admission does not offer, and the run still ends
+  `completed` with no change. Do not treat its exit status as delivery.
+- **A killed worker leaves its provider running.** The submission is
+  quarantined, but the orphan can keep editing the worktree. Stop it before
+  reconciling.
+- The timeout case runs through `MaestroApplication` directly: `runs.submit`
+  has no way to set a short deadline.
+
