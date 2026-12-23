@@ -49,12 +49,12 @@ Regra: nenhum item que dependa de comportamento de provedor/host fecha só com n
 | F1.6 | Falha/bloqueio (quota, auth, model mismatch) aparece como falha com código | O+T | código Maestro visível, stderr bruto nunca exibido |
 | F1.7 | Hub não persiste prompt/diff sensível | T | busca do texto da tarefa nos dados do OMP = 0 |
 
-### Fase 2 — CLI `maestro`
+### Fase 2 — CLI `maestro-cli`
 
 | ID | Caso | Nível | Aceite |
 | --- | --- | --- | --- |
 | F2.1 | `orquestrador-maestro` e comandos atuais inalterados | O | suíte existente + snapshot de `--help` |
-| F2.2 | Novo comando `maestro` (bin adicional) abre OMP com a extensão; sem OMP → mensagem acionável e fallback para sessão CLI existente | T | dois cenários capturados |
+| F2.2 | Novo comando `maestro-cli` (bin adicional) abre OMP com a extensão; sem OMP → mensagem acionável e fallback para sessão CLI existente | T | dois cenários capturados |
 | F2.3 | Detecção de versão OMP/Bun incompatível (ex.: Bun 1.3.9, OMP 18.x) | O+T | erro claro, sem stack trace |
 | F2.4 | Composer, streaming, histórico, menções `@arquivo`, markdown, diff, teclado | T | reaproveitados do OMP; checklist com captura por item; nenhuma TUI paralela |
 | F2.5 | Seletores de harness/modelo/perfil como comandos da extensão | T | troca persiste na sessão e aparece no status |
@@ -104,8 +104,8 @@ Regra: nenhum item que dependa de comportamento de provedor/host fecha só com n
 | ID | Caso | Nível | Aceite |
 | --- | --- | --- | --- |
 | F7.1 | Feedback imediato (<1 s) ao enviar tarefa; papel ativo sempre visível | T | captura |
-| F8.1 | `maestro omp install/update/uninstall` isolado e reversível | T | uninstall remove só o que instalou |
-| F8.2 | `maestro doctor` cobre OMP, Bun, harnesses, Nexus, versões | O+T | cada falha com ação sugerida |
+| F8.1 | `maestro-cli omp install/update/uninstall` isolado e reversível | T | uninstall remove só o que instalou |
+| F8.2 | `maestro-cli doctor` cobre OMP, Bun, harnesses, Nexus, versões | O+T | cada falha com ação sugerida |
 | F8.3 | Docs: primeiros passos, perfis exemplo, arquitetura, novo harness, mantenedores | revisão | `scripts/validate-public.ps1` passa |
 
 ## 4. Contas de outros perfis via Nexus
@@ -124,7 +124,7 @@ Dois modos suportados:
 
 | Modo | Como | Uso |
 | --- | --- | --- |
-| **Herdado** | Nexus lança o host: `nexus omp:<perfil>` ou executa `maestro` dentro do perfil. Todos os harnesses filhos herdam a conta. | Uma conta para tudo; zero configuração no Maestro |
+| **Herdado** | Nexus lança o host: `nexus omp:<perfil>` ou executa `maestro-cli` dentro do perfil. Todos os harnesses filhos herdam a conta. | Uma conta para tudo; zero configuração no Maestro |
 | **Por papel** | No perfil Maestro, cada papel declara `account: { via: "nexus", ref: "claude:<perfil>" }`. O adapter troca o executável por `nexus` e prefixa `<provider>:<perfil>` aos argumentos nativos. | Planner numa conta, executor em outra |
 
 Regras do modo por papel:

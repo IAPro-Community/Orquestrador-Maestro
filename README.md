@@ -8,7 +8,9 @@
 
 > Use o mesmo processo com diferentes ferramentas de IA: entender o pedido, ler o contexto necessário, executar com limites, verificar o resultado e deixar um rastro útil para a próxima sessão.
 
-O Orquestrador Maestro é para quem usa Codex, Claude, OpenCode, Cursor, Gemini e outras ferramentas de IA em projetos reais. Ele não é um modelo nem substitui sua ferramenta favorita: prepara o ambiente para que ela trabalhe com menos desperdício, mais previsibilidade e evidência antes de dizer que terminou.
+O Orquestrador Maestro é para quem usa Codex, Claude, OpenCode, Cursor, Gemini e outras ferramentas de IA em projetos reais. Ele não é um modelo nem substitui sua ferramenta favorita: prepara o ambiente para que ela trabalhe com mais previsibilidade e evidência antes de dizer que terminou.
+
+**`maestro-cli` (experimental, somente Linux, ainda não publicado no npm):** Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova. [Como usar](docs/maestro-cli/README.md).
 
 ## Veja o projeto em ação
 
@@ -64,7 +66,7 @@ orquestrador-maestro verify
 
 Prefere instalar pelo repositório? Use o [guia de instalação](docs/installation.md), que inclui Windows, Linux, macOS, bootstrap, dry-run e rollback.
 
-A **V1 estável (1.3.0)** é a versão padrão: release `v1.3.0` e canal npm `latest`. O canal `next` continua em `1.2.0`, e as versões `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
+A **V1 estável (1.3.1)** é a versão padrão: release `v1.3.1` e canal npm `latest`. O canal `next` continua em `1.2.0`, e as versões `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
 
 **Próximo passo:** [verifique a instalação](docs/installation.md#verificação) e [configure o primeiro projeto](docs/project-dev-hierarchy.md).
 
@@ -371,6 +373,8 @@ orquestrador-maestro harness doctor
 A integração mescla apenas os grupos gerados, preserva as demais configurações e hooks do usuário, e pode ser revertida (`harness remove`, `harness rollback`). A confiança do hook continua sendo da própria ferramenta. Nenhum host está certificado para Goal nativo: o nível máximo entregue é *governed*, e a evidência de lifecycle nativo ainda não existe. Contrato e limites: [Coexistência universal de harnesses](docs/architecture/UNIVERSAL_HARNESS_COEXISTENCE.md).
 
 ## Guias técnicos
+
+- [Maestro CLI (`maestro-cli`): TUI, modos, perfis e contas](docs/maestro-cli/README.md)
 
 | Se você quer… | Comece aqui |
 | --- | --- |

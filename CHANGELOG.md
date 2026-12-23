@@ -1,6 +1,39 @@
 # Changelog
 
-## Não publicado
+## Não lançado — `maestro-cli` (CLI com OMP como host opcional)
+
+- Novo executável `maestro-cli` (o `orquestrador-maestro` e seus comandos seguem iguais): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
+- Modos `native`, `maestro` e `plan`. *Tentar corrigir* reutiliza a política do Goal Loop do Maestro com limites de tentativas, chamadas e falha repetida.
+- Perfil v2 com planejador, implementador e revisor independentes (harness, modelo real e conta), limites e orçamento; seletores e assistente na TUI; catálogo de modelos descobertos/configurados.
+- Contas do Nexus por papel (`provider:perfil`, `:balance`), sem leitura de credenciais, sem troca automática e sem identidade no RunStore.
+- Model lock verificável para Claude (stream) e Codex (registro de sessão do próprio run); sessões com Claude e Codex como planejador/implementador/revisor.
+- OpenCode 2.x como executor: reconhece `opencode v2.4.6`, prova o modelo pelo export sanitizado 2.x e roda com `--standalone` (o serviço de fundo do usuário ocupa a porta fixa fora do HOME real). No Linux, cancelamento e timeout também encerram descendentes que saem do grupo de processos (o servidor privado do OpenCode usa `setsid`), o que antes deixava servidores órfãos travando execuções seguintes.
+- Plano que também lista arquivos de teste ou de validação deixa de ser descartado (`PLAN_INVALID`): esses arquivos são retirados do escopo, que já não podia alterá-los. Login expirado do Claude (`authentication_failed`, OAuth expirado) passa a aparecer como `PROVIDER_AUTH_REQUIRED` em vez de `PROVIDER_EXECUTION_FAILED`.
+- Uso em forma de conversa dentro do OMP:
+  - texto digitado vira pedido ao Maestro; o segundo pedido continua do primeiro, inclusive sobre alterações aplicadas e ainda não commitadas;
+  - perguntas são respondidas sem alterar nada; pedidos podem criar arquivos e, quando citam testes, alterá-los;
+  - progresso ao vivo (`✔ Plano  ● editando form.js (12s)  ○ Testes`), Esc cancela;
+  - uma autorização de cota por sessão e uma decisão no fim, com o diff: aplicar, pedir ajuste ou descartar; desfazer a última alteração aplicada;
+  - testes que falham oferecem *Tentar corrigir*, que continua da alteração feita com a saída dos testes (até 3 tentativas e 6 chamadas);
+  - pedidos grandes rodam em até 5 passos e terminam em um único diff;
+  - conta sem cota: o Maestro mostra as outras e a mesma tarefa continua com a escolhida;
+  - um menu só (`/maestro`); resta apenas `/maestro-cancel`, equivalente ao Esc;
+  - no primeiro uso, instala a tela e escolhe os modelos conforme o que está instalado; erros dizem o que aconteceu e o que fazer.
+- `maestro-cli` encontra a tela instalada também em terminais abertos por um perfil do Nexus.
+- Tela mais limpa na instalação isolada: campo de texto com moldura, só pasta e branch na barra (sem ícones que saíam cortados, "no-model" ou dicas do modelo do OMP) e sem o diálogo de importação do Claude Code. O menu e as decisões ocupam a tela a partir do topo e quebram linhas longas. Aparência já personalizada é mantida.
+- Guia de uso modular em `docs/maestro-cli/`.
+- Correções de perda de trabalho: pergunta ou plano não apaga mais o resultado pendente; aplicar preserva arquivos não UTF-8 e ignora `diff.noprefix`; desfazer nunca reverte uma alteração anterior por engano; `.env` em stage não vai para a cópia do agente; uma sessão por projeto; Esc também interrompe os testes; arquivos gerados pelos testes não derrubam o passo seguinte nem o revisor; o limite de chamadas conta o revisor.
+- O menu de modelos mostra só os conjuntos cujos programas estão instalados e os perfis do usuário; desfazer pede confirmação; texto recusado ou longo demais volta para o campo.
+- Projeto sem scripts de teste deixa de bloquear (`VERIFICATION_COMMANDS_MISSING`): a tarefa roda, o resultado fica `needs_attention` (nunca validado) e a TUI exige revisão do diff antes de aplicar. O modo Plan nunca exige testes.
+- `maestro-cli doctor`:
+  - verifica se o perfil ativo tem os harnesses instalados e a conta do Nexus com login e cota;
+  - verifica se a pasta atual é um projeto Git com testes;
+  - passa a ler o estado pelo ambiente recebido.
+- A sessão clássica usa o perfil ativo (`--profile`) e não fala mais em "Neon"/"DeepSeek" fixos.
+- Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
+- Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
+
+## Não publicado — correções (linha 1.5.0)
 
 - Segurança (#121): o terminal gerenciado aplica a deny-policy; `update` instala a versão exata resolvida; `memory import` descarta campos fora do schema e promoção forjada; telemetria envia só o nome das flags; configuração 0600; cache do manual OpenAI por usuário.
 - Windows (#106): `update` não tenta substituir a própria CLI em execução; mostra o comando a rodar.
