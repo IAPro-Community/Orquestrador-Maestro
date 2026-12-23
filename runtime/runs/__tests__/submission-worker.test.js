@@ -566,7 +566,7 @@ test("checks are bound to declared criteria and obey the deny policy", async (t)
 });
 
 // Provider shim: writes result.txt with the content chosen for each attempt.
-async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5 }) {
+async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5, dag = false }) {
   const f = await fixture(t);
   fs.writeFileSync(path.join(f.projectRoot, "check.js"),
     "const v=require('fs').readFileSync('result.txt','utf8');console.log('got '+v);process.exit(v==='ok'?0:1)");
@@ -583,6 +583,11 @@ async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true
   const params = submitParams(key);
   params.artifact.sha256 = sha(params.artifact.content);
   params.plan.tasks[0].checks = [{ criterion: "README inspected without changes", command: "node check.js" }];
+  if (dag) {
+    const [first] = params.plan.tasks;
+    params.plan.tasks = [{ ...first, id: "first" }, { ...first, id: "second", dependsOn: ["first"] }];
+    params.assignments = ["first", "second"].map((taskId) => ({ ...params.assignments[0], taskId }));
+  }
   if (goalPolicy) params.goalPolicy = goalPolicy;
   await submitExecutablePlan({
     store: f.store, providers: new ProviderRegistry([f.provider]),
@@ -638,4 +643,15 @@ test("no correction without an approved policy or with the flag off", async (t) 
     goalPolicy: POLICY, goalCorrection: false });
   assert.equal(off.decision, "CORRECTIVE_REVIEW");
   assert.equal(off.prompts.length, 1);
+});
+
+test("a corrected DAG keeps the validated task and re-runs only the failed one", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-dag-001", goalPolicy: POLICY,
+    outputs: ["ok", "bad", "ok"], dag: true });
+  assert.equal(run.decision, "PASS");
+  assert.equal(run.rows.length, 2);
+  assert.equal(run.rows[1].status, "COMPLETED");
+  assert.deepEqual(Object.keys(run.rows[1].correction.preserved), ["first"]);
+  assert.deepEqual(Object.keys(run.rows[1].taskRuns), ["second"]);
+  assert.equal(run.prompts.length, 3);
 });

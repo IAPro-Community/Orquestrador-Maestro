@@ -434,8 +434,17 @@ class JsonFileRunStore extends RunStore {
           const dependencies = task.dependsOn.map(resolve);
           const dependencyFailed = dependencies.some((value) => value !== "completed");
           const bound = bindings.get(taskId);
+          const preserved = row.correction?.preserved[taskId];
           let value;
-          if (!bound) {
+          if (preserved) {
+            // A correction reuses the validated Run of an earlier submission.
+            const run = this._state.runs.find((item) => item.id === preserved.runId);
+            const owner = this._state.runSubmissions.find((item) => item.id === preserved.submissionId);
+            if (bound || dependencyFailed || !owner || owner.manifestId !== row.manifestId ||
+                !matchesDurableTask(run, this._state.tasks.find((item) => item.id === run?.taskId), owner, taskId) ||
+                run.status !== "completed") throw invalid();
+            value = "completed";
+          } else if (!bound) {
             // Only a genuinely blocked descendant may lack a Run.
             if (!dependencyFailed) throw invalid();
             value = "blocked";
