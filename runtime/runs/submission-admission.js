@@ -5,6 +5,8 @@ const crypto = require("node:crypto");
 // Internal Maestro admission contract. These identifiers are bound to a
 // project and an immutable reviewed plan; they are never raw execution output.
 const SAFE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+// Task ids follow the manifest shape, which is shorter than ledger identities.
+const TASK_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/i;
 const ALLOWED_PROVIDERS = new Set(["agy", "opencode", "codex", "claude"]);
 const TERMINAL = new Set(["COMPLETED", "FAILED", "BLOCKED", "TIMED_OUT", "CANCELLED"]);
@@ -17,6 +19,10 @@ function bad(message, code = "INVALID_SUBMISSION") {
 }
 function validateID(value, name) {
   if (typeof value !== "string" || !SAFE_ID.test(value)) throw bad(name + " must be a safe id of 8..128 characters");
+  return value;
+}
+function validateTaskID(value) {
+  if (typeof value !== "string" || !TASK_ID.test(value)) throw bad("taskId must be a safe id of 1..128 characters");
   return value;
 }
 function validateDigest(value, name) {
@@ -158,7 +164,7 @@ function validateAdmissionLedger(rows) {
       const bindings = Object.entries(row.taskRuns);
       if (bindings.length > 32) throw bad("task Run bindings exceed the manifest size", "RUN_STORE_CORRUPTED");
       for (const [taskId, runId] of bindings) {
-        if (!SAFE_ID.test(taskId) || typeof runId !== "string" || !SAFE_ID.test(runId)) {
+        if (!TASK_ID.test(taskId) || typeof runId !== "string" || !SAFE_ID.test(runId)) {
           throw bad("invalid task Run binding", "RUN_STORE_CORRUPTED");
         }
       }
@@ -210,5 +216,5 @@ function validateAdmissionLedger(rows) {
   return rows;
 }
 
-module.exports = { normalizeAdmission, validateID, validateDigest, validateWorker, isTerminal,
+module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal,
   isWorkspaceOccupied, validateAdmissionLedger, bad };

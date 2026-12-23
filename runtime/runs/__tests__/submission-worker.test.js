@@ -481,3 +481,21 @@ test("provider cannot promote its own criterion claims to independent evidence",
   assert.notEqual(run.metadata.resolution.outcome.state, "validated");
   assert.notEqual(outcome.goalLoop?.decision, "PASS");
 });
+
+test("a short task id admitted by the manifest also dispatches", async (t) => {
+  const f = await fixture(t);
+  const params = submitParams("submit-worker-short-id");
+  params.plan.tasks[0].id = "fix";
+  params.assignments[0].taskId = "fix";
+  params.artifact.sha256 = sha(params.artifact.content);
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-short-id-001", pollIntervalMs: 50
+  });
+  await worker.step();
+  assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "COMPLETED");
+});

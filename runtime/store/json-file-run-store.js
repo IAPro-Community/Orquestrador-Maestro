@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { normalizeAdmission, validateID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
+const { normalizeAdmission, validateID, validateTaskID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
 const { RunStore } = require("./run-store");
 const { matchesDurableTask } = require("../core/task-identity");
 const { normalizeExecutableManifest, validateStoredExecutableManifest } = require("../runs/executable-manifest");
@@ -309,7 +309,7 @@ class JsonFileRunStore extends RunStore {
     validateID(submissionId, "submissionId");
     validateWorker(workerId, fence);
     validateID(runId, "runId");
-    if (taskId !== undefined) validateID(taskId, "taskId");
+    if (taskId !== undefined) validateTaskID(taskId);
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       this._requireCurrentWorker(row, workerId, fence);
