@@ -52,3 +52,40 @@ test("#121 memory import drops unknown fields, forged promotion and hidden injec
   assert.strictEqual(persisted.smuggled, undefined);
   assert.strictEqual(persisted.scope.promoted, undefined);
 });
+
+test("#107 quarantined links are removed without touching their target", { skip: !hasPwsh }, (t) => {
+  const dir = temp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "external-skill");
+  const stamp = path.join(dir, "core", "skill-library", "disabled-native", "claude", "20260101-000000");
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "SKILL.md"), "keep");
+  fs.mkdirSync(stamp, { recursive: true });
+  const link = path.join(stamp, "linked");
+  fs.symlinkSync(target, link, "junction");
+  const script = `$ErrorActionPreference='Stop'\n${psFunction("scripts/install.ps1", "Remove-QuarantineLinks")}Remove-QuarantineLinks -CoreRoot '${path.join(dir, "core")}'`;
+  const result = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8" });
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.throws(() => fs.lstatSync(link), { code: "ENOENT" });
+  assert.strictEqual(fs.readFileSync(path.join(target, "SKILL.md"), "utf8"), "keep");
+  assert.match(fs.readFileSync(path.join(dir, "core", "skill-library", "disabled-native", "removed-links.txt"), "utf8"), /external-skill/);
+});
+
+test("#107 sync never moves a link into quarantine", { skip: process.platform === "win32" }, (t) => {
+  const dir = temp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const nativeRoot = path.join(dir, "native");
+  const disabled = path.join(dir, "disabled");
+  const target = path.join(dir, "external-skill");
+  for (const item of [nativeRoot, target]) fs.mkdirSync(item);
+  const link = path.join(nativeRoot, "linked");
+  fs.symlinkSync(target, link);
+  const source = fs.readFileSync(path.join(root, "orquestrador/sync-skills.sh"), "utf8");
+  const start = source.indexOf("move_native_extra() {");
+  const body = source.slice(start, source.indexOf("\n}\n", start) + 3);
+  const result = spawnSync("bash", ["-c", `set -e\npath_under_root() { return 0; }\n${body}move_native_extra "$@"`, "bash", link, nativeRoot, disabled, "claude", "stamp"], { encoding: "utf8" });
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.match(fs.readFileSync(result.stdout.trim(), "utf8"), /external-skill/);
+  assert.throws(() => fs.lstatSync(link), { code: "ENOENT" });
+  assert.ok(fs.statSync(target).isDirectory());
+});

@@ -206,6 +206,14 @@ function Move-NativeExtraDirectory {
   if (-not (Test-PathUnderRoot -Path $destination -Root $DisabledRoot)) {
     throw "Refusing to move native skill outside disabled root: $destination"
   }
+  $item = Get-Item -LiteralPath $SourceDir -Force
+  if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+    # Never move a link into quarantine: record its target and remove only the link.
+    $destination = "$destination.link.txt"
+    Set-Content -LiteralPath $destination -Value "$SourceDir -> $($item.Target)" -Encoding UTF8
+    $item.Delete()
+    return $destination
+  }
   Move-Item -LiteralPath $SourceDir -Destination $destination
   return $destination
 }
