@@ -77,6 +77,19 @@ function Count-Dirs {
   return @(Get-ChildItem -LiteralPath $Path -Directory -Force -ErrorAction SilentlyContinue).Count
 }
 
+# Budget applies to directories Maestro installed; other tools' skills are not ours to remove.
+function Count-ManagedDirs {
+  param([string]$Path)
+  $statePath = Join-Path $Path ".orquestrador-managed-skills.json"
+  if (Test-Path -LiteralPath $statePath) {
+    try {
+      $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+      return @($state.skills.PSObject.Properties | Where-Object { Test-Path -LiteralPath (Join-Path $Path $_.Name) -PathType Container }).Count
+    } catch { }
+  }
+  return Count-Dirs -Path $Path
+}
+
 function Count-Files {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { return 0 }
@@ -193,9 +206,9 @@ if (-not $CoreOnly) {
 
   foreach ($root in $nativeRootSpecs) {
     Assert-Path -Path $root.Path -Label "Native skill root $($root.Program)"
-    $dirCount = Count-Dirs -Path $root.Path
+    $dirCount = Count-ManagedDirs -Path $root.Path
     if ($dirCount -gt $root.MaxDirectories) {
-      Add-Issue "Native skill root $($root.Program) is oversized for low-token operation ($dirCount directories > $($root.MaxDirectories)): $($root.Path)"
+      Add-Issue "Native skill root $($root.Program) is oversized for low-token operation ($dirCount managed directories > $($root.MaxDirectories)): $($root.Path)"
     }
   }
   Assert-Path -Path (Join-Path $HomePath ".agents\skills\orquestrador-maestro\SKILL.md") -Label "Freebuff shared Maestro skill"

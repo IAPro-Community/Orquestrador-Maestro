@@ -53,6 +53,24 @@ test("#121 memory import drops unknown fields, forged promotion and hidden injec
   assert.strictEqual(persisted.scope.promoted, undefined);
 });
 
+test("#105 verify budget counts only Maestro-managed skill directories", (t) => {
+  const source = fs.readFileSync(path.join(root, "scripts/verify-install.sh"), "utf8");
+  const extract = (name) => source.slice(source.indexOf(`${name}() {`), source.indexOf("\n}\n", source.indexOf(`${name}() {`)) + 3);
+  const dir = temp();
+  for (const name of ["managed", "third-party-a", "third-party-b"]) fs.mkdirSync(path.join(dir, name));
+  fs.writeFileSync(path.join(dir, ".orquestrador-managed-skills.json"), JSON.stringify({ version: 1, skills: { managed: {}, removed: {} } }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  if (process.platform !== "win32") {
+    const result = spawnSync("bash", ["-c", `${extract("count_dirs")}${extract("count_managed_dirs")}count_managed_dirs "$1"`, "bash", dir], { encoding: "utf8" });
+    assert.strictEqual(result.stdout.trim(), "1");
+  }
+  if (hasPwsh) {
+    const script = `${psFunction("scripts/verify-install.ps1", "Count-Dirs")}${psFunction("scripts/verify-install.ps1", "Count-ManagedDirs")}Count-ManagedDirs -Path '${dir}'`;
+    const result = spawnSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8" });
+    assert.strictEqual(result.stdout.trim(), "1", result.stderr);
+  }
+});
+
 test("#107 quarantined links are removed without touching their target", { skip: !hasPwsh }, (t) => {
   const dir = temp();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
