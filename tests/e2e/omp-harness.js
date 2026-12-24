@@ -27,12 +27,12 @@ async function startMock(logFile) {
 }
 
 // Seeds the host dir so the first-run wizard is skipped and the only model is the local mock.
-function seedAgentDir(dir, port) {
+function seedAgentDir(dir, port, hostModels) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "config.yml"), "setupVersion: 3\n");
   fs.writeFileSync(path.join(dir, "last-changelog-version"), "99.0.0");
   fs.writeFileSync(path.join(dir, "foreign-config-reviewed"), new Date().toISOString());
-  fs.writeFileSync(path.join(dir, "models.yml"), [
+  if (hostModels) fs.writeFileSync(path.join(dir, "models.yml"), [
     "providers:",
     "  mock:",
     `    baseUrl: http://127.0.0.1:${port}/v1`,
@@ -45,7 +45,7 @@ function seedAgentDir(dir, port) {
   ].join("\n"));
 }
 
-async function startOmp({ scenario = "success", withModel = true, args = [], extension: extensionPath = extension, firstRun = false, profile = "haiku-haiku", mode = "maestro", env = {} } = {}) {
+async function startOmp({ scenario = "success", withModel = true, args = [], extension: extensionPath = extension, firstRun = false, hostModels = true, profile = "haiku-haiku", mode = "maestro", env = {} } = {}) {
   const f = fixture(scenario);
   // A saved choice keeps these flows deterministic; firstRun: true starts from nothing.
   if (!firstRun) {
@@ -56,7 +56,7 @@ async function startOmp({ scenario = "success", withModel = true, args = [], ext
   const mockLog = path.join(f.tmp, "mock.jsonl");
   const mock = await startMock(mockLog);
   const agentDir = path.join(f.tmp, "omp-agent");
-  seedAgentDir(agentDir, mock.port);
+  seedAgentDir(agentDir, mock.port, hostModels);
   const session = "maestro-e2e-" + path.basename(f.tmp).replace(/[^A-Za-z0-9]/g, "");
   const launcher = path.join(f.tmp, "launch.sh");
   const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
@@ -68,7 +68,7 @@ async function startOmp({ scenario = "success", withModel = true, args = [], ext
     `export PI_CODING_AGENT_DIR=${quote(agentDir)}`,
     `cd ${quote(f.root)}`,
     `exec ${quote(path.join(iso, "node_modules/.bin/bun"))} ${quote(path.join(iso, "node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"))}` +
-      ` --no-extensions -e ${quote(extensionPath)}` + (withModel ? " --model mock/mock-1" : "") +
+      ` --no-extensions -e ${quote(extensionPath)}` + (withModel && hostModels ? " --model mock/mock-1" : "") +
       args.map(arg => " " + quote(arg)).join(""),
     ""
   ].join("\n"), { mode: 0o700 });

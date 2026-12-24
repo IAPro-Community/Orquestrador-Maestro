@@ -41,7 +41,8 @@ test("OMP detection: incompatible PATH omp is reported but never used; the isola
   assert.equal(both.kind, "isolated");
   assert.equal(both.agentDir, path.join(dir, "iso", "agent"));
   const args = launcher.launchArgs(both, ["--model", "x"]);
-  assert.deepEqual(args.slice(-4), ["-e", launcher.extensionFile, "--model", "x"].slice(0, 4));
+  assert.deepEqual(args.slice(-6), ["-e", launcher.extensionFile, "-e", launcher.hostModelFile, "--model", "x"]);
+  assert.ok(!launcher.launchArgs({ kind: "path", prefix: [] }).includes(launcher.hostModelFile), "an OMP the user set up gets no stand-in model");
   assert.ok(!args.includes("--no-extensions"), "the user's other OMP extensions are not disabled");
   const unmarked = path.join(dir, "other"); makeIsolated(unmarked, { marker: false });
   assert.equal(launcher.detectOmp({ env: { MAESTRO_OMP_DIR: unmarked }, exec: fakeExec({}) }).found, false, "a directory not created by the launcher is not trusted");

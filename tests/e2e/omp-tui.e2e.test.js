@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { skip, startOmp, sleep } = require("./omp-harness");
+const hostModel = path.resolve(__dirname, "../../cli/extensions/omp/host-model.mjs");
 
 const O = { skip, timeout: 120000 };
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -156,6 +157,20 @@ describe("OMP TUI", { concurrency: 3 }, () => {
     assert.match(jobs, /opencode\/deepseek-v4\.1-flash/);
     assert.doesNotMatch(jobs.slice(jobs.indexOf("Background Jobs")), /TASK_MARKER_E2E|form\.js/);
     assert.equal(o.inferences().length, 0);
+  });
+  test("isolated host without any OMP model: no startup warning, and plain OMP mode says what to do", O, async t => {
+    const o = await startOmp({ hostModels: false, mode: "native", args: ["-e", hostModel] }); t.after(o.stop);
+    await o.waitFor(/OMP puro/);
+    await sleep(3000);
+    assert.doesNotMatch(o.screen(), /No default model|Warning:/);
+    o.type("diga oi");
+    await o.waitFor(/O OMP não tem um modelo próprio/);
+  });
+  test("a model of the user's own is preferred over the stand-in", O, async t => {
+    const o = await startOmp({ withModel: false, mode: "native", args: ["-e", hostModel] }); t.after(o.stop);
+    await o.waitFor(/OMP puro/); await o.waitFor(/Mock 1/);
+    o.type("diga oi");
+    await o.waitFor(/mock reply/);
   });
   test("first launch: configures itself; typing is enough", O, async t => {
     const o = await startOmp({ firstRun: true }); t.after(o.stop);

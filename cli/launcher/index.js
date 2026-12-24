@@ -10,6 +10,7 @@ const root = path.resolve(__dirname, "../..");
 const { maestroHome } = require("../../runtime/config/maestro-paths");
 const compat = require("../extensions/omp/compat.json");
 const extensionFile = path.join(root, "cli/extensions/omp/maestro.mjs");
+const hostModelFile = path.join(root, "cli/extensions/omp/host-model.mjs");
 const MARKER = ".maestro-omp-install";
 
 const parse = v => { const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || "")); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
@@ -59,7 +60,9 @@ function detectOmp({ env = process.env, exec = run } = {}) {
 
 function launchArgs(omp, passthrough = []) {
   // Maestro's extension is loaded explicitly; the user's other OMP extensions and settings are left alone.
-  return [...omp.prefix, "-e", extensionFile, ...passthrough];
+  // The stand-in host model goes only into our own install: it could outrank a model in an OMP the user set up.
+  const host = omp.kind === "isolated" ? ["-e", hostModelFile] : [];
+  return [...omp.prefix, "-e", extensionFile, ...host, ...passthrough];
 }
 
 const HOST_LOOK = {
@@ -122,4 +125,4 @@ function uninstall({ env = process.env } = {}) {
   return { ok: true, removed: true, dir };
 }
 
-module.exports = { compat, extensionFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, MARKER, root };
+module.exports = { compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, MARKER, root };

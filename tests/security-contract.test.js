@@ -12,7 +12,7 @@ const SURFACE = [
   "runtime/interaction/model-catalog.js", "runtime/interaction/session-scope.js", "runtime/telemetry/session-usage.js",
   "runtime/providers/claude-adapter.js", "runtime/providers/codex-adapter.js", "runtime/providers/codex-session-record.js",
   "cli/launcher/index.js", "cli/launcher/doctor.js", "bin/maestro-cli.js",
-  "cli/extensions/omp/maestro.mjs", "cli/extensions/omp/run-view.mjs", "cli/extensions/omp/menu.mjs", "cli/extensions/omp/screen.mjs",
+  "cli/extensions/omp/maestro.mjs", "cli/extensions/omp/run-view.mjs", "cli/extensions/omp/menu.mjs", "cli/extensions/omp/screen.mjs", "cli/extensions/omp/host-model.mjs",
   "cli/extensions/omp/worker.cjs", "cli/extensions/omp/catalog.cjs", "runtime/interaction/session-base.js", "runtime/interaction/apply-result.js",
   "runtime/interaction/conversation.js", "runtime/interaction/activity.js", "runtime/interaction/first-run.js"
 ];
