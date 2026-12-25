@@ -285,12 +285,20 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
   });
 }
 
+const GOAL_CHAIN_DEPTH = 6;
+
 /** The original submission followed by every correction up to this one. */
 async function goalChain(store, submission) {
   const chain = [submission];
-  while (chain[0].correction && chain.length <= 6) {
-    const parent = await store.getRunSubmission(chain[0].correction.parentSubmissionId);
+  const seen = new Set([submission?.id]);
+  while (chain[0].correction) {
+    const parentId = chain[0].correction.parentSubmissionId;
+    if (seen.has(parentId) || chain.length > GOAL_CHAIN_DEPTH) {
+      throw bad("correction chain is corrupt or exceeds the allowed depth", "RUN_STORE_CORRUPTED");
+    }
+    const parent = await store.getRunSubmission(parentId);
     if (!parent) throw bad("correction parent is missing", "RUN_STORE_CORRUPTED");
+    seen.add(parent.id);
     chain.unshift(parent);
   }
   return chain;

@@ -10,6 +10,12 @@ function jsonEvents(stdout) {
     catch { return []; }
   });
 }
+// Codex also uses "error" for retry notices ("Reconnecting... 1/5"). It is a failure only when no turn completes after
+// it; "turn.failed" is always one.
+function codexFailed(events) {
+  return events.some(event => event.type === "turn.failed") ||
+    events.findLastIndex(event => event.type === "error") > events.findLastIndex(event => event.type === "turn.completed");
+}
 function identity(value, pattern) {
   return typeof value === "string" && pattern.test(value) ? value : null;
 }
@@ -163,4 +169,4 @@ function toolMajor(version) {
   const major = String(version || "").match(/(?:^|[^0-9A-Za-z.])v?(\d+)\.\d+\.\d+(?![0-9.])/)?.[1];
   return major === undefined ? NaN : Number(major);
 }
-module.exports = { toolMajor, MODEL, QUALIFIED_MODEL, jsonEvents, checkModelLock, supportsModelLock, opencodeSessionId, checkOpenCodeExport };
+module.exports = { toolMajor, MODEL, QUALIFIED_MODEL, jsonEvents, codexFailed, checkModelLock, supportsModelLock, opencodeSessionId, checkOpenCodeExport };

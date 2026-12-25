@@ -61,13 +61,15 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado a
 | `SESSION_VERIFIED_EDIT_CHANGED` | Os arquivos da proposta mudaram durante a verificação. | Confira se o script de teste altera o código. A proposta foi bloqueada. |
 | `SESSION_SCOPE_VIOLATION` | O implementador alterou arquivos fora do plano; o resultado foi descartado. | Tente de novo; seu projeto não foi alterado. |
 | `VERIFICATION_FAILED` | A alteração foi feita, mas os testes do projeto falharam. | Escolha Tentar corrigir ou explique o que falta. |
+| `VERIFICATION_DEPENDENCIES_MISSING` | A alteração foi feita, mas um programa usado pelos testes não foi encontrado. | Instale as dependências do projeto e tente de novo. Fora do Linux com bubblewrap, a cópia da tarefa não enxerga o node_modules do projeto. |
 | `REVIEW_CHANGES_REQUESTED` | O revisor pediu mudanças na alteração. | Tente de novo incluindo os pontos do revisor na tarefa. |
 | `REVIEW_INCOMPLETE_DIFF` | A mudança não cabe inteira na revisão por IA ou contém dados que não podem ser exibidos. | Divida o pedido em mudanças menores com arquivos de texto. |
+| `INDEPENDENT_REVIEW_UNAVAILABLE` | Este projeto exige revisão independente em mudanças de alto risco, e o perfil não tem revisor. | Escolha um perfil com revisor em /maestro → Modelos e envie o pedido de novo. |
 | `REVIEW_INVALID` | O revisor não devolveu uma resposta utilizável. | Tente de novo. |
 | `RUN_NOT_COMPLETED` | A execução não terminou. | Tente de novo. |
 | `SESSION_CANCELLED` | Tarefa cancelada; nada foi alterado no seu projeto. | Envie a tarefa de novo quando quiser. |
 | `SESSION_GIT_ENV` | O terminal redireciona o diretório ou o índice do Git. | Abra a raiz do projeto em outro terminal sem essas variáveis de Git. |
-| `SESSION_INVALID_PENDING` | O registro pendente está incompleto ou não corresponde a uma sessão deste projeto. | Preserve a cópia e confira o registro local e git worktree list antes de continuar. |
+| `SESSION_INVALID_PENDING` | O registro pendente está incompleto ou não corresponde a uma sessão deste projeto. | Abra /maestro → Registro pendente inválido, ou use orchestrate --review na conversa. Só o registro é retirado; a cópia e a branch ficam. |
 | `SESSION_STATE_UNSAFE` | O estado local usa um caminho inseguro. | Confira se .orquestrador/runtime é uma pasta local do projeto, sem links. |
 | `APPLY_STALE` | A proposta, a branch ou o commit mudou desde o início da tarefa. A aplicação foi bloqueada. | Volte à branch e ao commit de origem ou descarte a proposta e refaça o pedido. |
 | `APPLY_INCOMPLETE_DIFF` | Não foi possível exibir o diff completo como texto UTF-8. | Descarte o resultado ou peça um ajuste menor, apenas com arquivos de texto. |

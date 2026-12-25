@@ -47,6 +47,45 @@ test("legacy migration brings the selected profile and local models into the act
   for (const [rel, value] of Object.entries(inputs)) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(now, rel))), value);
 });
 
+for (const [shell, skip] of [["bash", process.platform === "win32"], ["pwsh", spawnSync("pwsh", ["-v"]).status !== 0]]) {
+  test(shell + " update from the legacy folder keeps pending session results and chat copies", { timeout: 180000, skip }, t => {
+    const home = homeOf(t);
+    const root = path.resolve(__dirname, "..");
+    const legacy = path.join(home, ".orquestrador-maestro"), now = path.join(home, ".orquestrador"), project = path.join(home, "project");
+    const git = (cwd, ...args) => {
+      const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    fs.mkdirSync(project);
+    git(project, "init", "-q"); git(project, "commit", "--allow-empty", "-qm", "init");
+    const branch = "maestro-session-00000000-0000-0000-0000-000000000001";
+    const workspace = path.join(legacy, "runtime/worktrees/p", branch.slice("maestro-".length));
+    git(project, "worktree", "add", "-q", "-b", branch, workspace);
+    const chat = path.join("runtime/chats", "c".repeat(64), "session.json");
+    fs.mkdirSync(path.dirname(path.join(legacy, chat)), { recursive: true });
+    fs.writeFileSync(path.join(legacy, chat), "{}");
+    fs.writeFileSync(path.join(legacy, "old.txt"), "old");
+    const history = require("../runtime/interaction/conversation");
+    history.setPending(project, { workspace, branch, paths: [], sessions: [{ workspace, branch }], origin: git(project, "rev-parse", "HEAD") });
+    const args = shell === "bash" ? [path.join(root, "scripts/install.sh"), "--force", "--skip-extra-skills", "--skip-community-skills", "--skip-skill-sync", "--home-path", home]
+      : ["-NoProfile", "-File", path.join(root, "scripts/install.ps1"), "-Force", "-SkipExtraSkills", "-SkipCommunitySkills", "-SkipSkillSync", "-HomePath", home];
+    const update = () => {
+      const result = spawnSync(shell, args, { cwd: home, encoding: "utf8", timeout: 170000,
+        env: { ...process.env, HOME: home, USERPROFILE: home, MAESTRO_HOME: home, ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } });
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+    };
+    update();
+    assert.equal(history.getPending(project).workspace, workspace);
+    assert.equal(fs.readFileSync(path.join(now, chat), "utf8"), "{}");
+    assert.deepEqual(fs.readdirSync(legacy), ["runtime"]);
+    assert.deepEqual(fs.readdirSync(path.join(legacy, "runtime")), ["worktrees"]);
+    require("../runtime/interaction/session-base").removeSessions(project, [{ workspace, branch }]);
+    require("../scripts/update-migrations").removeLegacyCore(legacy);
+    assert.equal(fs.existsSync(legacy), false);
+  });
+}
+
 test("removing the host retains custom OMP settings in place and reuses them on reinstall", t => {
   const home = homeOf(t);
   const dir = path.join(home, "omp");
@@ -195,6 +234,43 @@ test("standalone Grok setup resolves home paths and never replaces an existing s
   const custom = '[skills]\npaths = ["custom"]\n';
   fs.writeFileSync(config, custom);
   assert.equal(install(), custom);
+});
+
+test("retire-mirror preserves an unverified mirror without failing uninstall", t => {
+  const home = homeOf(t);
+  const mirror = path.join(home, ".agents/skills");
+  const skill = path.join(mirror, "orquestrador-maestro");
+  const backup = path.join(home, "backup");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.mkdirSync(backup, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "fixture");
+  fs.writeFileSync(path.join(mirror, ".orquestrador-managed-skills.json"),
+    JSON.stringify({ version: 1, skills: {} }) + "\n");
+  const result = spawnSync(process.execPath, [path.resolve(__dirname, "../scripts/install-profile-state.js"),
+    "retire-mirror", mirror, backup, ".agents__skills"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(path.join(mirror, ".orquestrador-managed-skills.json")), true);
+});
+
+test("retire-mirror reports an error when archiving the metadata fails", t => {
+  const home = homeOf(t);
+  const { STATE_FILE, treeHash } = require("../orquestrador/bin/sync-managed-skill");
+  const mirror = path.join(home, ".agents/skills");
+  const skill = path.join(mirror, "orquestrador-maestro");
+  const backup = path.join(home, "backup");
+  const backed = path.join(backup, ".agents__skills__orquestrador-maestro");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.mkdirSync(backed, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "fixture");
+  fs.writeFileSync(path.join(backed, "SKILL.md"), "fixture");
+  const hash = treeHash(skill);
+  fs.writeFileSync(path.join(mirror, STATE_FILE), JSON.stringify({ version: 1, skills: { "orquestrador-maestro": {
+    sourceTreeSha256: hash, installedTreeSha256: hash, customized: false, updatedAt: new Date().toISOString()
+  } } }, null, 2) + "\n");
+  const result = spawnSync(process.execPath, [path.resolve(__dirname, "../scripts/install-profile-state.js"),
+    "retire-mirror", mirror, backup, ".agents__skills"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(path.join(backup, ".agents__skills__state.json")), true);
 });
 
 test("uninstall retires only a fully backed-up skill index and keeps customized metadata", t => {

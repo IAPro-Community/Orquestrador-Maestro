@@ -97,7 +97,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           (settings.executor?.model || "econômico") + (settings.reviewer ? " · revisão " + settings.reviewer.model : "") + " · /orquestrar"
         : cached.active.mode === "native" ? "OMP puro · /maestro volta ao Maestro"
           : "Maestro · " + (cached.active.mode === "plan" ? "só planejar · " : "") + roles();
-      ctx.ui?.setStatus?.("maestro", status + (cached.pending ? " · resultado pendente" : "") + " · /maestro abre o menu");
+      ctx.ui?.setStatus?.("maestro", status + (cached.pending ? cached.pending.invalid ? " · registro pendente inválido" : " · resultado pendente" : "") + " · /maestro abre o menu");
     };
     for (const event of ["session_start", "session_switch", "session_branch"]) {
       pi.on(event, async (_event, ctx) => {
@@ -107,7 +107,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           if (activeKey !== s.key) return;
           if (s.settingsError) ctx.ui?.notify?.(s.settingsError, "warning");
           else if (s.firstRun?.reason) ctx.ui?.notify?.("Maestro: " + clean(s.firstRun.reason), "warning");
-          else if (s.settings || s.active.mode !== "native") ctx.ui?.notify?.(s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
+          else if (s.settings || s.active.mode !== "native") ctx.ui?.notify?.(s.pending?.invalid ? "O registro de um resultado pendente não é mais válido. Abra /maestro para retirá-lo." : s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
         } catch (e) { ctx.ui?.notify?.(clean(e.message), "warning"); }
       });
     }
@@ -157,7 +157,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           authorized = key;
         }
       }
-      const request = { ...start, ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}) };
+      const request = { ...start, ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}), settings: cached.settings };
       for (;;) {
         const run = await runRequest({ ctx, pi, launch, control, details, start: { ...request, ...(!orchestrating && Object.keys(accounts).length ? { accounts } : {}) } });
         if (run.needsAccount) {
@@ -188,7 +188,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
       handler: async (args, ctx) => guarded(ctx, async () => {
         const task = args.trim();
         if (!task) {
-          return openMenu({ ctx, catalog, state, details, actions: { configure: () => configure(ctx), disable: () => configure(ctx, true), refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
+          return openMenu({ ctx, catalog, key: keyOf(ctx), state, details, actions: { configure: () => configure(ctx), disable: () => configure(ctx, true), refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
             review: () => execute(ctx, { review: true }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
         }
         if (task.length > 4000) { ctx.ui.setEditorText?.(task); return ctx.ui.notify("O pedido passou de 4000 caracteres; divida em partes.", "warning"); }

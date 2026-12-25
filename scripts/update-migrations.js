@@ -76,10 +76,44 @@ function restoreInteractionSettings(legacy, staged) {
   }
 }
 
+// Chat copies are independent repositories found by their folder name, so they move with the active home.
+function restoreChats(legacy, staged) {
+  const source = path.join(legacy, "runtime", "chats");
+  const target = path.join(staged, "runtime", "chats");
+  if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const destination = path.join(target, entry.name);
+    if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name) || fs.lstatSync(destination, { throwIfNoEntry: false })) continue;
+    fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+    fs.cpSync(path.join(source, entry.name), destination, { recursive: true, verbatimSymlinks: true });
+  }
+}
+
+// Session worktrees cannot move: Git and the project's pending record hold their absolute path. Keep only them, and
+// remove the whole folder in a later update, once every result was applied or discarded.
+function removeLegacyCore(legacy) {
+  const directory = target => fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory();
+  const worktrees = path.join(legacy, "runtime", "worktrees");
+  const retained = [legacy, path.dirname(worktrees), worktrees].every(directory) &&
+    fs.readdirSync(worktrees).some(project => directory(path.join(worktrees, project)) && fs.readdirSync(path.join(worktrees, project)).length > 0);
+  const remove = target => fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (!retained) { remove(legacy); return { retained: false }; }
+  for (const [dir, keep] of [[legacy, "runtime"], [path.dirname(worktrees), "worktrees"]]) {
+    for (const name of fs.readdirSync(dir)) if (name !== keep) remove(path.join(dir, name));
+  }
+  return { retained: true };
+}
+
 function main(argv) {
   const [mode, destination, ...sources] = argv;
   if (mode === "restore-interaction" && destination && sources.length === 1) {
-    return restoreInteractionSettings(sources[0], destination);
+    restoreInteractionSettings(sources[0], destination);
+    return restoreChats(sources[0], destination);
+  }
+  if (mode === "remove-legacy" && destination && sources.length === 0) {
+    const result = removeLegacyCore(path.resolve(destination));
+    if (result.retained) console.log("Kept pending session worktrees in the legacy folder. Apply or discard those results, then update again to remove it.");
+    return result;
   }
   if (mode !== "merge" || !destination) {
     throw new Error("Usage: update-migrations.js merge <destination> [legacy-config ...] [canonical-config]");
@@ -94,4 +128,4 @@ if (require.main === module) {
   catch (error) { console.error(`update-migrations: ${error.message}`); process.exitCode = 1; }
 }
 
-module.exports = { CURRENT_CONFIG_SCHEMA, migrateConfig, mergeConfigFiles, mergeToFile, restoreInteractionSettings, main };
+module.exports = { CURRENT_CONFIG_SCHEMA, migrateConfig, mergeConfigFiles, mergeToFile, restoreInteractionSettings, restoreChats, removeLegacyCore, main };

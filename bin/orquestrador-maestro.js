@@ -1386,7 +1386,7 @@ function flushStream(stream) {
 }
 
 async function main() {
-  const [command = process.stdin.isTTY && process.stdout.isTTY ? "session" : "--help", ...args] = process.argv.slice(2);
+  const [command = "--help", ...args] = process.argv.slice(2);
   let exitCode = 0;
   let errorName = null;
 

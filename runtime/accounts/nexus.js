@@ -91,7 +91,14 @@ function createNexusAccounts({ env = process.env, run = defaultRun } = {}) {
     return home;
   }
 
-  return Object.freeze({ bin, detect, list, resolve, codexHome });
+  // Same public interface: only the folders that say where a client keeps its own files, nothing else of the answer.
+  async function isolation(account) {
+    const vars = (await json(["inspect", account.provider, account.profile]))?.isolation_vars || {};
+    return Object.fromEntries(["HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].map(key => [key, vars[key]])
+      .filter(([, value]) => typeof value === "string" && require("node:path").isAbsolute(value) && !value.includes("\0")));
+  }
+
+  return Object.freeze({ bin, detect, list, resolve, codexHome, isolation });
 }
 
 // Native args go after "--". Nexus may still translate canonical aliases, so adapters must use long native flags.

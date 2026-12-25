@@ -76,19 +76,36 @@ function lockProject(projectPath) {
   return lockFile(file);
 }
 
+const busy = () => blocked("SESSION_BUSY", "Há outra sessão do Maestro trabalhando neste projeto.");
+
+// "free", "held" or "stale". A lock is created and then filled, so an empty one may belong to a session starting now.
+function lockState(file) {
+  try {
+    const owner = Number(fs.readFileSync(file, "utf8"));
+    if (owner > 0) return alive(owner) ? "held" : "stale";
+    return Date.now() - fs.statSync(file).mtimeMs < 5000 ? "held" : "stale";
+  } catch (error) { if (error.code === "ENOENT") return "free"; throw error; }
+}
+
 function lockFile(file) {
-  for (let attempt = 0; ; attempt++) {
+  const own = String(process.pid);
+  const ours = () => { try { return fs.readFileSync(file, "utf8") === own; } catch { return false; } };
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
-      return () => fs.rmSync(file, { force: true });
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      let owner = 0;
-      try { owner = Number(fs.readFileSync(file, "utf8")); } catch { /* released meanwhile */ }
-      if (attempt > 0 || (owner > 0 && alive(owner))) throw blocked("SESSION_BUSY", "Há outra sessão do Maestro trabalhando neste projeto.");
-      fs.rmSync(file, { force: true });
-    }
+      fs.writeFileSync(file, own, { flag: "wx", mode: 0o600 });
+      if (!ours()) throw busy();
+      let released = false;
+      return () => { if (!released && ours()) fs.rmSync(file, { force: true }); released = true; };
+    } catch (error) { if (error.code !== "EEXIST") throw error; }
+    const state = lockState(file);
+    if (state === "held") throw busy();
+    if (state === "free") continue;
+    // Only the holder of this second lock may remove an abandoned one, after checking it again. Otherwise two sessions
+    // could read the same dead owner and the slower one would delete the lock the faster one has just created.
+    const done = lockFile(file + ".takeover");
+    try { if (lockState(file) === "stale") fs.rmSync(file, { force: true }); } finally { done(); }
   }
+  throw busy();
 }
 
 module.exports = { ownSessions, sessionsOf, dropRun, recordPending, settleResult, lockProject, lockFile };

@@ -88,6 +88,17 @@ test("new files are created and applied; undo restores the project byte for byte
   await one.say("", "Desfazer", "Desfazer");
   assert.match(one.notes.at(-1)[0], /Não há alteração/);
 });
+
+test("catalog undo keeps working for a legacy applied record with a conversation key", O, async t => {
+  const s = await openUi(t);
+  await s.say("criar helper", "Sim", "Aplicar");
+  const key = require("../runtime/interaction/orchestration-settings").conversationKey(s.f.root, "omp", "fixture-chat");
+  const result = require("node:child_process").spawnSync(process.execPath, [require("node:path").resolve(__dirname, "../cli/extensions/omp/catalog.cjs"), "undo", key], { cwd: s.f.root, env: s.env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /"files":\["form\.js","lib\/helper\.js"\]/);
+  assert.equal(s.exists("lib/helper.js"), false);
+});
+
 test("files outside the plan are refused and nothing is offered", O, async t => {
   const s = await openUi(t, { scenario: "claude-stray" });
   await s.say("corrigir cadastro", "Sim");
@@ -164,6 +175,22 @@ test("Esc cancels: the harness process ends and the project is untouched", O, as
   assert.match(s.last(), /Tarefa cancelada/);
   assert.match(s.read("form.js"), /return true/);
   assert.equal(s.branches(), "");
+});
+
+test("cancel while a clarification dialog is open never sends a user-valid answer", O, async t => {
+  const s = await openUi(t, { mode: "orchestrate" });
+  let asked;
+  const question = new Promise(resolve => { asked = resolve; });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  s.ctx.ui.input = async () => { asked(); await gate; return "Validar nome CLARIFICATION_MARKER"; };
+  const running = s.say("pedido ambíguo", "Usar perfil atual");
+  await question;
+  s.commands.get("maestro-cancel")(undefined, s.ctx);
+  release(undefined);
+  await running;
+  assert.match(s.last(), /Tarefa cancelada/);
+  assert.equal(s.read("form.js"), "exports.validName = function(name) { return true; };\n");
 });
 test("plan mode shows the plan and changes nothing; plain OMP mode is left alone", O, async t => {
   const s = await openUi(t, { mode: "plan" });

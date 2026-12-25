@@ -935,7 +935,8 @@ try {
     if (-not (Test-PathUnderRoot -Path $LegacyOrquestrador -Root $HomePath)) {
       throw "Refusing to remove legacy target outside home: $LegacyOrquestrador"
     }
-    Remove-Item -LiteralPath $LegacyOrquestrador -Recurse -Force
+    & node (Join-Path $RepoRoot "scripts/update-migrations.js") remove-legacy $LegacyOrquestrador
+    if ($LASTEXITCODE -ne 0) { throw "Legacy folder cleanup failed." }
   }
 } finally {
   if (Test-Path -LiteralPath $StagedOrquestrador) {

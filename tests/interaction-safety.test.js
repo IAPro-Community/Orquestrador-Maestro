@@ -56,6 +56,32 @@ async function attempt(f, profile, extra = {}) {
   return { state, error };
 }
 
+test("goal chain rejects cyclic ancestor links without silently truncating", async () => {
+  const { goalChain } = require("../runtime/runs/goal-loop-driver");
+  const rows = new Map();
+  const row = (id, parentId) => ({ id, correction: parentId ? { parentSubmissionId: parentId } : undefined });
+  rows.set("b", row("b", "a"));
+  rows.set("a", row("a", "b"));
+  const store = { getRunSubmission: async id => rows.get(id) };
+  await assert.rejects(() => goalChain(store, rows.get("b")), { code: "RUN_STORE_CORRUPTED" });
+});
+
+test("goal chain accepts the maximum allowed correction depth", async () => {
+  const { goalChain } = require("../runtime/runs/goal-loop-driver");
+  const rows = new Map();
+  const root = { id: "root" };
+  rows.set("root", root);
+  let parent = root;
+  for (let i = 1; i <= 5; i++) {
+    const row = { id: "row-" + i, correction: { parentSubmissionId: parent.id } };
+    rows.set(row.id, row);
+    parent = row;
+  }
+  const chain = await goalChain({ getRunSubmission: async id => rows.get(id) }, parent);
+  assert.equal(chain.length, 6);
+  assert.equal(chain[0].id, "root");
+});
+
 test("a run that changes nothing never removes the pending result's worktree", t => {
   const r = repo(t);
   const { dropRun } = require("../runtime/interaction/result-lifecycle");
@@ -79,6 +105,21 @@ test("apply and undo keep non UTF-8 bytes intact", t => {
   assert.equal(fs.existsSync(path.join(r.root, "latin.txt")), false);
 });
 
+test("apply keeps files exact even when git is configured to fix whitespace at apply time", t => {
+  const r = repo(t);
+  const { applyChange, undoLastApply } = require("../runtime/interaction/apply-result");
+  r.git(r.root, "config", "apply.whitespace", "fix");
+  const { workspace } = r.worktree("1");
+  fs.writeFileSync(path.join(workspace, "a.txt"), "um  \n");
+  r.git(workspace, "commit", "-qam", "trailing spaces");
+  const origin = r.git(workspace, "rev-parse", "HEAD~1").trim();
+  applyChange({ workspacePath: workspace, projectPath: r.root, origin });
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um  \n");
+  assert.equal(r.git(r.root, "config", "--get", "apply.whitespace").trim(), "fix");
+  undoLastApply(r.root);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+});
+
 test("apply works when the user's git config drops the diff prefixes", t => {
   const r = repo(t);
   const { applyChange } = require("../runtime/interaction/apply-result");
@@ -87,6 +128,20 @@ test("apply works when the user's git config drops the diff prefixes", t => {
   fs.writeFileSync(path.join(workspace, "a.txt"), "dois\n");
   applyChange({ workspacePath: workspace, projectPath: r.root });
   assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "dois\n");
+});
+
+test("apply/undo are bound to the conversation that created the last result", t => {
+  const r = repo(t);
+  const { applyChange, undoLastApply, lastApplied } = require("../runtime/interaction/apply-result");
+  const a = r.worktree("1");
+  fs.writeFileSync(path.join(a.workspace, "a.txt"), "conversa-a\n");
+  applyChange({ workspacePath: a.workspace, projectPath: r.root, conversationKey: "conv-a" });
+  assert.deepEqual(lastApplied(r.root, "conv-a"), ["a.txt"]);
+  assert.throws(() => lastApplied(r.root, "conv-b"), { code: "UNDO_NOTHING" });
+  assert.throws(() => undoLastApply(r.root, "conv-b"), { code: "UNDO_CONFLICT" });
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
+  assert.deepEqual(undoLastApply(r.root, "conv-a").files, ["a.txt"]);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
 });
 
 test("if the undo record cannot be written, undo never reverts an older change instead", t => {
@@ -368,3 +423,78 @@ test("a changed retained worktree cannot become the base for an adjustment", t =
   assert.throws(() => getPending(r.root), {code:"SESSION_INVALID_PENDING"});
   assert.equal(fs.existsSync(last.workspace), true);
 });
+
+test("an abandoned lock is taken over by one session only, and release never deletes another owner's lock", SKIP, async t => {
+  const r = repo(t);
+  const { spawn } = require("node:child_process");
+  const { lockFile } = require("../runtime/interaction/result-lifecycle");
+  const file = path.join(r.tmp, "race.lock");
+  const wins = path.join(r.tmp, "wins");
+  const code = `const { lockFile } = require(${JSON.stringify(require.resolve("../runtime/interaction/result-lifecycle"))});
+    while (Date.now() < Number(process.argv[1]));
+    try { lockFile(${JSON.stringify(file)}); require("node:fs").appendFileSync(${JSON.stringify(wins)}, "x"); setTimeout(() => {}, 1500); }
+    catch (error) { if (error.code !== "SESSION_BUSY") { console.error(error); process.exitCode = 1; } }`;
+  for (let round = 0; round < 3; round++) {
+    fs.writeFileSync(file, "999999999");
+    fs.rmSync(wins, { force: true });
+    const start = String(Date.now() + 1000);
+    const codes = await Promise.all(Array.from({ length: 6 }, () => new Promise(resolve =>
+      spawn(process.execPath, ["-e", code, start], { stdio: "inherit" }).once("close", resolve))));
+    assert.deepEqual(codes, [0, 0, 0, 0, 0, 0]);
+    assert.equal(fs.readFileSync(wins, "utf8"), "x");
+  }
+  const release = lockFile(file);
+  fs.writeFileSync(file, String(process.ppid));
+  release();
+  assert.equal(fs.readFileSync(file, "utf8"), String(process.ppid));
+  // Created but not filled yet: another session is starting. The same file left by a crash does not block forever.
+  fs.writeFileSync(file, "");
+  assert.throws(() => lockFile(file), { code: "SESSION_BUSY" });
+  fs.utimesSync(file, new Date(0), new Date(0));
+  lockFile(file)();
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("source files whose name merely ends in test, or inside src/tools, can be edited", () => {
+  const { isTestPath, isVerifierPath } = require("../runtime/verification/input-integrity");
+  for (const file of ["src/latest.js", "src/contest.ts", "src/tools/a.js", "packages/web/src/scripts/b.ts", "lib/tools/c.js"]) {
+    assert.equal(isTestPath(file), false, file);
+    assert.equal(isVerifierPath(file), false, file);
+  }
+  for (const file of ["test.js", "src/form.test.js", "src/form-test.js", "src/form_test.go", "src/FormTest.java", "src/FormTests.cs",
+    "src/a.spec.ts", "test/helper.js", "src/__tests__/a.js", "packages/web/e2e/a.ts"]) assert.equal(isTestPath(file), true, file);
+  for (const file of ["scripts/check.js", "tools/x.py", "packages/web/scripts/check.js", "frontend/tools/x.js", "src/package.json"])
+    assert.equal(isVerifierPath(file), true, file);
+});
+
+test("a checker inside src that package.json runs is still guarded against changes", t => {
+  const r = repo(t);
+  const { verifierConfigSnapshot } = require("../runtime/verification/input-integrity");
+  fs.mkdirSync(path.join(r.root, "src/tools"), { recursive: true });
+  fs.writeFileSync(path.join(r.root, "package.json"), JSON.stringify({ scripts: { test: "node src/tools/check.js" } }));
+  fs.writeFileSync(path.join(r.root, "src/tools/check.js"), "process.exit(1)");
+  const before = verifierConfigSnapshot(r.root);
+  assert.equal(before.unsafe, false);
+  fs.writeFileSync(path.join(r.root, "src/tools/check.js"), "process.exit(0)");
+  assert.notEqual(verifierConfigSnapshot(r.root).digest, before.digest);
+});
+
+const isolated = require("../runtime/verification/session-command").isolationTool();
+for (const installed of [true, false]) {
+  test("checks " + (installed ? "use the project's installed packages without changing them" : "report a missing program apart from failed tests"),
+    { ...SKIP, skip: SKIP.skip || (installed && !isolated && "requires bubblewrap") }, async t => {
+      const f = await session(t, "success");
+      fs.writeFileSync(path.join(f.root, ".gitignore"), ".orquestrador/\nnode_modules/\n");
+      fs.writeFileSync(path.join(f.root, "package.json"), JSON.stringify({ private: true, scripts: { test: "maestro-fake-runner" } }));
+      f.git("add", ".gitignore", "package.json"); f.git("commit", "-qm", "runner");
+      const cache = path.join(f.root, "node_modules/.cache");
+      if (installed) {
+        fs.mkdirSync(path.join(f.root, "node_modules/.bin"), { recursive: true });
+        fs.writeFileSync(path.join(f.root, "node_modules/.bin/maestro-fake-runner"), "#!/bin/sh\nmkdir node_modules/.cache 2>/dev/null\nexit 0\n", { mode: 0o755 });
+      }
+      const { state, error } = await attempt(f);
+      assert.equal(error?.code, installed ? undefined : "VERIFICATION_DEPENDENCIES_MISSING", error?.stack);
+      if (installed) assert.equal(state.implement.verification.status, "passed");
+      assert.equal(fs.existsSync(cache), false);
+    });
+}

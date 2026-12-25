@@ -3,7 +3,7 @@
 const { parseRefinementProposal } = require("./proposal-parser");
 const { validateProposal, applyProposal } = require("./proposal-validator");
 
-const { jsonEvents } = require("../providers/model-lock");
+const { jsonEvents, codexFailed } = require("../providers/model-lock");
 const { finalResponse, resultReason } = require("../interaction/task-session");
 
 // All classic interview and planning requests are read-only. Only these
@@ -27,9 +27,9 @@ function planningOutput(result) {
   const stdout = result?.stdout || "";
   // CLI exit zero alone is insufficient. A provider can emit a terminal
   // failure after a partial answer. Never include raw account diagnostics.
-  const failed = jsonEvents(stdout).some(event =>
-    event.type === "error" || event.event === "error" || event.type === "turn.failed" ||
-    event.error || (event.type === "result" && (event.is_error || event.subtype?.startsWith?.("error"))) ||
+  const events = jsonEvents(stdout);
+  const failed = codexFailed(events) || events.some(event =>
+    event.event === "error" || (event.error && event.type !== "error") || (event.type === "result" && (event.is_error || event.subtype?.startsWith?.("error"))) ||
     (event.event === "result" && event.result?.status && event.result.status !== "SUCCESS"));
   if (!result || failed || result.error || result.timedOut || result.cancelled || result.signal ||
       (result.exitCode != null && result.exitCode !== 0)) {

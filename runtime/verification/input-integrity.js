@@ -22,7 +22,12 @@ const MAX_ENTRIES = 4096;
 const ROOTS = ["test", "tests", "__tests__", "spec", "specs", "e2e", "scripts", "tools"];
 const EXCLUDED = new Set([".git","node_modules","dist","build","coverage","__pycache__"]);
 const FILE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|sh|ps1|py|java|kt|go|rs|json|ya?ml|toml|xml|feature|snap|sql)$/i;
-const TEST = /(?:^|\/)(?:__tests__|tests?|e2e|specs?)(?:\/|$)|(?:\.test|\.spec|_test|Test|Tests)\.[^/]+$/i;
+const TEST_NAME = /(?:^|\/)(?:__tests__|tests?|e2e|specs?)(?:\/|$)|(?:(?:^|[/._-])tests?|\.spec)\.[^/]+$/i;
+// FormTest.java and FormTests.cs are tests; latest.js and contest.ts are not, so here the capital letter counts.
+const TEST_CLASS = /Tests?\.[^/]+$/;
+const isTestName = relative => TEST_NAME.test(relative) || TEST_CLASS.test(relative);
+// scripts/ and tools/ hold verifier code at the root of the project or of a package, not inside its source folder.
+const SCRIPT_DIR = /^(?:(?!(?:src|lib|source)\/)[^/]+\/)*(?:scripts|tools)(?:\/|$)/;
 function collectInputs(workspacePath, paths) {
   let count = 0;
   const visit = relative => {
@@ -47,7 +52,7 @@ function collectInputs(workspacePath, paths) {
   const listed = spawnSync("git", ["ls-files", "-z"], {cwd:workspacePath, encoding:"utf8", timeout:5000, maxBuffer:4*1024*1024});
   if (listed.error || listed.status !== 0) throw Error("Verifier tracked inventory unavailable");
   for (const relative of listed.stdout.split("\0")) {
-    if (relative && TEST.test(relative) && FILE.test(relative)) paths.add(relative);
+    if (relative && isTestName(relative) && FILE.test(relative)) paths.add(relative);
     if (paths.size > MAX_ENTRIES) throw Error("Verifier input bound exceeded");
   }
 }
@@ -108,7 +113,7 @@ function verifierConfigSnapshot(workspacePath, { exclude = [] } = {}) {
         // Only local paths inside fixed script directories. This is deliberately
         // not a shell parser; ambiguous/unrecognized indirection must not be
         // advertised as fully protected by this guard.
-        const matcher = /\b((?:scripts|tools|test|tests)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:[cm]?js|ts|sh|py))\b/g;
+        const matcher = /\b((?:[a-zA-Z0-9_-]+\/)*(?:scripts|tools|test|tests)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:[cm]?js|ts|sh|py))\b/g;
         for (const hit of script.matchAll(matcher)) {
           paths.add(hit[1]);
           if (paths.size > MAX_ENTRIES) throw Error("Verifier input bound exceeded");
@@ -149,13 +154,12 @@ function verifierConfigSnapshot(workspacePath, { exclude = [] } = {}) {
 }
 
 function isVerifierPath(relative) {
-  const segments = String(relative || "").split("/");
-  return VERIFIER_CONFIG_FILES.includes(segments.at(-1)) ||
-    segments.some(segment => ROOTS.includes(segment)) || TEST.test(relative);
+  const file = String(relative || "");
+  return VERIFIER_CONFIG_FILES.includes(file.split("/").at(-1)) || SCRIPT_DIR.test(file) || isTestName(file);
 }
 // A test itself, as opposed to the configuration or scripts that decide how tests run.
 function isTestPath(relative) {
-  return TEST.test(String(relative || "")) && !VERIFIER_CONFIG_FILES.includes(String(relative).split("/").at(-1));
+  return isTestName(String(relative || "")) && !VERIFIER_CONFIG_FILES.includes(String(relative).split("/").at(-1));
 }
 // Workspace files named by approved check commands (e.g. `node check.js`).
 // Changing or creating one during the Run invalidates the proof; files they

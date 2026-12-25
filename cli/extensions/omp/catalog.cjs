@@ -1,6 +1,6 @@
 "use strict";
 // Read/write helper for the OMP selectors. One JSON line on stdout, never provider output or credentials.
-//   node catalog.cjs state [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo | last-apply | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
+//   node catalog.cjs state [key] | set-aside-pending [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo | last-apply | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
 const profiles = require("../../../runtime/interaction/profiles");
 const { readSettings, saveSettings } = require("../../../runtime/interaction/orchestration-settings");
 const { USER_MODES } = require("../../../runtime/interaction/session-modes");
@@ -21,9 +21,16 @@ async function main() {
       try { settings = readSettings(a); }
       catch (error) { settingsError = error.message; }
     }
-    const pending = require("../../../runtime/interaction/conversation").forConversation(settings || settingsError ? a : null).getPending(process.cwd());
-    return out({ active, firstRun, settings, settingsError, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), pending: pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(),
+    const history = require("../../../runtime/interaction/conversation").forConversation(settings || settingsError ? a : null);
+    const broken = history.brokenPending(process.cwd());
+    const pending = broken ? null : history.getPending(process.cwd());
+    return out({ active, firstRun, settings, settingsError, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), pending: broken ? { invalid: true, files: [], workspace: broken.workspace } : pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(),
       current: profiles.describe(profiles.getProfile(active.profile)) });
+  }
+  if (command === "set-aside-pending") {
+    const release = require("../../../runtime/interaction/result-lifecycle").lockProject(process.cwd());
+    try { require("../../../runtime/interaction/conversation").forConversation(a || null).setAsidePending(process.cwd()); } finally { release(); }
+    return out({ ok: true });
   }
   if (command === "set") {
     const change = {};
@@ -38,7 +45,7 @@ async function main() {
     const found = await Promise.all(["claude", "codex", "opencode", "agy"].map(async id => (await detectExecutable({ executable: id, providerId: id })).installed ? id : null));
     return out({ providers: found.filter(Boolean) });
   }
-  if (command === "last-apply") return out({ files: require("../../../runtime/interaction/apply-result").lastApplied(process.cwd()) });
+  if (command === "last-apply") return out({ files: require("../../../runtime/interaction/apply-result").lastApplied(process.cwd(), a) });
   if (command === "models") {
     let major;
     if (a === "opencode") {
@@ -65,8 +72,9 @@ async function main() {
   }
   if (command === "undo") {
     const { undoLastApply } = require("../../../runtime/interaction/apply-result");
-    const undone = undoLastApply(process.cwd());
-    require("../../../runtime/interaction/conversation").forConversation(undone.conversationKey).setLastOutcome(process.cwd(), "undone");
+    const undone = undoLastApply(process.cwd(), a);
+    const conversation = undone.conversationKey === "legacy" ? a : undone.conversationKey;
+    require("../../../runtime/interaction/conversation").forConversation(conversation).setLastOutcome(process.cwd(), "undone");
     return out({ files: undone.files });
   }
   if (["save-profile", "orchestrate", "configure-chat"].includes(command)) {

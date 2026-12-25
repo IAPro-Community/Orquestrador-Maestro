@@ -10,6 +10,7 @@ const { lockProject, lockFile } = require("../../runtime/interaction/result-life
 const { inspectProject, describeProject } = require("../../runtime/interaction/project-brief");
 const { locate, openCopy, createCopy, inspectCopy, applyCopy, discardCopy, fault } = require("../../runtime/interaction/chat-workspace");
 const { listHosts, launchSpec, checkIsolation, sandbox, verifyCopy } = require("../../runtime/interaction/chat-host");
+const { findLogin, collectLogin } = require("../../runtime/interaction/chat-login");
 const { undoLastApply, lastApplied } = require("../../runtime/interaction/apply-result");
 
 const usage = `maestro-cli chat [codex|claude|opencode] [opções]   Piloto para Linux
@@ -65,7 +66,7 @@ async function selectClient(options) {
   show(client + " · " + (options.model || "modelo do cliente") + " · " + (account ? "Nexus " + account.profile : "login do cliente"));
   show("O cliente usa a própria cota e permissões. A cópia inclui alterações locais e arquivos novos visíveis ao Git.");
   show("Use apenas projetos e clientes de confiança. O cliente pode ler dados locais e acessar a rede.");
-  return await ask("Abrir o cliente na cópia? [s/N]") === "s" ? spec : null;
+  return await ask("Abrir o cliente na cópia? [s/N]") === "s" ? { spec, client, account } : null;
 }
 
 async function review(loc, record) {
@@ -135,17 +136,30 @@ async function handleChatCommand(args) {
     unlock = lockFile(loc.dir + ".lock");
     const prior = openCopy(loc);
     if ((opt.review || opt.resume) && !prior) throw fault("CHAT_MISSING", "Não há cópia pendente nesta conversa.");
+    if (prior) collectLogin(loc); // left by a chat that was killed
     if (opt.review) return await review(loc, prior);
     if (prior && !opt.resume) throw fault("CHAT_PENDING", "Esta conversa tem uma cópia pendente. Use chat --resume ou chat --review.");
     show(describeProject(project));
     if (prior) show("Você retomará os arquivos da cópia. O histórico de mensagens pertence ao cliente.");
-    const spec = await selectClient(opt);
-    if (!spec) return 0;
+    const selected = await selectClient(opt);
+    if (!selected) return 0;
+    const { spec, client, account } = selected;
     const record = prior || createCopy(loc, opt["allow-tests"] === true);
     try { checkIsolation(loc); }
     catch (error) { if (!prior) discardCopy(loc, record); throw error; }
     show("Saia do cliente para voltar à revisão. Itens omitidos da cópia por tipo ou proteção de caminho: " + record.omitted);
-    const exit = sandbox(loc, spec);
+    let login = await findLogin(client, account).catch(() => null);
+    if (login) {
+      // The folder may be on a file system that cannot hold the client's changes; the chat still works without it.
+      const usable = sandbox(loc, { executable: "/bin/true", args: [] }, { capture: true, login }).ok;
+      collectLogin(loc);
+      if (!usable) { login = null; show("O login renovado nesta conversa não poderá ser guardado. Se o cliente pedir login depois, entre de novo."); }
+    }
+    let exit;
+    try { exit = sandbox(loc, spec, { login }); }
+    finally {
+      if (collectLogin(loc) === "refused") show("O login mudou dentro do chat e não foi copiado. Seu login anterior foi mantido; se ele falhar, entre de novo no cliente.");
+    }
     if (!exit.ok) throw fault("CHAT_INTERRUPTED", "O cliente foi interrompido. A cópia foi mantida para chat --review ou chat --resume.");
     return await review(loc, record);
   } catch (error) {

@@ -458,6 +458,13 @@ class MaestroApplication {
   async sendTerminalInput(terminalId, input) { return this.terminals.sendInput(terminalId, input); }
   subscribe(listener) { this.events.on("event", listener); return () => this.events.off("event", listener); }
 
+  // Whether this project's governance demands an independent review for a change described like this.
+  independentReviewRequired(description) {
+    if (!this.governance.features.independentReview) return false;
+    const { changeClass, highRisk } = classifyChange({ text: description });
+    return reviewRequired(evaluateCognitiveBudget({ changeClass, risk: highRisk ? "high" : undefined }, this.governance.cognitiveBudget));
+  }
+
   async createRun(request) {
     await this.initialize();
     if (!request || typeof request.description !== "string" || request.description.trim() === "") throw new TypeError("description is required");
@@ -549,9 +556,12 @@ class MaestroApplication {
         escalations: 0
       }
     }));
-    const reviewPreflight = this.governance.features.independentReview && reviewRequired(cognitiveBudget)
-      && (request.interactiveScope || typeof provider.supportsReadOnlyReview !== "function" || !provider.supportsReadOnlyReview())
-      ? "reviewer-capability-unavailable" : null;
+    // An interactive session has its own review stage, after every step and with its own model. Planning and reviewing
+    // change nothing, so only an implementation that no reviewer will follow is refused.
+    const reviewPreflight = !this.governance.features.independentReview || !reviewRequired(cognitiveBudget) ? null
+      : request.interactiveScope
+        ? request.interactiveScope.stage === "implement" && request.interactiveScope.sessionReview !== true ? "INDEPENDENT_REVIEW_UNAVAILABLE" : null
+        : typeof provider.supportsReadOnlyReview !== "function" || !provider.supportsReadOnlyReview() ? "reviewer-capability-unavailable" : null;
     const approvalGranted = request.approval?.approved === true || request.approval?.userDecision === "approved" || request.planApproval?.approved === true || request.planApproval?.userDecision === "approved";
     const approvalPreflight = cognitiveBudget.humanApproval && !approvalGranted
       ? "human-approval-required" : null;
@@ -1088,6 +1098,7 @@ class MaestroApplication {
       id: id("verification"),
       runId: run.id,
       interactive,
+      dependencyRoot: request.interactiveScope?.dependencyRoot,
       // Never execute a verifier whose inputs were changed by the provider.
       commands: verifierConfigDrift || (request.interactiveScope && (stageBlock || executionStatus !== "completed")) ? [] : commands,
       cwd: workspacePath,
@@ -1165,7 +1176,7 @@ class MaestroApplication {
     const evidenceEntries = (value) => Array.isArray(value) ? value : value ? [value] : [];
     const producedEvidence = [...evidenceEntries(request.evidence), ...evidenceEntries(result.evidence)];
     let review = Object.freeze({ status: "disabled", verdict: "not-requested", calls: 0 });
-    if (!verifierConfigDrift && this.governance.features.independentReview && reviewRequired(cognitiveBudget) && executionStatus === "completed" && verification.status !== "failed") {
+    if (!request.interactiveScope && !verifierConfigDrift && this.governance.features.independentReview && reviewRequired(cognitiveBudget) && executionStatus === "completed" && verification.status !== "failed") {
       review = await this._runIndependentReview({ request, task, run, step, provider, workspacePath, cognitiveBudget, changes, verification, evidence: producedEvidence });
     }
     // Input/provider receipts are observations, not independently verified

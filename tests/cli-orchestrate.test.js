@@ -128,6 +128,16 @@ test("orchestrate lets the user apply both the original edit and the missing fil
   assert.doesNotMatch(f.git("worktree", "list"), /maestro-session-/);
 });
 
+test("explicit profile in a configured conversation uses the selected account for roles without one", shim, t => {
+  const f = fixture("claude-fail-first");
+  t.after(f.cleanup);
+  const accountChoice = run(f, ["--conversation", "cadastro", "--configure"], "6\n1\n1\n");
+  assert.match(accountChoice, /Conta · claude:work[\s\S]*Configuração salva/);
+  const runResult = run(f, ["--conversation", "cadastro", "--profile", "haiku-haiku", "Validar cadastro"], "sim\nsim\nsim\nsim\ndescartar\n");
+  assert.match(runResult, /@claude:work/);
+  assert.deepEqual(fs.readFileSync(path.join(f.home, "claude-profiles.log"), "utf8").trim().split("\n"), Array(4).fill("claude:work"));
+});
+
 test("named terminal conversations remember role choices and isolate pending work from each other", shim, t => {
   const f = fixture();
   t.after(f.cleanup);

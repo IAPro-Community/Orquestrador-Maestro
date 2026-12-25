@@ -1043,7 +1043,7 @@ if [ -e "$LEGACY_ORQUESTRADOR" ]; then
     echo "Error: refusing to remove legacy target outside home: $LEGACY_ORQUESTRADOR" >&2
     exit 1
   fi
-  rm -rf "$LEGACY_ORQUESTRADOR"
+  node "$REPO_ROOT/scripts/update-migrations.js" remove-legacy "$LEGACY_ORQUESTRADOR"
 fi
 trap - EXIT
 

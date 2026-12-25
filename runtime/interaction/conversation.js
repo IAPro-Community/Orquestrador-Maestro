@@ -52,8 +52,22 @@ function forConversation(key) {
     }
     return p;
   }
+  // A record that can no longer be validated (its worktree was removed or changed). null when there is none.
+  function brokenPending(projectPath) {
+    try { getPending(projectPath); return null; }
+    catch (error) {
+      if (error.code !== "SESSION_INVALID_PENDING") throw error;
+      const workspace = read(projectPath, pending)?.workspace;
+      return { workspace: typeof workspace === "string" ? workspace : null };
+    }
+  }
+  // Frees the project by renaming the record. No worktree, branch or file of the result is touched.
+  function setAsidePending(projectPath) {
+    if (!brokenPending(projectPath)) throw Object.assign(new Error("O resultado pendente é válido. Aplique ou descarte."), { code: "PENDING_VALID" });
+    fs.renameSync(fileOf(projectPath, pending), fileOf(projectPath, pending + ".invalid-" + Date.now()));
+  }
   const setPending = (projectPath, value) => write(projectPath, pending, value);
 
-  return { key, remember, setLastOutcome, recall, getPending, setPending };
+  return { key, remember, setLastOutcome, recall, getPending, brokenPending, setAsidePending, setPending };
 }
 module.exports = { ...forConversation(), forConversation, MAX_CHARS };

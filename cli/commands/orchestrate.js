@@ -170,6 +170,8 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
         if (!info.profile) return 1;
         profile = loadProfileV2(info.profile);
       }
+      const { withAccounts } = require("../extensions/omp/profile-roles.cjs");
+      profile = withAccounts(profile, {}, settings?.accounts || {});
       assertOrchestrationRoles(profile);
       for (const [role, label] of roles) {
         const spec = profile[role];
@@ -184,6 +186,14 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
       }
     }
     release = lockProject(projectPath);
+    const broken = opt.review && history.brokenPending(projectPath);
+    if (broken) {
+      log("O registro pendente não é mais válido: a cópia da tarefa foi removida ou alterada." + (broken.workspace ? "\nCópia registrada: " + broken.workspace : ""));
+      if (!await approve("Retirar só o registro? Nenhum arquivo ou branch é apagado.")) return 1;
+      history.setAsidePending(projectPath);
+      log("Registro retirado.");
+      return 0;
+    }
     const pending = history.getPending(projectPath);
     if (opt.review && pending) return await review(projectPath, pending, ask, log, history, resume);
     if (opt.review) { log("Nenhum resultado pendente."); return 0; }

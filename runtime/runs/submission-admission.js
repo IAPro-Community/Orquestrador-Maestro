@@ -34,7 +34,7 @@ function validateDigest(value, name) {
 // keep their validated Run and are never dispatched again.
 function normalizeCorrection(input) {
   if (!input || typeof input !== "object" || !Number.isInteger(input.iteration) ||
-      input.iteration < 1 || input.iteration > 5) throw bad("invalid correction binding");
+      input.iteration < 1 || input.iteration > 6) throw bad("invalid correction binding");
   const map = (value, entry) => Object.fromEntries(Object.keys(value || {}).sort()
     .map((taskId) => [validateTaskID(taskId), entry(value[taskId])]));
   return Object.freeze({

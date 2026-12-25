@@ -16,7 +16,7 @@ Não há comandos para decorar: escreva em português, como em uma conversa.
 
 **Descartar** apaga o resultado. **Esc** deixa para decidir depois: o resultado fica em `/maestro` → *Resultado pendente*, e o próximo pedido continua dele.
 
-**Desfazer:** `/maestro` → *Desfazer última alteração aplicada*, e confirme na lista de arquivos. Vale para a última; edições suas em outros pontos do arquivo são mantidas.
+**Desfazer:** `/maestro` → *Desfazer última alteração aplicada*, e confirme na lista de arquivos. Vale para a última aplicação feita nesta conversa; edições suas em outros pontos do arquivo são mantidas.
 
 ## O que a aprovação protege
 

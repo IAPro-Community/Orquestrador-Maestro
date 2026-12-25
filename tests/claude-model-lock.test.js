@@ -91,3 +91,21 @@ test("Claude requires the identity at initialization, every real assistant and f
     [init(id), assistant(id), result([id], { session_id: "different" })]
   ]) assert.equal(lock(id, events).code, "MODEL_LOCK_UNVERIFIED");
 });
+
+test("a long session keeps its whole event stream; other runs keep the smaller limit and token deltas", async t => {
+  const { startProcess } = require("../runtime/providers/process-execution");
+  const code = "process.stdout.write('first\\n' + 'x'.repeat(2 * 1024 * 1024) + '\\nlast')";
+  const run = request => startProcess({ executable: process.execPath, args: ["-e", code], request: { prompt: "p", ...request }, providerId: "claude" }).result;
+  const long = await run({ sessionStage: "implement" });
+  assert.equal(long.stdoutTruncated, false);
+  assert.ok(long.stdout.startsWith("first\n") && long.stdout.endsWith("last"));
+  const ordinary = await run({});
+  assert.equal(ordinary.stdoutTruncated, true);
+  assert.equal(ordinary.stdout.length, 512 * 1024);
+  const echo = new (require("../runtime/providers/claude-adapter").ClaudeAdapter)({ executable: process.execPath, commandPrefixArgs: ["-p", "process.argv.join(' ')", "--"] });
+  for (const [stage, partial] of [["plan", false], [undefined, true]]) {
+    const { stdout } = await (await echo.execute({ prompt: "p", sessionStage: stage })).result;
+    assert.match(stdout, /--output-format stream-json/);
+    assert.equal(stdout.includes("--include-partial-messages"), partial);
+  }
+});

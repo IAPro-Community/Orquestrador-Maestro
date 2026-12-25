@@ -217,3 +217,17 @@ test("maestro-cli reports the package version without starting OMP, installing o
   assert.equal(child.stderr,"");
   assert.deepEqual(fs.readdirSync(dir),[]);
 });
+
+test("on Windows npm runs through cmd.exe, and a failure without output still says why", t => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-launcher-win-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  const calls = [];
+  const result = launcher.install({ env: { MAESTRO_OMP_DIR: path.join(dir, "omp") },
+    exec: (command, args) => { calls.push([command, args]); return { ok: false, stdout: "", stderr: "", error: { code: "EINVAL" } }; } });
+  assert.match(calls[0][0], /cmd\.exe$/i);
+  assert.deepEqual(calls[0][1].slice(0, 5), ["/d", "/s", "/c", "npm.cmd", "install"]);
+  assert.deepEqual([result.code, result.message], ["INSTALL_NPM_FAILED", "EINVAL"]);
+});

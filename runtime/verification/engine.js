@@ -83,7 +83,7 @@ function runCommand(command, options = {}) {
     let child;
     try {
       const env = safeEnvironment();
-      const launch = options.interactive ? sessionCommand(spawnCommand, spawnArgs, options.cwd, env)
+      const launch = options.interactive ? sessionCommand(spawnCommand, spawnArgs, options.cwd, env, options.dependencyRoot)
         : { command: spawnCommand, args: spawnArgs, env };
       child = spawn(launch.command, launch.args, { cwd: options.cwd, shell: false, detached: ownProcessGroup, windowsHide: true, env: launch.env });
     } catch (error) {
@@ -135,11 +135,11 @@ function runCommand(command, options = {}) {
 }
 
 class VerificationEngine {
-  async verify({ id, runId, commands, cwd, timeoutMs, signal, interactive = false, notApplicable = false, notApplicableReason = null }) {
+  async verify({ id, runId, commands, cwd, timeoutMs, signal, interactive = false, dependencyRoot, notApplicable = false, notApplicableReason = null }) {
     const checks = [];
     for (const entry of commands || []) {
       if (signal?.aborted && checks.length) break; // cancelled: the failed check stands, nothing else starts
-      const result = await runCommand(entry.command, { cwd, signal, interactive, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
+      const result = await runCommand(entry.command, { cwd, signal, interactive, dependencyRoot, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
       checks.push(createVerificationCheck({
         name: entry.name,
         command: sanitizeDiagnostic(entry.command, { maxChars: 2000 }),

@@ -133,15 +133,18 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
   };
 
   const MAX_OUTPUT = 512 * 1024;
-  const truncate = (store, text) => {
+  // The model lock of a session needs the whole event stream, from the first event to the result, and refuses a cut
+  // one. File reads alone go past the default limit in ordinary tasks.
+  const maxStdout = request.sessionStage ? 16 * 1024 * 1024 : MAX_OUTPUT;
+  const truncate = (store, text, max = MAX_OUTPUT) => {
     const next = store + text;
-    return next.length > MAX_OUTPUT ? next.slice(-MAX_OUTPUT) : next;
+    return next.length > max ? next.slice(-max) : next;
   };
 
   child.stdout.on("data", (chunk) => {
     const text = chunk.toString("utf8");
-    if (stdout.length + text.length > MAX_OUTPUT) stdoutTruncated = true;
-    stdout = truncate(stdout, text);
+    if (stdout.length + text.length > maxStdout) stdoutTruncated = true;
+    stdout = truncate(stdout, text, maxStdout);
     emit(request.onEvent, "provider.output", { providerId, stream: "stdout", chunk: text });
   });
   // Through Nexus, stderr starts with an identity-bearing banner that must never reach the RunStore.

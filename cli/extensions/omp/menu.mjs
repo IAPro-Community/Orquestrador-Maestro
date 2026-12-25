@@ -95,21 +95,28 @@ async function newProfile(ctx, catalog) {
 }
 
 // actions: { refresh, notify, review, setSessionAccount }
-export async function openMenu({ ctx, catalog, state, details, actions }) {
+export async function openMenu({ ctx, catalog, key, state, details, actions }) {
   const s = await state(ctx);
   if (s.settingsError) return actions.configure();
   const c = s.current;
   const choice = await ask(ctx, {
     title: "Maestro",
     lines: s.settings ? ["Orquestrar · só nesta conversa", ...settingLines(s.settings)] : ["Modelos: " + clean(c.planner) + " → " + clean(c.executor) + (c.reviewer ? " · revisor " + clean(c.reviewer) : ""), "Modo: " + MODES[s.active.mode]],
-    options: [...(s.pending ? [{ key: "pending", label: "Resultado pendente (" + s.pending.files.length + " arquivo(s))" }] : []),
+    options: [...(s.pending ? [{ key: "pending", label: s.pending.invalid ? "Registro pendente inválido" : "Resultado pendente (" + s.pending.files.length + " arquivo(s))" }] : []),
       ...(s.settings ? [{ key: "configure", label: "Modelos desta conversa" }, { key: "off", label: "Desativar orquestração" }]
         : [{ key: "models", label: "Modelos" }, { key: "account", label: "Conta" }, { key: "mode", label: "Modo" }]), { key: "undo", label: "Desfazer última alteração aplicada" },
       { key: "runs", label: "Tarefas anteriores" }, { key: "details", label: "Detalhes e diagnóstico" }]
   });
   if (choice === "configure") return actions.configure();
   if (choice === "off") return actions.disable();
-  if (choice === "pending") return actions.review();
+  if (choice === "pending" && s.pending.invalid) {
+    const yes = await ask(ctx, { title: "Retirar o registro pendente inválido?", lines: ["A cópia da tarefa foi removida ou alterada, então o resultado não pode ser aplicado.",
+      ...(s.pending.workspace ? ["Cópia registrada: " + clean(s.pending.workspace)] : []), "Só o registro sai do caminho. Nenhum arquivo ou branch é apagado."],
+      options: [{ key: "yes", label: "Retirar o registro" }, { key: "no", label: "Manter" }] });
+    if (yes !== "yes") return;
+    await catalog(["set-aside-pending", ...(s.settings ? [key || s.key] : [])], { cwd: ctx.cwd });
+    actions.notify("Registro retirado. Já é possível enviar novos pedidos.");
+  } else if (choice === "pending") return actions.review();
   if (choice === "models") {
     // Presets whose programs are all installed, plus the user's own profiles. Shipped examples stay out of the menu.
     const installed = (await catalog(["installed"], { cwd: ctx.cwd })).providers;
@@ -139,11 +146,12 @@ export async function openMenu({ ctx, catalog, state, details, actions }) {
     await catalog(["set", "-", mode], { cwd: ctx.cwd });
     actions.notify("Modo: " + MODES[mode]);
   } else if (choice === "undo") {
-    const last = (await catalog(["last-apply"], { cwd: ctx.cwd })).files;
+    const conversation = key || s.key;
+    const last = (await catalog(["last-apply", ...(conversation ? [conversation] : [])], { cwd: ctx.cwd })).files;
     const yes = await ask(ctx, { title: "Desfazer a última alteração aplicada?", lines: last.map(f => "  " + clean(f)),
       options: [{ key: "yes", label: "Desfazer" }, { key: "no", label: "Manter" }] });
     if (yes !== "yes") return;
-    const { files } = await catalog(["undo"], { cwd: ctx.cwd });
+    const { files } = await catalog(["undo", ...(conversation ? [conversation] : [])], { cwd: ctx.cwd });
     actions.notify("Desfeito: " + files.map(clean).join(", "));
   } else if (choice === "runs") {
     const { runs } = await catalog(["runs"], { cwd: ctx.cwd });

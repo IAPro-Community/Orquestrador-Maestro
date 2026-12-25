@@ -3,7 +3,7 @@
 const { capabilities } = require("../core");
 const { ProviderAdapter } = require("./provider-adapter");
 const { detectExecutable, startProcess } = require("./process-execution");
-const { jsonEvents } = require("./model-lock");
+const { jsonEvents, codexFailed } = require("./model-lock");
 const { observeFromSessionRecord, UUID } = require("./codex-session-record");
 const { codexHomeFor } = require("../accounts/nexus");
 
@@ -13,7 +13,7 @@ const CODEX_MODEL = /^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/;
 async function codexModelLock(model, result, { account, resolveHome = codexHomeFor, env = process.env, homedir = require("node:os").homedir() } = {}) {
   const events = jsonEvents(result.stdout);
   const threads = events.filter(event => event.type === "thread.started").map(event => event.thread_id);
-  const failed = events.some(event => event.type === "turn.failed" || event.type === "error");
+  const failed = codexFailed(events);
   const completed = events.filter(event => event.type === "turn.completed").length;
   const base = { requested: model, observed: [], source: "codex-session-record" };
   const verdict = code => Object.freeze({ ...base, verified: code === null, code });

@@ -37,7 +37,7 @@ function dataDir(env = process.env) {
   if (env.MAESTRO_OMP_DIR) return path.resolve(env.MAESTRO_OMP_DIR);
   // Under a Nexus account XDG_DATA_HOME belongs to that account: one install in the real home serves all of them.
   const base = (!env.MAESTRO_HOME && !env.NEXUS_REAL_HOME && env.XDG_DATA_HOME) || (process.platform === "win32" && env.LOCALAPPDATA) || path.join(maestroHome(env), ".local", "share");
-  return path.join(base, "maestro", "omp");
+  return path.resolve(base, "maestro", "omp");
 }
 
 function run(command, args, { env, timeout = 15000, cwd } = {}) {
@@ -141,15 +141,19 @@ function install({ env = process.env, exec = run, dryRun = false } = {}) {
   }
 }
 
+// Node refuses to start npm.cmd without a shell (EINVAL). cmd.exe receives only the fixed arguments of plan.steps.
+const npmCommand = args => process.platform === "win32"
+  ? [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm.cmd", ...args]] : ["npm", args];
+const failureText = result => result.stderr.trim().split("\n").slice(-3).join(" | ") || result.error?.code || "código de saída " + result.status;
+
 function installInto(dir, plan, exec) {
   if (!fs.existsSync(path.join(dir, "package.json"))) fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "maestro-omp-host", private: true }) + "\n");
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const first = exec(npm, plan.steps[0][1], { cwd: dir, timeout: 600000 });
+  const first = exec(...npmCommand(plan.steps[0][1]), { cwd: dir, timeout: 600000 });
   if (!first.ok) return { ok: false, code: "INSTALL_NPM_FAILED", message: first.error?.code === "ENOENT"
     ? "npm não encontrado. Instale o npm e repita maestro-cli install."
-    : first.stderr.trim().split("\n").slice(-3).join(" | ") };
+    : failureText(first) };
   const second = exec(process.execPath, [path.join(dir, "node_modules", "bun", "install.js")], { cwd: path.join(dir, "node_modules", "bun"), timeout: 600000 });
-  if (!second.ok) return { ok: false, code: "INSTALL_BUN_FAILED", message: second.stderr.trim().split("\n").slice(-3).join(" | ") };
+  if (!second.ok) return { ok: false, code: "INSTALL_BUN_FAILED", message: failureText(second) };
   fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ omp: compat.omp.tested, bun: compat.bun.install, installedAt: new Date().toISOString() }) + "\n");
   seedHost(path.join(dir, "agent"));
   return { ok: true };

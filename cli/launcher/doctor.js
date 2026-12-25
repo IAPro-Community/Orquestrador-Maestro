@@ -82,14 +82,14 @@ function doctor({ env = process.env, exec = launcher.run, cwd = process.cwd() } 
   const nexus = exec(nexusBin, ["version"]);
   if (nexus.ok) {
     const accounts = exec(nexusBin, ["accounts", "list", "--json"], { timeout: 30000 });
-    let count = null;
-    try { count = JSON.parse(accounts.stdout).length; } catch { /* unreadable */ }
+    let known = null, count = null;
+    try { known = JSON.parse(accounts.stdout); count = known.length; } catch { /* unreadable */ }
     add("nexus", "ok", "Nexus presente" + (count === null ? " (contas ilegíveis)" : " · " + count + " contas conhecidas"));
     // The active profile's own accounts: a missing login or exhausted quota is the commonest first-run failure.
-    let known = [];
-    try { known = JSON.parse(accounts.stdout); } catch { /* unreadable */ }
+    // If the listing itself is unreadable, do not report every configured account as missing.
     for (const [role, spec] of roles) {
       if (!spec.account || spec.account.endsWith(":balance")) continue;
+      if (known === null) break;
       const [provider, profile] = spec.account.split(":");
       const entry = known.find(item => item.provider_id === provider && item.profile_id === profile);
       if (!entry) add("account-" + role, "fail", "Conta do " + role + " (" + spec.account + ") não existe no Nexus", "Veja as contas com /maestro → Conta e ajuste o perfil.");

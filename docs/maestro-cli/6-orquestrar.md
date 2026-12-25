@@ -10,7 +10,7 @@
 4. Escolha **Ativar nesta conversa**. Ao enviar um pedido, confira a sugestão e as contas antes de confirmar. **Ajustar modelos só neste pedido** altera somente essa tentativa e seus replanejamentos. **Usar perfil atual** usa o perfil geral explicitamente para esse pedido.
 5. Reabra `/orquestrar` para alterar as escolhas ou **Desativar nesta conversa**. O modo anterior volta. A desativação limpa a seleção, preserva o trabalho pendente e permite revê-lo ao reativar na mesma conversa.
 
-Uma conversa de cadastro pode usar um planejador fixo e revisão obrigatória. Em paralelo, outra conversa pode continuar no Automático com o perfil habitual. O Maestro separa as preferências, os últimos pedidos e o resultado pendente do modo Orquestrar. Os arquivos do projeto, a lista de execuções e a ação de desfazer a última aplicação continuam compartilhados. O projeto aceita uma execução por vez.
+Uma conversa de cadastro pode usar um planejador fixo e revisão obrigatória. Em paralelo, outra conversa pode continuar no Automático com o perfil habitual. O Maestro separa as preferências, os últimos pedidos, o resultado pendente e a ação de desfazer de cada conversa. Os arquivos do projeto e a lista de execuções continuam compartilhados. O projeto aceita uma execução por vez.
 
 ## Terminal sem OMP
 

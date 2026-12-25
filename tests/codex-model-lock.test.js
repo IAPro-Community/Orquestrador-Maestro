@@ -44,6 +44,17 @@ test("missing/foreign/mis-bound records and bad stdout are unverified, errors ar
   assert.equal((await lock("gpt-6-luna", codexHome(t), stdout(THREAD, [{ type: "turn.failed", error: {} }]))).code, "PROVIDER_REPORTED_ERROR");
   assert.equal((await lock("gpt-6-luna", codexHome(t, { models: [] }))).code, "MODEL_LOCK_UNVERIFIED");
 });
+test("a retry notice before the completed turn is not a failure; an error after it or a failed turn is", async t => {
+  const { planningOutput } = require("../runtime/planner/intent-refiner");
+  const notice = JSON.stringify({ type: "error", message: "Reconnecting... 1/5" }) + "\n";
+  const plans = out => { try { return planningOutput({ stdout: out, exitCode: 0 }); } catch (error) { return error.code; } };
+  assert.equal((await lock("gpt-6-luna", codexHome(t), notice + stdout())).verified, true);
+  assert.equal(plans(notice + stdout()), "ok");
+  for (const out of [stdout() + "\n" + notice, notice, notice + stdout(THREAD, [{ type: "turn.failed", error: {} }])]) {
+    assert.equal((await lock("gpt-6-luna", codexHome(t), out)).code, "PROVIDER_REPORTED_ERROR");
+    assert.equal(plans(out), "PROVIDER_REPORTED_ERROR");
+  }
+});
 test("reader opens only the run's rollout: never auth.json, config or siblings", async t => {
   const home = fs.realpathSync(codexHome(t));
   const opened = [];

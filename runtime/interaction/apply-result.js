@@ -60,7 +60,7 @@ function applyChange({ workspacePath, projectPath, origin, conversationKey, expe
   const record = undoFile(projectPath);
   let next;
   try {
-    next = stageRecord(record, { conversationKey, ref: projectRef(projectPath), appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") });
+    next = stageRecord(record, { conversationKey: conversationKey || "legacy", ref: projectRef(projectPath), appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") });
   } catch { /* only undo becomes unavailable */ }
   try { git(projectPath, ["apply", "--whitespace=nowarn", "-"], patch); }
   catch (error) { if (next) fs.rmSync(next, { force: true }); throw error; }
@@ -73,7 +73,7 @@ function applyChange({ workspacePath, projectPath, origin, conversationKey, expe
 function undoLastApply(projectPath, conversationKey) {
   let last;
   try { last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8")); } catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
-  if (conversationKey && conversationKey !== last.conversationKey) throw blocked("UNDO_CONFLICT", "A última aplicação é de outra conversa.");
+  if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw blocked("UNDO_CONFLICT", "A última aplicação é de outra conversa.");
   if (last.ref && last.ref !== projectRef(projectPath)) throw blocked("UNDO_CONFLICT", "A branch ou o commit mudou desde a aplicação.");
   const patch = Buffer.from(last.patch, last.encoding === "base64" ? "base64" : "utf8");
   try { git(projectPath, ["apply", "-R", "--check", "--whitespace=nowarn", "-"], patch); }
@@ -87,7 +87,7 @@ function undoLastApply(projectPath, conversationKey) {
 function lastApplied(projectPath, conversationKey) {
   try {
     const last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8"));
-    if (conversationKey && conversationKey !== last.conversationKey) throw Error();
+    if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw Error();
     return last.files;
   }
   catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }

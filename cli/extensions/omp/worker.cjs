@@ -24,12 +24,17 @@ async function main() {
   const input = readline.createInterface({ input: process.stdin, terminal: false });
   const controller = new AbortController();
   // At most one question is open at a time; each accepts only its own answer.
-  let waiting = null, started = false, startResolve;
+  const CANCELLED = Object.freeze({ cancelled: true });
+  let waiting = null, started = false, startResolve, stopping = false;
   const startPromise = new Promise(resolve => { startResolve = resolve; });
-  const stop = () => { controller.abort(); startResolve(null); const w = waiting; waiting = null; w?.resolve(w.fallback); };
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    controller.abort(); startResolve(null); const w = waiting; waiting = null; w?.resolve(CANCELLED);
+  };
   const emit = (type, data = {}) => process.stdout.write(JSON.stringify({ type, ...data }) + "\n");
   const question = (frame, data, reply, valid, fallback) => new Promise(resolve => {
-    if (controller.signal.aborted) return resolve(fallback);
+    if (controller.signal.aborted) return resolve(CANCELLED);
     waiting = { reply, valid, resolve, fallback };
     emit(frame, data);
   });
@@ -78,7 +83,8 @@ async function main() {
     orchestrating = mode === "orchestrate";
     // Only use the exact roles displayed at confirmation. Never re-resolve them from disk or change accounts.
     const profile = orchestrating ? loadProfileV2(start.orchestrationProfile || {})
-      : withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {}, active.accounts || {});
+      : withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {},
+        { ...(active.accounts || {}), ...(start.settings?.accounts || {}) });
     const app = await createRuntimeApplication(projectPath);
     const tracker = createActivityTracker(text => emit("activity", { text }));
     unsubscribe = app.subscribe(event => {
@@ -92,15 +98,20 @@ async function main() {
       ...(pending ? { base: "previous", previous: pending, repair: pending.repair || "" } : { base: "project" }),
       context: history.recall(projectPath),
       signal: controller.signal, limits: start.limits, autoContinue: !orchestrating && start.autoContinue === true,
-      askClarification: async text => (await question("clarification-required", { question: text }, "clarification", value => typeof value === "string", "")) || null,
+      askClarification: async text => {
+        const reply = await question("clarification-required", { question: text }, "clarification", value => typeof value === "string", "");
+        return reply === CANCELLED ? CANCELLED : (reply || null);
+      },
       onStrategy: pick => { level = pick.level; emit("strategy", { mode: pick.mode, strategy: pick.strategy, level: pick.level }); },
       approvePlan: (plan, commands) => {
         const view = { objective: plan.objective, failureEvidence: plan.failureEvidence, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
           acceptanceCriteria: plan.acceptanceCriteria, steps: (plan.steps || []).length > 1 ? plan.steps.map(step => step.objective) : [] };
         if (!orchestrating && !needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
-        return question("approval-required", { plan: view, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), checks: commands.map(c => c.command) }, "approval", bool, false);
+        return question("approval-required", { plan: view, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), checks: commands.map(c => c.command) }, "approval", bool, false)
+          .then(value => value === CANCELLED ? false : value);
       },
-      approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure, callsRemaining: info.callsRemaining, diagnostic: info.diagnostic }, "continue", bool, false),
+      approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure, callsRemaining: info.callsRemaining, diagnostic: info.diagnostic }, "continue", bool, false)
+        .then(value => value === CANCELLED ? false : value),
       onStage: (stage, data) => {
         if (stage === "workspace") { tracker.workspace(data.workspace); emit("workspace", { path: data.workspace }); }
         if (stage === "answer") emit("answer", { text: data.answer.slice(0, 20000) });
@@ -154,7 +165,7 @@ async function main() {
       emit("review-blocked", { findings: last.review.findings, patch: diff.slice(0, 250000), truncated: diff.length > 250000 });
     }
     try {
-      const repair = code === "VERIFICATION_FAILED" && last.implement?.verification?.status === "failed" ? failureTail(last) : "";
+      const repair = ["VERIFICATION_FAILED", "VERIFICATION_DEPENDENCIES_MISSING"].includes(code) && last.implement?.verification?.status === "failed" ? failureTail(last) : "";
       if (task) history.remember(projectPath, { task, files: last.planArtifact?.files, outcome: "failed" });
       if (!orchestrating && repair && !controller.signal.aborted) {
         // The edit exists and only the tests disagree: let the user see it, fix it or drop it.

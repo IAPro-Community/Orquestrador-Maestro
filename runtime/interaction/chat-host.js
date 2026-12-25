@@ -9,6 +9,8 @@ const { stripVTControlCharacters } = require("node:util");
 const { wrapWithAccount } = require("../accounts/nexus");
 const { detectExecutable } = require("../providers/process-execution");
 const { toolMajor, MODEL, QUALIFIED_MODEL } = require("../providers/model-lock");
+const { dependencyMounts, hideDockerHome } = require("../verification/session-command");
+const { mountLogin } = require("./chat-login");
 const { fault } = require("./chat-workspace");
 
 const hosts = ["codex", "claude", "opencode"];
@@ -45,7 +47,7 @@ function environment(check) {
   return env;
 }
 
-function sandbox(loc, spec, { check = false, capture = false } = {}) {
+function sandbox(loc, spec, { check = false, capture = false, login = null } = {}) {
   if (process.platform !== "linux") return { ok:false, unavailable:true };
   const home = fs.realpathSync(os.homedir());
   const owner = fs.realpathSync(process.env.NEXUS_REAL_HOME || home);
@@ -55,10 +57,13 @@ function sandbox(loc, spec, { check = false, capture = false } = {}) {
     "--proc", "/proc", "--dev", "/dev", "--ro-bind-try", "/dev/shm", "/dev/shm", "--tmpfs", "/tmp"];
   // Overlay clients' homes so they can use their normal login without changing
   // preferences on the host. Project checks receive an empty home and no network.
-  if (check) args.push("--unshare-net", "--dir", "/tmp/home", "--setenv", "HOME", "/tmp/home", "--setenv", "CI", "true");
+  // Read-only mounts and a private network do not stop connections to host sockets (session bus, Docker), so
+  // their folders are hidden. A new session also takes away the user's terminal, where a script could type commands.
+  if (check) args.push("--new-session", "--tmpfs", "/run", ...hideDockerHome(), "--unshare-net", "--dir", "/tmp/home", "--setenv", "HOME", "/tmp/home", "--setenv", "CI", "true");
   else for (const root of roots) args.push("--overlay-src", root, "--tmp-overlay", root);
+  if (login && !check) args.push(...mountLogin(loc, login));
   args.push("--tmpfs", loc.project, "--remount-ro", loc.project, "--tmpfs", loc.dir);
-  if (check) args.push("--overlay-src", loc.tree, "--tmp-overlay", loc.tree);
+  if (check) args.push("--overlay-src", loc.tree, "--tmp-overlay", loc.tree, ...dependencyMounts(loc.project, loc.tree, { writable: true }));
   else args.push("--bind", loc.tree, loc.tree);
   const git = path.join(loc.tree, ".git");
   args.push("--ro-bind", git, git, "--chdir", loc.tree, "--setenv", "TMPDIR", "/tmp",

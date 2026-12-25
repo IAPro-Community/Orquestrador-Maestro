@@ -35,6 +35,18 @@
   - passa a ler o estado pelo ambiente recebido.
 - A sessão clássica usa o perfil ativo (`--profile`) e não fala mais em "Neon"/"DeepSeek" fixos.
 - Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
+- Correções da revisão do candidato:
+  - as verificações do `chat` não alcançam mais sockets do sistema (`/run`) nem o terminal do usuário;
+  - no Linux com bubblewrap, as verificações usam o `node_modules` do projeto sem alterá-lo; programa ausente aparece como `VERIFICATION_DEPENDENCIES_MISSING`, separado de teste que falhou;
+  - sessões longas não são mais descartadas por excesso de saída, nem execuções do Codex que se reconectaram e terminaram;
+  - `src/latest.js`, `src/tools/` e nomes parecidos deixam de ser tratados como teste ou verificador;
+  - duas sessões não assumem mais a mesma trava abandonada;
+  - atualizar a partir de `~/.orquestrador-maestro` preserva resultados pendentes e cópias do `chat`;
+  - pedidos como "corrija sem quebrar a API e adicione testes" autorizam os testes; proibir a edição de testes continua valendo;
+  - com `independentReview` ativo, sessões interativas usam o próprio revisor em mudanças de alto risco, em vez de bloquear sempre;
+  - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta;
+  - um registro pendente cuja cópia foi removida pode ser retirado em `/maestro` ou com `orchestrate --review`, sem apagar arquivos;
+  - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
 
 ### Correções e execução durável já preparadas para a linha 1.5.0

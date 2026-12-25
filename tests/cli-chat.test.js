@@ -116,6 +116,21 @@ test("native sandbox hides checkout, protects Git and user settings, and discard
   assert.equal(fs.existsSync(path.join(home,"ephemeral")),false);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"local\n");
   assert.equal(verifyCopy(loc,record).verified,true);
+  // A check sees installed packages, but no host socket directory and no terminal to type into.
+  fs.mkdirSync(path.join(root,"node_modules/dep"),{recursive:true});
+  fs.writeFileSync(path.join(root,"node_modules/dep/index.js"),"module.exports='installed'");
+  fs.mkdirSync(path.join(home,".docker/desktop"),{recursive:true});
+  const check = sandbox(loc,{executable:process.execPath,args:["-e",[
+    "const fs=require('node:fs'), assert=require('node:assert/strict')",
+    "assert.deepEqual(fs.readdirSync('/run'),[])",
+    "assert.deepEqual(fs.readdirSync("+JSON.stringify(path.join(home,".docker"))+"),[])",
+    "assert.throws(()=>fs.openSync('/dev/tty','r+'))",
+    "assert.equal(require(process.cwd()+'/node_modules/dep'),'installed')",
+    "fs.writeFileSync('node_modules/dep/index.js','changed')"
+  ].join(";")]},{check:true});
+  assert.equal(check.ok,true,check.diagnostic);
+  assert.equal(fs.readFileSync(path.join(root,"node_modules/dep/index.js"),"utf8"),"module.exports='installed'");
+  assert.equal(fs.existsSync(path.join(loc.tree,"node_modules")),false);
   assert.equal(fs.readFileSync(path.join(loc.tree,"a.js"),"utf8"),"candidate");
 });
 

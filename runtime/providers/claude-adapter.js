@@ -25,7 +25,9 @@ class ClaudeAdapter extends ProviderAdapter {
   observeModelLock(model, result) { return checkModelLock(this.id, model, result.stdout, result.stdoutTruncated); }
 
   async execute(request) {
-    const args = [...this.commandPrefixArgs, "--print", "--output-format", "stream-json", "--include-partial-messages", "--verbose"];
+    const args = [...this.commandPrefixArgs, "--print", "--output-format", "stream-json",
+      // Sessions read whole messages only; token deltas would just multiply the output that has to be kept.
+      ...(request.sessionStage ? [] : ["--include-partial-messages"]), "--verbose"];
     if (request.model && request.model !== "default") args.push("--model", request.model);
     if (request.permissionMode) args.push("--permission-mode", request.permissionMode);
     if (request.sessionStage) args.push(...sessionPolicyArgs(request));
