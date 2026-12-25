@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {slugFor} from '../scripts/doc-routing.mjs';
+
+test('document route normalization strips section numbers and preserves date prefixes', () => {
+  assert.equal(slugFor('docs/maestro-cli/6-orquestrar.md'), 'maestro-cli/orquestrar');
+  assert.equal(slugFor('docs/evidence/2026-11-18-durable-run-phase1.md'), 'evidence/2026-11-18-durable-run-phase1');
+});
 
 test('every indexed document has a distinct page in the static build', () => {
   const site = fileURLToPath(new URL('../', import.meta.url));
   const {documents} = JSON.parse(fs.readFileSync(path.join(site, 'src/generated/docs.json'), 'utf8'));
   const pages = documents.filter(doc => doc.siteRoute);
   assert.ok(pages.length > 0);
-  assert.equal(
-    documents.find(doc => doc.sourcePath === 'docs/evidence/2026-11-18-durable-run-phase1.md')?.siteRoute,
-    '/docs/evidence/2026-11-18-durable-run-phase1/',
-  );
   const routes = new Map();
   const missing = [];
   for (const {sourcePath, siteRoute} of pages) {
