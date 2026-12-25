@@ -12,7 +12,7 @@ const tmp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-la
 const makeIsolated = (dir, { marker = true } = {}) => {
   fs.mkdirSync(path.join(dir, "node_modules/.bin"), { recursive: true });
   fs.mkdirSync(path.join(dir, "node_modules/@oh-my-pi/pi-coding-agent/src"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "node_modules/.bin/bun"), "");
+  fs.writeFileSync(path.join(dir, "node_modules/.bin", process.platform === "win32" ? "bun.exe" : "bun"), "");
   fs.writeFileSync(path.join(dir, "node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"), "");
   if (marker) fs.writeFileSync(path.join(dir, launcher.MARKER), JSON.stringify({
     omp: launcher.compat.omp.tested, bun: launcher.compat.bun.install, installedAt: new Date().toISOString()

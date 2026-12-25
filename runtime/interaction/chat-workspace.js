@@ -17,7 +17,25 @@ const { isTestPath } = require("../verification/input-integrity");
 const fault = (code, message) => Object.assign(new Error(message), { code });
 const invalid = () => fault("CHAT_INVALID", "Não foi possível validar a cópia desta conversa. Nada foi removido.");
 const digest = text => createHash("sha256").update(text).digest("hex");
-const inside = (dir, file) => dir === file || file.startsWith(dir + path.sep);
+const inside = (dir, file) => {
+  const relative = path.relative(dir, file);
+  return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+};
+
+function hasNoSymlinkComponents(target) {
+  const absolute = path.resolve(target);
+  const root = path.parse(absolute).root;
+  let current = root;
+  const parts = absolute.slice(root.length).split(path.sep).filter(Boolean);
+  try {
+    for (const part of parts) {
+      current = path.join(current, part);
+      const stat = fs.lstatSync(current);
+      if (stat.isSymbolicLink()) return false;
+    }
+    return true;
+  } catch { return false; }
+}
 
 function locate(projectPath, name = "default", home = resolveMaestroRoot()) {
   const project = fs.realpathSync(projectPath);
@@ -39,21 +57,27 @@ function regular(root, file) {
   const from = path.resolve(root, file);
   if (!inside(root, from) || from === root) return false;
   const stat = fs.lstatSync(from, { throwIfNoEntry: false });
-  return Boolean(stat?.isFile() && fs.realpathSync(from) === from);
+  return Boolean(stat?.isFile() && hasNoSymlinkComponents(from));
 }
 
 function openCopy(loc) {
   if (!fs.lstatSync(loc.dir, { throwIfNoEntry: false })) return null;
   try {
-    if (fs.realpathSync(loc.dir) !== loc.dir || fs.realpathSync(loc.tree) !== loc.tree ||
-        !regular(loc.dir, "session.json") || fs.realpathSync(path.join(loc.tree, ".git")) !== path.join(loc.tree, ".git")) throw invalid();
+    const gitDir = path.join(loc.tree, ".git");
+    const dirStat = fs.lstatSync(loc.dir, { throwIfNoEntry: false });
+    const treeStat = fs.lstatSync(loc.tree, { throwIfNoEntry: false });
+    const gitStat = fs.lstatSync(gitDir, { throwIfNoEntry: false });
+    if (!dirStat?.isDirectory() || dirStat.isSymbolicLink() || !hasNoSymlinkComponents(loc.dir) ||
+        !treeStat?.isDirectory() || treeStat.isSymbolicLink() || !hasNoSymlinkComponents(loc.tree) ||
+        !regular(loc.dir, "session.json") || !gitStat?.isDirectory() || gitStat.isSymbolicLink() ||
+        !sameRealPath(git(loc.tree, "rev-parse", "--show-toplevel").trim(), loc.tree)) throw invalid();
     const record = JSON.parse(fs.readFileSync(loc.file, "utf8"));
     if (record.key !== loc.key || record.version !== 1 || typeof record.allowTests !== "boolean" ||
         !Number.isSafeInteger(record.omitted) || record.omitted < 0 || !/^[a-f0-9-]{36}$/.test(record.id) ||
         typeof record.ref !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64}):/.test(record.ref) ||
-        !fs.lstatSync(path.join(loc.tree,".git")).isDirectory() ||
+        !fs.lstatSync(gitDir).isDirectory() ||
         !Array.isArray(record.checks) || record.base !== headOf(loc.tree) ||
-        fs.realpathSync(git(loc.tree, "rev-parse", "--show-toplevel").trim()) !== loc.tree) throw invalid();
+        !sameRealPath(git(loc.tree, "rev-parse", "--show-toplevel").trim(), loc.tree)) throw invalid();
     return record;
   } catch { throw invalid(); }
 }

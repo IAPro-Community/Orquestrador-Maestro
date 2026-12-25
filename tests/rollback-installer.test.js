@@ -17,7 +17,7 @@ function installed(t) {
   fs.mkdirSync(home); fs.mkdirSync(project);
   const env = { ...process.env, HOME: home, USERPROFILE: home,
     ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE: "1", ORQUESTRADOR_MAESTRO_SKIP_DESKTOP_PLUGIN: "1", ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" };
-  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: project, env, input: "", encoding: "utf8", timeout: 300000 });
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args, "--home-path", home], { cwd: project, env, input: "", encoding: "utf8", timeout: 300000 });
   for (const args of [["install"], ["update", "--non-interactive"]]) {
     const done = run(...args);
     assert.equal(done.status, 0, args.join(" ") + ": " + done.stdout.slice(-2000) + done.stderr.slice(-2000));

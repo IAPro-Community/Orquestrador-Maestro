@@ -131,7 +131,9 @@ test("non-interactive uninstall includes the last profile and preserves customiz
   fs.copyFileSync(path.join(root, "tool-profiles/windsurf/hooks.md"), managed);
   const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "uninstall",
     "--only", "tool-profiles", "--home-path", home, "--non-interactive"], {
-    encoding: "utf8", cwd: home, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home }
+    encoding: "utf8", cwd: home, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home,
+      // Windows hosted runners are elevated; this override is limited to the disposable test home.
+      ...(process.platform === "win32" ? { ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } : {}) }
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(managed), false, "remove the previously installed last profile");
@@ -151,7 +153,9 @@ test("fresh install retains personal editor settings and TOML while adding skill
   fs.writeFileSync(kimi, 'model = "previous"\n[preferences]\na = true\n');
   const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "install", "--all-targets", "--non-interactive",
     "--only", "antigravity,grok,kimi", "--skip-skill-sync", "--skip-desktop-plugin", "--home-path", home], {
-    encoding: "utf8", cwd: home, timeout: 170000, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home }
+    encoding: "utf8", cwd: home, timeout: 170000, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home,
+      // Keep the production elevation guard active; permit only this isolated fixture.
+      ...(process.platform === "win32" ? { ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } : {}) }
   });
   assert.equal(result.status, 0, result.stderr);
   const after = JSON.parse(fs.readFileSync(editor, "utf8"));
@@ -211,7 +215,9 @@ test("uninstall retires only a fully backed-up skill index and keeps customized 
     fs.writeFileSync(path.join(mirror, STATE_FILE), original);
     const result = spawnSync(process.execPath, [path.resolve(__dirname, "../bin/orquestrador-maestro.js"), "uninstall",
       "--only", "agents", "--non-interactive", "--home-path", home], {
-      encoding: "utf8", cwd: home, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home }
+      encoding: "utf8", cwd: home, env: { ...process.env, HOME: home, MAESTRO_HOME: home, USERPROFILE: home,
+        // This subprocess touches only the temporary home created above.
+        ...(process.platform === "win32" ? { ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } : {}) }
     });
     assert.equal(result.status, 0, result.stderr);
     if (scenario === "managed") {
