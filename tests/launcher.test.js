@@ -14,7 +14,9 @@ const makeIsolated = (dir, { marker = true } = {}) => {
   fs.mkdirSync(path.join(dir, "node_modules/@oh-my-pi/pi-coding-agent/src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "node_modules/.bin/bun"), "");
   fs.writeFileSync(path.join(dir, "node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"), "");
-  if (marker) fs.writeFileSync(path.join(dir, launcher.MARKER), "{}");
+  if (marker) fs.writeFileSync(path.join(dir, launcher.MARKER), JSON.stringify({
+    omp: launcher.compat.omp.tested, bun: launcher.compat.bun.install, installedAt: new Date().toISOString()
+  }));
 };
 // exec stub keyed by "<binary basename> <args without cli.ts>"
 const fakeExec = table => (command, args) => {
@@ -115,6 +117,30 @@ test("bin/maestro-cli.js: help, doctor --json and a dry-run install work without
   assert.equal(spawnSync(process.execPath, [path.resolve(__dirname, "../bin/orquestrador-maestro.js"), "--help"], { env, encoding: "utf8" }).status, 0);
 });
 
+test("maestro-cli help for install, update and uninstall never performs the action", t => {
+  const dir = tmp(t);
+  const iso = path.join(dir, "iso");
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, MAESTRO_HOME: dir, MAESTRO_OMP_DIR: iso, NEXUS_REAL_HOME: "", PATH: "" };
+  const bin = path.resolve(__dirname, "../bin/maestro-cli.js");
+
+  for (const command of ["install", "update"]) {
+    for (const flag of ["--help", "-h"]) {
+      const result = spawnSync(process.execPath, [bin, command, flag], { env, encoding: "utf8", timeout: 15000 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /maestro-cli — ambiente de desenvolvimento/);
+      assert.equal(fs.existsSync(iso), false, `${command} ${flag} must not create the isolated runtime`);
+    }
+  }
+
+  makeIsolated(iso);
+  for (const flag of ["--help", "-h"]) {
+    const result = spawnSync(process.execPath, [bin, "uninstall", flag], { env, encoding: "utf8", timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /maestro-cli — ambiente de desenvolvimento/);
+    assert.equal(fs.existsSync(path.join(iso, launcher.MARKER)), true, `uninstall ${flag} must preserve the isolated runtime`);
+  }
+});
+
 test("without a compatible OMP the launcher falls back to the classic session", async t => {
   const calls = [];
   const fake = (command, args, options) => { calls.push({ command, args, stdio: options.stdio }); const { EventEmitter } = require("node:events"); const child = new EventEmitter(); setImmediate(() => child.emit("close", 0)); return child; };
@@ -169,4 +195,25 @@ test("host settings are added once and the user's own startup section is kept", 
   launcher.seedHost(dir);
   assert.equal(fs.readFileSync(file, "utf8"), edited, "the user's own look is kept");
   assert.equal(fs.readFileSync(keys, "utf8"), "app.thinking.cycle: ctrl+t\n");
+});
+
+test("maestro-cli orchestrate is available without OMP and bypasses the installer", t => {
+  const home = tmp(t);
+  const result = spawnSync(process.execPath, [path.resolve(__dirname, "../bin/maestro-cli.js"), "orchestrate", "--help"],
+    { encoding: "utf8", env: { HOME: home, PATH: "" }, timeout: 15000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /--discover/);
+  assert.match(result.stdout, /--review/);
+  assert.equal(result.stderr, "");
+});
+
+test("maestro-cli reports the package version without starting OMP, installing or opening the classic session", t => {
+  const dir = tmp(t);
+  const tool = path.resolve(__dirname,"../bin/maestro-cli.js");
+  const child = spawnSync(process.execPath,[tool,"--version"],{cwd:dir,timeout:15000,
+    env:{HOME:dir,USERPROFILE:dir,MAESTRO_HOME:dir,MAESTRO_OMP_DIR:dir,PATH:dir},encoding:"utf8"});
+  assert.equal(child.status,0);
+  assert.equal(child.stdout.trim(),require("../package.json").version);
+  assert.equal(child.stderr,"");
+  assert.deepEqual(fs.readdirSync(dir),[]);
 });

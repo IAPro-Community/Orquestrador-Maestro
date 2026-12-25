@@ -33,17 +33,19 @@ class ClaudeAdapter extends ProviderAdapter {
   }
 }
 
-// Interactive sessions: tool permissions are decided before any action. Headless Claude Code denies every
-// tool that is not allowed, so a path-scoped Edit/Write allow-list is a pre-dispatch fence (the post-run
-// diff check in session-scope stays as the second layer). "=" form keeps the trailing prompt positional.
+// --allowedTools alone inherits broader rules and additional directories from Claude settings.
+// Restrict file access to the working directory, disable customizations and expose only the tools
+// needed by this stage. Older CLIs must fail on unsupported flags, never retry without isolation.
 const SAFE_PATH = /^[A-Za-z0-9._@+\-]+(?:\/[A-Za-z0-9._@+\-]+)*$/;
 const DENIED_TOOLS = ["Bash", "Task", "WebFetch", "WebSearch", "NotebookEdit"];
 function sessionPolicyArgs(request) {
   const readOnly = ["Read", "Glob", "Grep"];
+  const tools = request.sessionStage === "implement" ? [...readOnly, "Edit", "Write"] : readOnly;
+  const isolated = ["--restricted", "--safe-mode", "--strict-mcp-config", "--tools=" + tools.join(",")];
   const turns = Number.isInteger(request.maxTurns) && request.maxTurns > 0 ? request.maxTurns
     : request.sessionStage === "implement" ? 24 : 8;
   if (request.sessionStage === "plan" || request.sessionStage === "review") {
-    return ["--permission-mode", "default", "--allowedTools=" + readOnly.join(","),
+    return [...isolated, "--permission-mode", "default", "--allowedTools=" + readOnly.join(","),
       "--disallowedTools=" + [...DENIED_TOOLS, "Edit", "Write"].join(","), "--max-turns", String(turns)];
   }
   if (request.sessionStage === "implement") {
@@ -51,7 +53,7 @@ function sessionPolicyArgs(request) {
     if (!paths.length || !paths.every(file => typeof file === "string" && SAFE_PATH.test(file) && !file.includes("..") && !file.startsWith("/"))) {
       throw Object.assign(new Error("Caminhos permitidos inválidos para o Claude Code."), { code: "CLAUDE_SCOPE_UNSAFE" });
     }
-    return ["--permission-mode", "default",
+    return [...isolated, "--permission-mode", "default",
       "--allowedTools=" + [...readOnly, ...paths.flatMap(file => ["Edit(" + file + ")", "Write(" + file + ")"])].join(","),
       "--disallowedTools=" + DENIED_TOOLS.join(","), "--max-turns", String(turns)];
   }

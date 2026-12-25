@@ -50,7 +50,7 @@ export function wrap(line, width) {
 }
 
 // options: [{ key, label }]; the option with key "view" opens the body instead of closing. Resolves with a key or undefined (Esc).
-export async function ask(ctx, { title, lines = [], options, body = [], start = 0, escape = "fecha" }) {
+export async function ask(ctx, { title, lines = [], options, body = [], start = 0, scrollMenu = false, escape = scrollMenu ? "volta" : "fecha" }) {
   if (typeof ctx.ui.custom !== "function") {
     for (;;) {
       const label = await ctx.ui.select([title, ...lines].map(clean).join("\n"), options.map(option => option.label));
@@ -61,13 +61,18 @@ export async function ask(ctx, { title, lines = [], options, body = [], start = 
   }
   return ctx.ui.custom((ui, _theme, _keys, done) => {
     let cursor = start, viewing = false, top = 0, columns = 80;
+    let menuTop = 0, menuLimit = 0, menuHeight = 1, followCursor = true;
+    const visibleChoices = new Set();
     const rows = () => ui.size?.().rows ?? 24;
-    const height = () => Math.max(5, rows() - 6);
+    const heading = () => wrap(clean(title), columns - 2).slice(0, Math.max(1, rows() - 7));
+    const capacity = keys => Math.max(1, rows() - heading().length - 2 - wrap(keys, columns - 2).length);
+    const scrollKeys = (at, total) => "↑↓ rola · PgUp/PgDn página · Esc volta   " + at + "/" + total;
+    const height = total => capacity(scrollKeys(total, total));
     const bodyRows = () => body.flatMap(line => wrap(line, columns - 2));
     // The host centres a short screen over a blank one: fill it, with the heading on top and the keys right below the content.
     const page = (content, keys) => {
       const rule = paint.dim("─".repeat(columns));
-      const screen = [" " + paint.bold(clean(title)), rule, ...content.map(line => " " + line), rule, ...wrap(keys, columns - 2).map(line => " " + paint.dim(line))];
+      const screen = [...heading().map(line => " " + paint.bold(line)), rule, ...content.map(line => " " + line), rule, ...wrap(keys, columns - 2).map(line => " " + paint.dim(line))];
       return [...screen, ...Array(Math.max(0, rows() - screen.length)).fill("")];
     };
     return {
@@ -75,21 +80,47 @@ export async function ask(ctx, { title, lines = [], options, body = [], start = 
         columns = Math.max(20, Number(width) || 80);
         if (viewing) {
           const all = bodyRows();
-          top = Math.max(0, Math.min(top, all.length - height()));
-          const shown = all.slice(top, top + height());
-          return page(shown, "↑↓ rola · PgUp/PgDn página · Esc volta   " + (top + shown.length) + "/" + all.length);
+          const count = height(all.length);
+          top = Math.max(0, Math.min(top, all.length - count));
+          const shown = all.slice(top, top + count);
+          return page(shown, scrollKeys(top + shown.length, all.length));
         }
         const text = lines.flatMap(line => clean(line).split("\n")).flatMap(line => wrap(line, columns - 2));
-        return page([...text, ...(text.length ? [""] : []), ...options.map((option, index) => index === cursor ? paint.cyan("❯ " + option.label) : "  " + option.label)],
-          "↑↓ escolhe · Enter confirma · Esc " + escape);
+        // Approval and result dialogs can overflow too, especially after a resize.
+        const content = text.length ? [...text, ""] : [];
+        const spans = [];
+        for (const [i, option] of options.entries()) {
+          const pieces = wrap(clean(option.label), columns - 4);
+          spans.push({ from: content.length, to: content.length + pieces.length });
+          content.push(...pieces.map((p, j) => i === cursor ? paint.cyan((j ? "  " : "❯ ") + p) : "  " + p));
+        }
+        const caption = "↑↓ escolhe · Enter confirma · Esc " + escape;
+        const keys = content.length > capacity(caption) ? caption + " · PgUp/PgDn rola" : caption;
+        menuHeight = capacity(keys);
+        menuLimit = Math.max(0, content.length - menuHeight);
+        if (followCursor) menuTop = Math.min(spans[cursor].from, Math.max(menuTop, spans[cursor].to - menuHeight));
+        menuTop = Math.max(0, Math.min(menuTop, menuLimit));
+        visibleChoices.clear();
+        spans.forEach(({ from, to }, i) => { if (from >= menuTop && to <= menuTop + menuHeight) visibleChoices.add(i); });
+        return page(content.slice(menuTop, menuTop + menuHeight), keys);
       },
       handleInput(data) {
         const key = parseKey(data);
         if (!key) return;
+        if (!viewing) {
+          followCursor = key !== "pageup" && key !== "pagedown";
+          if (key === "enter" && !visibleChoices.has(cursor)) return ui.requestRender();
+          if (!followCursor) {
+            menuTop = Math.max(0, Math.min(menuLimit, menuTop + (key === "pageup" ? -1 : 1) * menuHeight));
+            return ui.requestRender();
+          }
+        }
         if (viewing) {
-          const last = Math.max(0, bodyRows().length - height());
+          const total = bodyRows().length;
+          const count = height(total);
+          const last = Math.max(0, total - count);
           if (key === "escape" || key === "q") viewing = false;
-          else top = Math.max(0, Math.min(last, key === "up" ? top - 1 : key === "down" ? top + 1 : key === "pageup" ? top - height() : key === "pagedown" || key === " " ? top + height() : key === "home" ? 0 : key === "end" ? last : top));
+          else top = Math.max(0, Math.min(last, key === "up" ? top - 1 : key === "down" ? top + 1 : key === "pageup" ? top - count : key === "pagedown" || key === " " ? top + count : key === "home" ? 0 : key === "end" ? last : top));
         } else if (key === "escape") return done(undefined);
         else if (key === "up") cursor = (cursor + options.length - 1) % options.length;
         else if (key === "down") cursor = (cursor + 1) % options.length;

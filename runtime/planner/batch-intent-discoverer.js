@@ -1,5 +1,8 @@
 "use strict";
 
+const { planningScope, providerInstalled, planningOutput } = require("./intent-refiner");
+const { StructuredOutputError } = require("./proposal-parser");
+
 const { createBatchQuestion } = require("./batch-question.js");
 const { validateQuestionSet } = require("./question-set-validator.js");
 const { extractAssistantText } = require("./../providers/provider-output.js");
@@ -7,8 +10,9 @@ const { extractAssistantText } = require("./../providers/provider-output.js");
 const MAX_RETRIES = 3;
 
 class BatchIntentDiscoverer {
-  constructor({ provider } = {}) {
+  constructor({ provider, providerId = provider?.id, workspacePath = process.cwd() } = {}) {
     this._provider = provider || null;
+    this._scope = planningScope(providerId, workspacePath);
     this._discoveryRound = 0;
   }
 
@@ -17,7 +21,7 @@ class BatchIntentDiscoverer {
   }
 
   async discover(intent, intentSpec, skills, context) {
-    if (!this._provider || !this._provider.detect || !this._provider.detect()) {
+    if (!await providerInstalled(this._provider)) {
       return Object.freeze({
         questions: [],
         valid: true,
@@ -40,20 +44,25 @@ class BatchIntentDiscoverer {
         const handle = await this._provider.execute({
           prompt,
           model: "default",
-          workspacePath: process.cwd()
+          ...this._scope
         });
-        const result = await handle.result;
-        const parsed = this._parseDiscoveryResponse(result.stdout);
+        const parsed = this._parseDiscoveryResponse(planningOutput(await handle.result));
         const questions = this._buildQuestions(parsed);
+        if (questions.length !== parsed.questions.length) {
+          throw new StructuredOutputError("Discovery returned malformed questions.");
+        }
         const validation = validateQuestionSet(questions);
 
-        if (attempt < MAX_RETRIES - 1 && (questions.length === 0 || !validation.valid)) {
+        if (attempt < MAX_RETRIES - 1 && (parsed.legacyEmpty || !validation.valid)) {
           if (!validation.valid) structuredRetries++;
           continue;
         }
 
         return Object.freeze({
           questions: validation.valid ? questions : [],
+          detectedUnknowns: validation.valid ? parsed.detectedUnknowns : [],
+          requirementsToAdd: validation.valid ? parsed.requirementsToAdd : [],
+          constraintsToAdd: validation.valid ? parsed.constraintsToAdd : [],
           valid: validation.valid,
           validationErrors: validation.blockers.map((b) => b.message),
           questionCount: questions.length,
@@ -63,7 +72,8 @@ class BatchIntentDiscoverer {
         });
       } catch (err) {
         lastError = err;
-        if (attempt < MAX_RETRIES - 1) continue;
+        if (!(err instanceof StructuredOutputError)) break;
+        if (attempt < MAX_RETRIES - 1) structuredRetries++;
       }
     }
 
@@ -100,16 +110,16 @@ ${specState}
 APPLICABLE SKILLS:
 ${skillsList}
 
-TASK: Discover as many relevant clarification dimensions as possible in ONE structured response.
+TASK: Ask only about unresolved human decisions that block a safe, correct outcome. Return one JSON object.
 
 RULES:
-- Do not ask questions whose answer is already established by USER_DECISION.
-- When a strong project FACT suggests a likely answer, expose it as a recommended option.
-- Include questions that may only become relevant depending on answers to earlier questions.
-- Represent those dependencies declaratively using activation conditions.
-- Classify each question's decisionRequired as: HUMAN_REQUIRED, CONTEXT_CONFIRMABLE, or OPTIONAL.
-- Do not ask implementation-detail questions that can be delegated to the engineering planner.
-- M2 clarifies USER INTENT. M3 decides ENGINEERING DECOMPOSITION.
+- Preserve the intent, constraints and existing USER_DECISIONs. Never reopen an answered or resolved choice.
+- If no human decision blocks progress, return {"questions":[],"detectedUnknowns":[],"requirementsToAdd":[],"constraintsToAdd":[]} immediately.
+- Omit optional preferences, implementation details and anything established by project evidence. Leave engineering decomposition to M3.
+- Ask the minimum number of concrete questions in the user's language. Explain what each answer changes. Never copy the example as a default question.
+- For each blocking decision set blocking=true and decisionRequired="HUMAN_REQUIRED". Link its unknownId to a single OPEN entry in detectedUnknowns.
+- Use activation=null for independent questions. Only if another decision is essential for a particular answer, reference an earlier question, e.g. {"all":[{"questionId":"q1","operator":"in","values":["frontend","fullstack"]}]}.
+- Every activation condition needs questionId, operator and values. Allowed operators are equals, notEquals, in, notIn and answered. Use values=[] for answered.
 
 OUTPUT FORMAT (JSON only, no markdown):
 {
@@ -143,7 +153,7 @@ OUTPUT FORMAT (JSON only, no markdown):
 
   _parseDiscoveryResponse(stdout) {
     if (!stdout || typeof stdout !== "string") {
-      return { questions: [], detectedUnknowns: [], requirementsToAdd: [], constraintsToAdd: [] };
+      throw new StructuredOutputError("Discovery did not produce valid JSON.");
     }
 
     let text = extractAssistantText(stdout);
@@ -152,14 +162,21 @@ OUTPUT FORMAT (JSON only, no markdown):
 
     try {
       const parsed = JSON.parse(text.trim());
+      // Empty questions are valid when the user has already specified the
+      // task. Keep bounded retries for providers returning the legacy schema.
+      const legacy = Array.isArray(parsed?.addRequirements) || Array.isArray(parsed?.addConstraints);
+      if (!Array.isArray(parsed?.questions) && !legacy) throw new StructuredOutputError("Expected discovery questions.");
       return {
         questions: Array.isArray(parsed.questions) ? parsed.questions : [],
-        detectedUnknowns: Array.isArray(parsed.detectedUnknowns) ? parsed.detectedUnknowns : [],
+        legacyEmpty: legacy && !parsed.questions?.length && !Array.isArray(parsed.requirementsToAdd),
+        // Only discovery responses own new questions. A legacy refinement
+        // envelope may carry stale unknowns for the reconciler instead.
+        detectedUnknowns: Array.isArray(parsed.questions) && Array.isArray(parsed.detectedUnknowns) ? parsed.detectedUnknowns : [],
         requirementsToAdd: Array.isArray(parsed.requirementsToAdd) ? parsed.requirementsToAdd : [],
         constraintsToAdd: Array.isArray(parsed.constraintsToAdd) ? parsed.constraintsToAdd : []
       };
     } catch {
-      return { questions: [], detectedUnknowns: [], requirementsToAdd: [], constraintsToAdd: [] };
+      throw new StructuredOutputError("Discovery did not produce valid JSON.");
     }
   }
 

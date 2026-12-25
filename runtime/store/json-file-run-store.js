@@ -337,8 +337,9 @@ class JsonFileRunStore extends RunStore {
           throw bad("task Run binding does not match the manifest task", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns = row.taskRuns || {};
-        if (row.taskRuns[taskId] !== undefined && row.taskRuns[taskId] !== runId) {
-          throw bad("task already bound to another Run", "RUN_PROVENANCE_MISMATCH");
+        if (row.taskRuns[taskId] !== undefined &&
+            (row.taskRuns[taskId] !== runId || row.preparedRunId !== runId)) {
+          throw bad("task is already dispatched or bound to another Run", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns[taskId] = runId;
         row.preparedRunId = runId;
@@ -362,8 +363,8 @@ class JsonFileRunStore extends RunStore {
       this._requireCurrentWorker(row, workerId, fence);
       // Single-task dispatch keeps the strict CLAIMED gate; multi-task DAG
       // dispatches later tasks while the submission is already DISPATCHED.
-      if (row.status !== "CLAIMED" &&
-          !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) {
+      if ((row.status !== "CLAIMED" && !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) ||
+          (row.manifestId && (taskId === undefined || row.preparedRunId !== runId))) {
         throw bad("submission was already dispatched or cancelled", "SUBMISSION_NOT_CLAIMABLE");
       }
       if (row.preparedRunId != null && row.preparedRunId !== runId && row.taskRuns === undefined) {
@@ -381,6 +382,9 @@ class JsonFileRunStore extends RunStore {
         if (row.taskRuns?.[taskId] !== runId || !matchesDurableTask(persistedRun, persistedTask, row, taskId)) {
           throw bad("dispatched Run does not match the bound manifest task", "RUN_PROVENANCE_MISMATCH");
         }
+        // Consume the binding atomically. taskRuns keeps provenance, but
+        // only a newly prepared DAG step can dispatch after this write.
+        row.preparedRunId = null;
       }
       if (row.runId === null) row.runId = runId;
       row.status = "DISPATCHED";
@@ -829,20 +833,12 @@ class JsonFileRunStore extends RunStore {
 
   _validateState(state) {
     if (!state || typeof state !== "object" || Array.isArray(state) || state.version !== 1) throw new Error(`RunStore data has an unsupported schema: ${this.filePath}`);
-    // `terminals` is an optional, additive collection in the v1 file format.
-    // Older runtime files stay readable and receive it on their next mutation.
-    if (!Array.isArray(state.missions)) state.missions = [];
-    if (!Array.isArray(state.terminals)) state.terminals = [];
-    if (!Array.isArray(state.evidence)) state.evidence = [];
-    if (!Array.isArray(state.projectSnapshots)) state.projectSnapshots = [];
-    if (!Array.isArray(state.intentSessions)) state.intentSessions = [];
-    if (!Array.isArray(state.missionBriefs)) state.missionBriefs = [];
-    if (!Array.isArray(state.taskGraphs)) state.taskGraphs = [];
-    if (!Array.isArray(state.attention)) state.attention = [];
-    if (state.runSubmissions === undefined) state.runSubmissions = [];
-    if (state.executableManifests === undefined) state.executableManifests = [];
-    if (state.approvalReceipts === undefined) state.approvalReceipts = [];
-    if (state.goalLoopDecisions === undefined) state.goalLoopDecisions = [];
+    // Only absent collections are legacy v1 data. Replacing a corrupt value
+    // here would discard the original on the next unrelated mutation.
+    for (const name of ["missions", "terminals", "evidence", "projectSnapshots", "intentSessions", "missionBriefs",
+      "taskGraphs", "attention", "runSubmissions", "executableManifests", "approvalReceipts", "goalLoopDecisions"]) {
+      if (state[name] === undefined) state[name] = [];
+    }
     if (!Array.isArray(state.executableManifests)) throw new Error("RunStore executable manifests are invalid");
     const manifestIds = new Set();
     for (const row of state.executableManifests) {

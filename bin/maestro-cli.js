@@ -10,6 +10,11 @@ const HELP = `maestro-cli — ambiente de desenvolvimento do Orquestrador Maestr
 
 Uso:
   maestro-cli [opções do OMP]       Abre a TUI (OMP + extensão Maestro); sem OMP compatível, abre a sessão clássica
+  maestro-cli chat [cliente]        Abre Codex, Claude ou OpenCode em cópia revisável (piloto Linux)
+  maestro-cli orchestrate [tarefa]  Descobre os modelos e conduz um plano supervisionado sem exigir OMP
+  maestro-cli orchestrate --configure [--conversation NOME]  Escolhe os modelos por conversa
+  maestro-cli orchestrate --discover [tarefa]  Explica a escolha sem chamar modelos
+  maestro-cli --version             Mostra a versão do pacote sem iniciar a interface
   maestro-cli doctor [--json]       Diagnostica OMP, Bun, harnesses, Nexus e perfis
   maestro-cli install [--dry-run]   Instala OMP e Bun fixados em diretório isolado (não altera instalação global)
   maestro-cli update                Reinstala as versões homologadas
@@ -17,7 +22,7 @@ Uso:
   maestro-cli --classic [args]      Força a sessão interativa clássica (sem OMP)
   maestro-cli help                  Esta ajuda
 
-Dentro da tela, escreva o que você quer e tecle Enter. Esc cancela; /maestro abre o menu
+Dentro da tela, escreva o que você quer e tecle Enter. Esc cancela. /orquestrar configura a conversa. /maestro abre o menu
 (modelos, conta, modo, desfazer, detalhes).
 Todos os comandos de \`orquestrador-maestro\` continuam disponíveis como antes.`;
 
@@ -29,6 +34,14 @@ function askYes(question) {
 async function main(argv) {
   const [command, ...rest] = argv;
   if (command === "help" || command === "--help" || command === "-h") { console.log(HELP); return 0; }
+  if (command === "--version") { console.log(require("../package.json").version); return 0; }
+  // Help must be side-effect free, especially for install, update and uninstall.
+  if (["install", "update", "uninstall"].includes(command) && rest.some(arg => arg === "--help" || arg === "-h")) {
+    console.log(HELP);
+    return 0;
+  }
+  if (command === "chat") return require("../cli/commands/chat").handleChatCommand(rest);
+  if (command === "orchestrate") return require("../cli/commands/orchestrate").handleOrchestrateCommand(rest);
   if (command === "doctor") {
     const report = doctor();
     console.log(rest.includes("--json") ? JSON.stringify(report, null, 2) : format(report));
@@ -41,6 +54,10 @@ async function main(argv) {
   }
   if (command === "uninstall") {
     const result = launcher.uninstall();
+    if (result.ok && result.retained) {
+      console.log("OMP e Bun removidos. Configurações e dados locais preservados para reinstalação em " + result.dir);
+      return 0;
+    }
     console.log(result.ok ? (result.removed ? "Removido: " + result.dir : "Nada a remover: " + result.dir) : "Falha (" + result.code + "): " + result.message);
     return result.ok ? 0 : 1;
   }

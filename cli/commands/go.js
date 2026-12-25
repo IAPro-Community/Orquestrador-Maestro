@@ -42,7 +42,7 @@ async function handleGoCommand(args, planningOnly = false) {
   }
 
   const p = require("@clack/prompts");
-  const notifier = require("node-notifier");
+  const notifier = require("../desktop-notifier");
   p.intro("◆ Orquestrador Maestro");
 
   const updateTitle = (title) => process.stdout.write(`\x1b]0;Maestro: ${title}\x07`);
@@ -128,6 +128,7 @@ async function handleGoCommand(args, planningOnly = false) {
     resolvedSkills: resolved.allSkills,
     preflightFacts: relevantContext.items.reduce((acc, item) => ({...acc, [item.key]: item.value}), {}),
     application: app,
+    workspacePath,
     intent: description,
     aiProvider: options.interviewer
   });
@@ -135,6 +136,18 @@ async function handleGoCommand(args, planningOnly = false) {
   const spec = options.auto
     ? await interviewer.runBatch()
     : await interviewer.runInteractive();
+
+  // A missing human decision is a stop condition even for batch callers.
+  // Never create a brief, ask a planner or launch a worker with that decision missing.
+  if (spec.status === "CANCELLED") {
+    p.outro("CANCELLED · Entrevista cancelada. Nenhum plano foi iniciado.");
+    return 1;
+  }
+  if (spec.status === "HUMAN_INPUT_REQUIRED") {
+    p.outro("HUMAN_INPUT_REQUIRED · O pedido precisa de uma decisão sua." +
+      (options.auto ? " Execute novamente sem --auto para responder." : " Revise os pontos pendentes e tente novamente."));
+    return 1;
+  }
 
   // Fallback interviewers may return per-dimension answers as plain strings;
   // the MissionBrief contract requires string arrays.
@@ -527,13 +540,13 @@ async function handleGoCommand(args, planningOnly = false) {
     const reason = missionResolution.state === "failed"
       ? "Missão concluída com falhas."
       : "Missão interrompida: existem tarefas não validadas.";
-    notifier.notify({ title: "Maestro CLI", message: reason, sound: true });
+    await notifier.notify({ title: "Maestro CLI", message: reason, sound: true });
     p.outro(`◆ Missão não validada (${missionResolution.state}): ${missionResolution.reason}`);
     return 1;
   }
 
   updateTitle("Concluído!");
-  notifier.notify({ title: "Maestro CLI", message: "Missão validada com sucesso! 🚀", sound: true });
+  await notifier.notify({ title: "Maestro CLI", message: "Missão validada com sucesso! 🚀", sound: true });
   p.outro("◆ Missão validada com sucesso! 🚀");
   return 0;
 }

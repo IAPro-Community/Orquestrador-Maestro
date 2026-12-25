@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { requireSuccessfulRun } = require("../scripts/check-release-ci");
 
 const repoRoot = path.resolve(__dirname, "..");
 
@@ -33,6 +34,21 @@ test("release workflows no longer map a version line to a branch", () => {
       `${file}: the 1.* branch mapping must stay removed`,
     );
   }
+});
+
+test("release CI evidence only accepts the canonical main branch", () => {
+  const sha = "a".repeat(40);
+  const run = { head_sha: sha, head_branch: "main", event: "push", created_at: "2026-12-24T00:00:00Z", id: 1,
+    run_attempt: 1, status: "completed", conclusion: "success" };
+  assert.equal(requireSuccessfulRun("test.yml", [run], sha, "main").sha, sha);
+  assert.throws(() => requireSuccessfulRun("test.yml", [{ ...run, head_branch: "v1" }], sha, "v1"), /canonical release branch main/);
+});
+
+test("local release publication is constrained to the canonical main branch", () => {
+  const script = fs.readFileSync(path.join(repoRoot, "scripts", "publish-local-release.sh"), "utf8");
+  assert.match(script, /branch=main/);
+  assert.match(script, /Checkout canonical main first/);
+  assert.doesNotMatch(script, /branch=v1|current 1\.x line/);
 });
 
 test("the site only publishes from main", () => {

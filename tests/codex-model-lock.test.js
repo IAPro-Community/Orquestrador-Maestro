@@ -73,6 +73,26 @@ test("path tricks are refused: symlinked sessions, symlinked rollout, relative h
   assert.equal(findRollout("relative/home", THREAD), null);
   assert.equal(findRollout(home, "../../etc/passwd"), null);
 });
+test("Nexus accepts only its canonical shared sessions link, still bound to the exact thread", { skip: process.platform === "win32" }, async t => {
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), "codex-shared-"));
+  t.after(() => fs.rmSync(real, { recursive: true, force: true }));
+  const home = path.join(real, "profile");
+  const shared = path.join(real, ".codex");
+  fs.mkdirSync(home);
+  fs.renameSync(codexHome(t), shared);
+  fs.symlinkSync(path.join(shared, "sessions"), path.join(home, "sessions"));
+  const context = { account: { via: "nexus", provider: "codex" }, resolveHome: async () => home, env: { NEXUS_REAL_HOME: real } };
+  const check = (overrides = {}, out = stdout()) => codexModelLock("gpt-6-luna", { stdout: out }, { ...context, ...overrides });
+  assert.equal((await check()).verified, true);
+  assert.equal(findRollout(home, THREAD), null);
+  assert.equal((await check({ account: undefined, env: { CODEX_HOME: home, NEXUS_REAL_HOME: real } })).verified, false);
+  assert.equal((await check({ env: { NEXUS_REAL_HOME: home } })).verified, false);
+  assert.equal((await check({}, stdout("11111111-1111-1111-1111-111111111111"))).verified, false);
+  fs.renameSync(shared, path.join(real, "other"));
+  fs.symlinkSync(path.join(real, "other"), shared);
+  assert.equal((await check()).verified, false);
+});
+
 test("adapter: lock is opt-in; session sandbox maps plan→read-only, implement→workspace-write, never ephemeral", () => {
   assert.equal(new CodexAdapter().supportsExplicitModelLock, undefined);
   const adapter = new CodexAdapter({ verifyModelFromSession: true });

@@ -58,11 +58,13 @@ function checkModelLock(providerId, expected, stdout, truncated = false) {
     let assistants = 0;
     let attributed = 0;
     let succeeded = false;
+    let initialized = false, billed = false;
     for (const event of events) {
+      if (["system", "assistant", "result"].includes(event.type) && event.session_id) sessions.add(event.session_id);
       if (event.type === "system" && event.subtype === "init") {
         initCount++;
         const model = identity(event.model, MODEL);
-        if (model) observed.add(model);
+        if (model) { observed.add(model); initialized = true; }
       } else if (event.type === "assistant") {
         // Claude Code writes "<synthetic>" for locally generated messages (no inference happened).
         if (event.message?.model === "<synthetic>") continue;
@@ -75,11 +77,11 @@ function checkModelLock(providerId, expected, stdout, truncated = false) {
         if (!succeeded) error = true;
         for (const key of Object.keys(event.modelUsage || {})) {
           const model = identity(key, MODEL);
-          if (model) observed.add(model); else error = true;
+          if (model) { observed.add(model); billed = true; } else error = true;
         }
       } else if (event.type === "error") error = true;
     }
-    complete = initCount === 1 && resultCount === 1 && succeeded && assistants > 0 && assistants === attributed;
+    complete = initCount === 1 && resultCount === 1 && initialized && billed && sessions.size <= 1 && succeeded && assistants > 0 && assistants === attributed;
   } else if (providerId === "opencode") {
     let finishes = 0;
     let attributed = 0;

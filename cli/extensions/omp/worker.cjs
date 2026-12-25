@@ -1,6 +1,6 @@
 "use strict";
 // Private, one-shot stdio transport; the existing interactive session owns every run.
-// Host → worker: start, approval, continue, decision, cancel. Worker → host: one JSON object per line.
+// Host → worker: start, clarification, approval, continue, decision, cancel. Worker → host: one JSON object per line.
 const readline = require("node:readline");
 const { createRuntimeApplication } = require("../../shared-context");
 const { runMode, failureTail } = require("../../../runtime/interaction/session-modes");
@@ -8,19 +8,14 @@ const { getProfile, getActive } = require("../../../runtime/interaction/profiles
 const { total } = require("../../../runtime/telemetry/session-usage");
 const { sessionsOf, dropRun, recordPending, settleResult, lockProject } = require("../../../runtime/interaction/result-lifecycle");
 const { createActivityTracker } = require("../../../runtime/interaction/activity");
+const { git } = require("../../../runtime/interaction/session-scope");
 const conversation = require("../../../runtime/interaction/conversation");
 
 const codeOf = (error, fallback) => typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code) ? error.code : fallback;
 
-// chosen: picked in this OMP session, wins over everything. preferred: saved choice, only for roles without an account.
-function withAccounts(profile, chosen = {}, preferred = {}) {
-  if (profile.version !== 2) return profile;
-  const role = spec => {
-    const account = chosen[spec?.provider] || spec?.account || preferred[spec?.provider];
-    return spec && typeof account === "string" ? Object.freeze({ ...spec, account }) : spec;
-  };
-  return Object.freeze({ ...profile, planner: role(profile.planner), executor: role(profile.executor), ...(profile.reviewer ? { reviewer: role(profile.reviewer) } : {}) });
-}
+const { withAccounts } = require("./profile-roles.cjs");
+const { loadProfileV2 } = require("../../../runtime/interaction/task-session");
+
 // The plan is always shown; it only stops the flow when a mistake would be expensive.
 const needsApproval = (plan, level) => ["COMPLEX", "DEEP"].includes(level) || plan.files.length > 5 || plan.tests?.length > 0 || plan.steps?.length > 1;
 
@@ -50,23 +45,27 @@ async function main() {
     if (!started && msg?.type === "start" && msg.approved === true && (typeof msg.task === "string" || msg.review === true)) {
       started = true; startResolve(msg); return;
     }
-    const value = waiting && msg?.type === waiting.reply ? msg.approved ?? msg.action : undefined;
+    const value = waiting && msg?.type === waiting.reply ? (waiting.reply === "clarification" ? msg.answer : msg.approved ?? msg.action) : undefined;
     if (value !== undefined && waiting.valid(value)) { const { resolve } = waiting; waiting = null; resolve(value); return; }
     stop();
   });
   const bool = value => typeof value === "boolean";
   let unsubscribe, task = "", state = {};
   const summary = { runs: 0, provider: null };
-  let pending = null, release;
+  let pending = null, release, orchestrating = false, history = conversation;
 
   const decide = result => settleResult(projectPath, result,
-    view => question("decision-required", view, "decision", value => ["apply", "adjust", "fix", "discard", "later"].includes(value), "later"));
+    view => question("decision-required", view, "decision", value => ["apply", "adjust", "fix", "discard", "later"].includes(value), "later"), history);
 
   try {
     const start = await startPromise;
     if (!start || controller.signal.aborted) throw Object.assign(new Error(), { code: "SESSION_CANCELLED" });
     release = lockProject(projectPath);
-    pending = conversation.getPending(projectPath);
+    if (start.mode === "orchestrate") {
+      if (!start.conversationKey) throw Object.assign(new Error(), { code: "PROFILE_INVALID" });
+      history = conversation.forConversation(start.conversationKey);
+    }
+    pending = history.getPending(projectPath);
     if (start.review === true) {
       if (!pending) throw Object.assign(new Error(), { code: "PENDING_NOTHING" });
       const applied = await decide(pending);
@@ -76,7 +75,10 @@ async function main() {
     task = start.task;
     const active = getActive();
     const mode = typeof start.mode === "string" ? start.mode : active.mode;
-    const profile = withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {}, active.accounts || {});
+    orchestrating = mode === "orchestrate";
+    // Only use the exact roles displayed at confirmation. Never re-resolve them from disk or change accounts.
+    const profile = orchestrating ? loadProfileV2(start.orchestrationProfile || {})
+      : withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {}, active.accounts || {});
     const app = await createRuntimeApplication(projectPath);
     const tracker = createActivityTracker(text => emit("activity", { text }));
     unsubscribe = app.subscribe(event => {
@@ -88,16 +90,17 @@ async function main() {
       app, projectPath, profile, task, mode, approvedPlannerUse: true, flexible: true, state,
       // An undecided result is the starting point; otherwise the project exactly as it is now.
       ...(pending ? { base: "previous", previous: pending, repair: pending.repair || "" } : { base: "project" }),
-      context: conversation.recall(projectPath),
-      signal: controller.signal, limits: start.limits, autoContinue: start.autoContinue === true,
+      context: history.recall(projectPath),
+      signal: controller.signal, limits: start.limits, autoContinue: !orchestrating && start.autoContinue === true,
+      askClarification: async text => (await question("clarification-required", { question: text }, "clarification", value => typeof value === "string", "")) || null,
       onStrategy: pick => { level = pick.level; emit("strategy", { mode: pick.mode, strategy: pick.strategy, level: pick.level }); },
       approvePlan: (plan, commands) => {
-        const view = { objective: plan.objective, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
+        const view = { objective: plan.objective, failureEvidence: plan.failureEvidence, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
           acceptanceCriteria: plan.acceptanceCriteria, steps: (plan.steps || []).length > 1 ? plan.steps.map(step => step.objective) : [] };
-        if (!needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
-        return question("approval-required", { plan: view, checks: commands.map(c => c.command) }, "approval", bool, false);
+        if (!orchestrating && !needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
+        return question("approval-required", { plan: view, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), checks: commands.map(c => c.command) }, "approval", bool, false);
       },
-      approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure }, "continue", bool, false),
+      approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure, callsRemaining: info.callsRemaining, diagnostic: info.diagnostic }, "continue", bool, false),
       onStage: (stage, data) => {
         if (stage === "workspace") { tracker.workspace(data.workspace); emit("workspace", { path: data.workspace }); }
         if (stage === "answer") emit("answer", { text: data.answer.slice(0, 20000) });
@@ -114,41 +117,48 @@ async function main() {
           emit("run", { stage: data.stage, id: data.result.run.id, status: data.result.run.status,
             observed: data.result.modelLock?.observed || [], verified: data.result.modelLock?.verified === true,
             // Only what the harness reported; null fields stay null.
-            usage: data.usage ? { input: data.usage.inputTokens, output: data.usage.outputTokens, cached: data.usage.cachedInputTokens } : null });
+            usage: data.callUsage ? { input: data.callUsage.inputTokens, output: data.callUsage.outputTokens, cached: data.callUsage.cachedInputTokens } : null });
         }
       }
     });
     state = outcome.state;
     const last = state.last || state;
-    const goalFailed = outcome.mode === "goal" && !["PASS", "UNVERIFIED"].includes(outcome.decision);
+    const goalFailed = (orchestrating || outcome.mode === "goal") && !["PASS", "UNVERIFIED"].includes(outcome.decision);
     if (goalFailed) throw Object.assign(new Error(), { code: outcome.reason, outcome });
     const verification = last.unverified && last.implement ? "unverified" : last.implement?.verification?.status ?? "not-applicable";
     let applied = null;
     if (last.implement) {
-      const result = recordPending(projectPath, { last, pending, state, task, extra: { verified: verification === "passed" } });
-      conversation.remember(projectPath, { task, files: last.planArtifact.files, outcome: "pending" });
+      const result = recordPending(projectPath, { history, last, pending, state, task, extra: { verified: verification === "passed" } });
+      history.remember(projectPath, { task, files: last.planArtifact.files, outcome: "pending" });
       if (!controller.signal.aborted) applied = await decide(result);
     } else {
       // An answer or a plan changes nothing: its worktree has no further use.
       dropRun(projectPath, state);
-      conversation.remember(projectPath, { task, files: last.planArtifact?.files, outcome: last.answer ? "answered" : "failed" });
+      history.remember(projectPath, { task, files: last.planArtifact?.files, outcome: last.answer ? "answered" : "failed" });
     }
     emit("result", { ok: Boolean(last.answer || last.planArtifact), applied, answered: Boolean(last.answer), verification, runs: summary.runs, mode: outcome.mode, strategy: outcome.strategy, level: outcome.level,
       iterations: outcome.iterations, decision: outcome.decision ?? null,
       review: last.review ? { verdict: last.review.verdict, findings: last.review.findings.length } : null,
-      tokens: Object.fromEntries(Object.entries(last.usage || {}).map(([stage, usage]) => [stage, usage ? total(usage) : null])) });
+      tokens: Object.fromEntries(Object.entries(state.usage || last.usage || {}).map(([stage, usage]) => [stage, usage ? total(usage) : null])) });
   } catch (error) {
     const code = codeOf(error, "SESSION_ERROR");
     // Maestro's own reasons only (blocked() messages); anything else is reduced to its code.
     const message = code !== "SESSION_ERROR" && typeof error.message === "string" && error.message && error.message !== code ? error.message.slice(0, 240) : undefined;
     const last = state.last || state;
     let applied = null;
+    if (code === "REVIEW_CHANGES_REQUESTED" && last.review?.verdict === "changes" && !controller.signal.aborted) {
+      // Show the whole proposed change, including committed intermediate steps. Never make it pending.
+      let diff = "";
+      try { diff = git(last.workspace, "diff", "--no-color", "--no-ext-diff", "--no-textconv", last.origin); }
+      catch { /* findings remain available even when the worktree cannot be read */ }
+      emit("review-blocked", { findings: last.review.findings, patch: diff.slice(0, 250000), truncated: diff.length > 250000 });
+    }
     try {
-      const repair = last.implement?.verification?.status === "failed" ? failureTail(last) : "";
-      if (task) conversation.remember(projectPath, { task, files: last.planArtifact?.files, outcome: "failed" });
-      if (repair && !controller.signal.aborted) {
+      const repair = code === "VERIFICATION_FAILED" && last.implement?.verification?.status === "failed" ? failureTail(last) : "";
+      if (task) history.remember(projectPath, { task, files: last.planArtifact?.files, outcome: "failed" });
+      if (!orchestrating && repair && !controller.signal.aborted) {
         // The edit exists and only the tests disagree: let the user see it, fix it or drop it.
-        applied = await decide(recordPending(projectPath, { last, pending, state, task, extra: { verified: false, repair } }));
+        applied = await decide(recordPending(projectPath, { history, last, pending, state, task, extra: { verified: false, repair } }));
       } else dropRun(projectPath, state); // nothing usable; an earlier pending result is kept
     } catch { /* cleanup is best effort; the original reason is what matters */ }
     emit("result", { ok: false, code, message, applied, provider: error.provider || summary.provider, runs: summary.runs, iterations: error.outcome?.iterations });

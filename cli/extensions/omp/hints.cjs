@@ -3,6 +3,9 @@
 // {provider} is replaced by the harness of the stage that failed. Kept in one table so the TUI and the
 // troubleshooting docs never disagree; tests/omp-hints.test.js checks that every emitted code has an entry.
 const HINTS = {
+  CLARIFICATION_REQUIRED: ["Uma decisão da tarefa ficou em aberto.", "Responda em até 1000 caracteres, sem incluir segredos."],
+  CLARIFICATION_LIMIT: ["O planejador repetiu a pergunta ou esgotou os dois esclarecimentos.", "Reformule o objetivo com o comportamento desejado e um exemplo de aceite."],
+  ORCHESTRATION_ROLE_UNSUPPORTED: ["A ferramenta escolhida não oferece as permissões exigidas para este papel.", "Use um perfil compatível. Consulte as funções de cada ferramenta com `orquestrador-maestro orchestrate --discover`."],
   // Setup and project
   PROJECT_ROOT_REQUIRED: ["O Maestro precisa ser aberto na pasta principal do projeto Git.", "Saia, entre na raiz do repositório (onde fica a pasta .git) e rode `maestro-cli` de novo."],
   PROVIDER_NOT_INSTALLED: ["O programa {provider} usado pelo perfil não está instalado.", "Instale o {provider} ou escolha outro perfil com /maestro → Modelos."],
@@ -41,17 +44,26 @@ const HINTS = {
   PLAN_INVALID: ["O planejador não devolveu um plano utilizável.", "Tente de novo, descrevendo a tarefa com mais detalhe (cite o arquivo com @caminho)."],
   PLAN_NOT_APPROVED: ["Você não aprovou o plano; nada foi alterado.", "Envie a tarefa de novo com mais detalhes, se quiser outro plano."],
   PLANNER_WRITE_DETECTED: ["O planejador tentou alterar arquivos; o resultado foi descartado.", "Tente de novo ou escolha outro perfil."],
+  SESSION_INCOMPLETE: ["O executor deixou de criar arquivos previstos no plano.", "Confira o diagnóstico e replaneje a parte pendente."],
   SESSION_NO_CHANGES: ["O implementador terminou sem alterar nenhum arquivo.", "Tente de novo descrevendo melhor o que mudar, ou escolha outro perfil."],
   SESSION_WORKTREE_CHANGED: ["A cópia isolada da tarefa foi mexida por fora durante a execução; o resultado foi descartado.", "Tente de novo sem alterar a pasta da worktree."],
   SESSION_SCOPE_UNVERIFIED: ["Não foi possível conferir quais arquivos mudaram; o resultado foi descartado.", "Tente de novo; se repetir, rode `maestro-cli doctor`."],
   REVIEWER_WRITE_DETECTED: ["O revisor tentou alterar arquivos; o resultado foi descartado.", "Tente de novo ou escolha outro perfil."],
+  SESSION_VERIFIED_EDIT_CHANGED: ["Os arquivos da proposta mudaram durante a verificação.", "Confira se o script de teste altera o código. A proposta foi bloqueada."],
   SESSION_SCOPE_VIOLATION: ["O implementador alterou arquivos fora do plano; o resultado foi descartado.", "Tente de novo; seu projeto não foi alterado."],
   VERIFICATION_FAILED: ["A alteração foi feita, mas os testes do projeto falharam.", "Escolha Tentar corrigir ou explique o que falta."],
   REVIEW_CHANGES_REQUESTED: ["O revisor pediu mudanças na alteração.", "Tente de novo incluindo os pontos do revisor na tarefa."],
+  REVIEW_INCOMPLETE_DIFF: ["A mudança não cabe inteira na revisão por IA ou contém dados que não podem ser exibidos.", "Divida o pedido em mudanças menores com arquivos de texto."],
   REVIEW_INVALID: ["O revisor não devolveu uma resposta utilizável.", "Tente de novo."],
   RUN_NOT_COMPLETED: ["A execução não terminou.", "Tente de novo."],
   SESSION_CANCELLED: ["Tarefa cancelada; nada foi alterado no seu projeto.", "Envie a tarefa de novo quando quiser."],
   // Applying the result
+  SESSION_GIT_ENV: ["O terminal redireciona o diretório ou o índice do Git.", "Abra a raiz do projeto em outro terminal sem essas variáveis de Git."],
+  SESSION_INVALID_PENDING: ["O registro pendente está incompleto ou não corresponde a uma sessão deste projeto.", "Preserve a cópia e confira o registro local e git worktree list antes de continuar."],
+  SESSION_STATE_UNSAFE: ["O estado local usa um caminho inseguro.", "Confira se .orquestrador/runtime é uma pasta local do projeto, sem links."],
+  APPLY_STALE: ["A proposta, a branch ou o commit mudou desde o início da tarefa. A aplicação foi bloqueada.", "Volte à branch e ao commit de origem ou descarte a proposta e refaça o pedido."],
+  APPLY_INCOMPLETE_DIFF: ["Não foi possível exibir o diff completo como texto UTF-8.", "Descarte o resultado ou peça um ajuste menor, apenas com arquivos de texto."],
+  APPLY_VERIFICATION_FAILED: ["A verificação falhou. A aplicação foi bloqueada.", "Corrija a alteração ou descarte a proposta."],
   APPLY_LOCAL_CHANGES: ["Você alterou os mesmos arquivos enquanto a tarefa rodava, então o resultado não foi aplicado.", "O resultado ficou guardado: /maestro → Resultado pendente. Para usar a sua versão, descarte-o e peça de novo."],
   APPLY_CONFLICT: ["O projeto mudou desde o início da tarefa e a alteração não se encaixa mais.", "Abra /maestro → Resultado pendente, descarte e peça de novo."],
   APPLY_DECLINED: ["Resultado descartado; nada mudou no seu projeto.", "Peça de novo quando quiser."],

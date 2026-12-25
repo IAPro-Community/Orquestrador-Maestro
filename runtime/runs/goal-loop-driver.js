@@ -261,12 +261,12 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
   const usages = [];
   const taskRuns = submission?.taskRuns && typeof submission.taskRuns === "object" ? submission.taskRuns : {};
   for (const runId of Object.values(taskRuns)) {
-    if (typeof runId !== "string" || !SAFE_ID.test(runId)) continue;
-    const executions = await store.listExecutions({ runId });
-    for (const execution of Array.isArray(executions) ? executions : []) {
-      const usage = execution?.metadata?.usage;
-      if (usage && typeof usage === "object") usages.push(usage);
-    }
+    const executions = typeof runId === "string" && SAFE_ID.test(runId)
+      ? await store.listExecutions({ runId }) : null;
+    // A dispatched Run counts at least once, as in providerCalls(). Preserve
+    // missing telemetry so the estimator marks the whole total unknown.
+    if (!Array.isArray(executions) || executions.length === 0) usages.push(null);
+    else for (const execution of executions) usages.push(execution?.metadata?.usage);
   }
   const current = estimateCost({ usages, pricing });
   // The stored `totalCostUSD` is cumulative, so only the highest iteration is

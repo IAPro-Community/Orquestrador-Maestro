@@ -2,6 +2,7 @@
 
 const { validateID, bad } = require("./submission-admission");
 const { superviseSubmissionOnce } = require("./submission-supervisor");
+const { withWorkerLifetime } = require("./provider-lifetime");
 const { createApplicationSubmissionPorts } = require("./application-submission-ports");
 const { createTrustedApprovalVerifier, createApprovedTaskResolver } = require("./executable-submission");
 const { assessSubmissionGoal } = require("./goal-loop-driver");
@@ -160,7 +161,7 @@ function createSubmissionWorker({
         store, submissionId: row.id, workerId,
         verifyApproval: ports.verifyApproval,
         prepareRun: ports.prepareRun,
-        dispatchRun: ports.dispatchRun,
+        dispatchRun: args => withWorkerLifetime(() => ports.dispatchRun(args)),
         releasePreparedRun: ports.releasePreparedRun,
         onClaim: () => { claimed++; },
         leaseMs, heartbeatMs

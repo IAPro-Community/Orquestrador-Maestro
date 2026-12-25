@@ -72,9 +72,24 @@ class WorkspaceManager {
     if (fs.existsSync(directory)) throw new Error(`workspace already exists: ${directory}`);
     fs.mkdirSync(path.dirname(directory), { recursive: true, mode: 0o700 });
     try {
-      await runGit(["worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), directory, ref], repositoryRoot);
+      await runGit(["-c", "core.hooksPath=/dev/null", "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), directory, ref], repositoryRoot);
       if (includeWorkingTree) await this.copyWorkingTreeState(repositoryRoot, directory);
-      return Object.freeze({ id: sessionId, path: directory, isolated: true, repositoryPath: repositoryRoot, ref });
+      // The checkout also materializes committed credentials and symlinks. Exclude
+      // those from the visible session tree before its baseline is recorded.
+      const index = (await runGit(["ls-files", "-z"], directory)).split("\0").filter(Boolean);
+      let filtered = false;
+      for (const file of index) {
+        const full = path.join(directory, file);
+        const info = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (info && (info.isSymbolicLink() || (info.isFile() && isSensitivePath(file)))) {
+          if (fs.realpathSync(path.dirname(full)) !== path.dirname(fs.realpathSync(directory) + path.sep + file)) {
+            throw new Error("session path outside workspace");
+          }
+          fs.unlinkSync(full);
+          filtered = true;
+        }
+      }
+      return Object.freeze({ id: sessionId, path: directory, filtered, isolated: true, repositoryPath: repositoryRoot, ref });
     } catch (error) {
       try { await runGit(["worktree", "remove", "--force", directory], repositoryRoot); } catch { /* Best-effort rollback. */ }
       throw error;

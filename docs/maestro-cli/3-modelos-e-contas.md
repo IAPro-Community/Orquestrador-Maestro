@@ -1,6 +1,6 @@
 # 3. Modelos e contas
 
-`/maestro` → **Modelos**:
+Para definir papéis em uma única conversa, use [`/orquestrar`](6-orquestrar.md). Para mudar o perfil habitual, abra `/maestro` → **Modelos** com a orquestração desativada.
 
 | Opção | Planeja | Edita | Quando usar |
 | --- | --- | --- | --- |
@@ -11,6 +11,8 @@
 
 O Maestro confirma qual modelo realmente respondeu. Se não conseguir confirmar, descarta o resultado. Ele nunca troca de modelo sozinho.
 
+Para usar Claude, confira em `claude --help` se a sua versão oferece `--restricted`, `--safe-mode` e `--strict-mcp-config`. O Maestro usa essas opções para limitar as ferramentas à cópia do projeto e ignorar permissões extras das configurações locais. Se o Claude recusar uma opção, atualize o CLI antes de repetir a tarefa.
+
 ## Contas
 
 Sem configuração, vale o login feito em cada programa. Se você usa o [Nexus](https://github.com/IAPro-Community/nexus), escolha em `/maestro` → **Conta**.
@@ -18,6 +20,8 @@ Sem configuração, vale o login feito em cada programa. Se você usa o [Nexus](
 Se a conta ficar sem cota no meio do uso, o Maestro mostra as outras disponíveis. Você escolhe e a mesma tarefa continua. Ele nunca troca de conta sem perguntar, e nunca lê suas credenciais.
 
 ## Perfis em arquivo
+
+Um perfil personalizado com o nome de um exemplo aparece no menu com os modelos que você escolheu. O nome `neon-deepseek` é reservado ao perfil integrado. Se já houver um arquivo personalizado com esse nome, escolha outro nome para o arquivo e para o campo `id` antes de selecioná-lo.
 
 As escolhas personalizadas ficam em `~/.orquestrador/profiles/<nome>.json`:
 

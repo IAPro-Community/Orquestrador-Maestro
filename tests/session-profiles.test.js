@@ -39,6 +39,7 @@ test("active profile and mode persist; unknown ones are refused and corrupt stat
   assert.deepEqual(getActive({ root }), { profile: "neon-deepseek", mode: "maestro" });
   setActive({ profile: "haiku-haiku", mode: "plan" }, { root });
   assert.deepEqual(getActive({ root }), { profile: "haiku-haiku", mode: "plan" });
+  assert.throws(() => setActive({ mode: "orchestrate" }, { root }), { code: "MODE_UNSUPPORTED" });
   assert.throws(() => setActive({ mode: "goal" }, { root }), { code: "MODE_UNSUPPORTED" });
   assert.throws(() => setActive({ mode: "turbo" }, { root }), { code: "MODE_UNSUPPORTED" });
   assert.throws(() => setActive({ profile: "ghost" }, { root }), { code: "PROFILE_NOT_FOUND" });
@@ -58,4 +59,62 @@ test("model catalog: discovered from the harness listing, configured when there 
   const claude = await discoverModels("claude", { root });
   assert.ok(claude.every(m => m.source === "configured"));
   assert.ok(claude.some(m => m.id === "claude-custom-1") && !claude.some(m => m.id === 5));
+});
+
+test("chat settings store only validated selections, never authorization, and can be reset", t => {
+  const root = tmp(t);
+  const { conversationKey, readSettings, saveSettings } = require("../runtime/interaction/orchestration-settings");
+  const key = conversationKey(root, "omp", "a");
+  const choice = { preference: "balanced", accounts: { claude: "claude:work" }, executor: raw("profile").executor };
+  saveSettings(key, { ...choice, approved: true, task: "marker", executor: { ...choice.executor, approved: true } }, root);
+  assert.deepEqual(readSettings(key, root), choice);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "orchestration", key + ".json"))), choice);
+  assert.equal(readSettings(conversationKey(root, "terminal", "a"), root), null);
+  assert.equal(readSettings(conversationKey(path.join(root, "other"), "omp", "a"), root), null);
+  for (const ref of ["codex:work", "claude:balance", "invalid"]) {
+    assert.throws(() => saveSettings(key, { ...choice, accounts: { claude: ref } }, root));
+  }
+  assert.throws(() => saveSettings(key, { ...choice, executor: { provider: "agy", model: "gemini-4-neon-low" } }, root));
+  assert.throws(() => saveSettings("../bad", choice, root));
+  assert.deepEqual(readSettings(key, root), choice);
+  saveSettings(key, null, root);
+  assert.equal(readSettings(key, root), null);
+});
+
+test("Antigravity exposes only model IDs from the account's structured model listing", async () => {
+  const calls = [];
+  const run = async (...args) => {
+    calls.push(args);
+    return { ok: true, stdout: "Fetching available models...\n\x1b[32mgemini-4-neon-high\x1b[0m\tGemini Neon (High)\r\ngemini-4-carbon-low\tCarbon\nnot a model\n" };
+  };
+  const result = await discoverModels("agy", { run, prefix: ["nexus", "agy:one", "--"] });
+  assert.deepEqual(calls, [["nexus", ["agy:one", "--", "models"]]]);
+  assert.deepEqual(result.map(m => [m.id, m.source]), [["gemini-4-neon-high", "discovered"], ["gemini-4-carbon-low", "discovered"]]);
+  const fallback = await discoverModels("agy", { run: async () => ({ ok:false, stdout:"gemini-pro\tPro" }) });
+  assert.ok(fallback.length && fallback.every(m => m.source === "configured"));
+});
+
+test("OpenCode 2 lists models on a private server and 1.x retains its original arguments", async () => {
+  for (const major of [1, 2]) {
+    const calls = [];
+    const run = async (bin, args) => { calls.push([bin, args]); return { ok: true, stdout: "opencode/example-free\n" }; };
+    const models = await discoverModels("opencode", { run, major, prefix: ["nexus", "opencode:one", "--"] });
+    assert.equal(models[0].id, "opencode/example-free");
+    assert.deepEqual(calls, [["nexus", ["opencode:one", "--", "models", ...(major === 2 ? ["--standalone"] : [])]]]);
+  }
+});
+
+test("the builtin id cannot silently save a different provider from the one that runs", t => {
+  const root = tmp(t);
+  const id = "neon-deepseek";
+  const profile = raw(id);
+  assert.throws(() => saveProfile(profile, { root }), { code: "PROFILE_RESERVED" });
+  const filename = path.join(root, "profiles", id + ".json");
+  assert.equal(fs.existsSync(filename), false);
+  // Existing collisions are left untouched. The list and execution agree on the builtin.
+  fs.writeFileSync(filename, JSON.stringify(profile));
+  const listed = listProfiles({ root }).find(p => p.id === id);
+  assert.equal(listed.source, "builtin");
+  assert.equal(listed.planner, describe(getProfile(id, { root })).planner);
+  assert.equal(fs.readFileSync(filename, "utf8"), JSON.stringify(profile));
 });

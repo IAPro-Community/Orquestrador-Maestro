@@ -15,16 +15,37 @@ function sessionUsage(providerId, stdout) {
       cachedInputTokens: count(usage.cache_read_input_tokens), cacheWriteTokens: count(usage.cache_creation_input_tokens),
       turns: count(result.num_turns), costUSD: typeof result.total_cost_usd === "number" ? result.total_cost_usd : null });
   }
+  const aggregate = (rows, get) => {
+    const values = rows.map(get);
+    return values.every(value => count(value) !== null) ? values.reduce((a, b) => a + b, 0) : null;
+  };
+  if (providerId === "opencode") {
+    const steps = events.filter(event => event.type === "step_finish").map(event => event.part);
+    if (!steps.some(step => step?.tokens)) return null;
+    const costUSD = steps.every(step => Number.isFinite(step?.cost) && step.cost >= 0)
+      ? steps.reduce((value, step) => value + step.cost, 0) : null;
+    return Object.freeze({ source: "opencode-step_finish.tokens", turns: steps.length, costUSD,
+      inputTokens: aggregate(steps, step => step?.tokens?.input), outputTokens: aggregate(steps, step => step?.tokens?.output),
+      cachedInputTokens: aggregate(steps, step => step?.tokens?.cache?.read), cacheWriteTokens: aggregate(steps, step => step?.tokens?.cache?.write) });
+  }
   if (providerId === "codex") {
-    const usages = events.filter(event => event.type === "turn.completed" && event.usage).map(event => event.usage);
-    if (!usages.length) return null;
-    const sum = key => usages.reduce((total, usage) => total + (count(usage[key]) ?? 0), 0);
+    const usages = events.filter(event => event.type === "turn.completed").map(event => event.usage);
+    if (!usages.some(Boolean)) return null;
+    const sum = key => aggregate(usages, usage => usage?.[key]);
     return Object.freeze({ source: "codex-turn.completed.usage", inputTokens: sum("input_tokens"), outputTokens: sum("output_tokens"),
       cachedInputTokens: sum("cached_input_tokens"), cacheWriteTokens: null, turns: usages.length, costUSD: null });
   }
   return null;
 }
 
-const total = usage => usage ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) : null;
+// Undefined means there were no calls yet. Null means a call was unmeasured.
+function addUsage(before, now) {
+  if (before === undefined) return now;
+  if (!before || !now || before.source !== now.source) return null;
+  const sum = key => before[key] == null || now[key] == null ? null : before[key] + now[key];
+  return Object.freeze({ ...now, ...Object.fromEntries(["inputTokens", "outputTokens", "cachedInputTokens", "cacheWriteTokens", "turns", "costUSD"].map(key => [key, sum(key)])) });
+}
 
-module.exports = { sessionUsage, total };
+const total = usage => usage?.inputTokens != null && usage?.outputTokens != null ? usage.inputTokens + usage.outputTokens : null;
+
+module.exports = { sessionUsage, total, addUsage };

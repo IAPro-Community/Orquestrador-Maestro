@@ -7,7 +7,7 @@ const { hint } = createRequire(import.meta.url)("./hints.cjs");
 export const STAGE_LABEL = { plan: "planejamento", implement: "implementação", review: "revisão" };
 const STEP_NAME = { plan: "Plano", implement: "Edição", verify: "Testes", review: "Revisão" };
 const WORDS = { completed: "concluído", failed: "falhou", cancelled: "cancelado", running: "em execução", needs_attention: "requer revisão",
-  direct: "estratégia direta", planned: "com plano", maestro: "automático", plan: "só plano", goal: "correção", review: "revisão", "n/a": "" };
+  direct: "estratégia direta", planned: "com plano", maestro: "automático", plan: "só plano", goal: "correção", orchestrate: "orquestração", review: "revisão", "n/a": "" };
 export const label = value => WORDS[value] ?? clean(value);
 export const FIX_LIMITS = { maxIterations: 3, maxCalls: 6 };
 const RETRY_ACCOUNT = new Set(["ACCOUNT_EXHAUSTED", "ACCOUNT_UNAVAILABLE", "ACCOUNT_AUTH_REQUIRED", "ACCOUNT_NOT_FOUND", "PROVIDER_QUOTA_OR_RATE_LIMIT", "PROVIDER_AUTH_REQUIRED"]);
@@ -15,7 +15,8 @@ const qualified = (provider, model) => { const m = clean(model); return m.starts
 const fileList = files => files.map(f => clean(f.path) + (f.added == null ? " (binário)" : " +" + Number(f.added) + " -" + Number(f.removed)));
 export const planLines = p => [clean(p.objective), "", ...(p.steps?.length ? ["Passos:", ...p.steps.map((s, i) => "  " + (i + 1) + ". " + clean(s)), ""] : []),
   "Arquivos:", ...p.files.map(f => "  " + clean(f) + (p.create?.includes(f) ? " (novo)" : p.tests?.includes(f) ? " (teste)" : "")),
-  ...(p.constraints?.length ? ["Restrições:", ...p.constraints.map(c => "  " + clean(c))] : []), ...(p.acceptanceCriteria?.length ? ["Pronto quando:", ...p.acceptanceCriteria.map(c => "  " + clean(c))] : [])];
+  ...(p.constraints?.length ? ["Restrições:", ...p.constraints.map(c => "  " + clean(c))] : []), ...(p.acceptanceCriteria?.length ? ["Pronto quando:", ...p.acceptanceCriteria.map(c => "  " + clean(c))] : []),
+  ...(p.failureEvidence ? ["Diagnóstico enviado com a correção:", ...clean(p.failureEvidence.excerpt).split("\n")] : [])];
 
 // Projects Maestro stages into the OMP Agent Hub through ctx.startAgent. Display only: the agent body
 // stays pending and is ended with close() so OMP never delivers a "job completed" notice to the host
@@ -122,27 +123,51 @@ export async function runRequest({ ctx, pi, launch, start, control, details }) {
       else if (msg.type === "plan-ready") {
         // Shown only here: a plan is never written to the OMP transcript.
         await show({ title: "Plano pronto (nada foi alterado)", lines: planLines(msg.plan), options: [{ key: "close", label: "Fechar" }] });
+      } else if (msg.type === "clarification-required") {
+        dialog = true;
+        try {
+          const reply = cancelled ? "" : await ctx.ui.input("Planejador · " + clean(msg.question), "Até 1000 caracteres, sem credenciais. Esc para parar.");
+          send({ type: "clarification", answer: cancelled ? "" : reply?.trim() || "" });
+        } finally { dialog = false; }
       } else if (msg.type === "approval-required") {
         const yes = await show({ title: "Revise o plano antes de continuar", options: [{ key: "yes", label: "Executar" }, { key: "no", label: "Cancelar" }],
-          lines: [...planLines(msg.plan), ...(msg.plan.tests?.length ? ["", "Atenção: testes serão alterados, então eles deixam de ser uma prova independente."] : []),
+          lines: [...(msg.checks.length && msg.isolatedChecks === false ? ["Os scripts terão suas permissões locais. Só execute em projeto de confiança."] : []),
+            ...planLines(msg.plan), ...(start.mode === "orchestrate" && msg.checks.length ? ["Verificações:", ...msg.checks.map(clean)] : []),
+            ...(msg.plan.tests?.length ? ["", "Atenção: testes serão alterados, então eles deixam de ser uma prova independente."] : []),
             ...(msg.checks.length ? [] : ["", "Atenção: este projeto não tem testes; confira o diff no final."])] });
         send({ type: "approval", approved: yes === "yes" && !cancelled });
       } else if (msg.type === "continue-required") {
-        const again = await show({ title: "Tentativa " + Number(msg.iteration) + " não passou nos testes", options: [{ key: "yes", label: "Tentar de novo" }, { key: "no", label: "Parar" }] });
+        const replan = start.mode === "orchestrate";
+        const again = await show({ title: "Tentativa " + Number(msg.iteration) + (replan ? " bloqueada" : " não passou nos testes"),
+          lines: replan ? [hint(msg.failure || msg.reason).what, "Chamadas restantes: " + msg.callsRemaining, "Replanejar usa cota. Você poderá revisar o novo plano."] : [],
+          options: [{ key: "yes", label: replan ? "Replanejar" : "Tentar de novo" },
+            ...(msg.diagnostic ? [{ key: "view", label: "Ver falha" }] : []), { key: "no", label: "Parar" }],
+          body: clean(msg.diagnostic).split("\n") });
         send({ type: "continue", approved: again === "yes" && !cancelled });
+      } else if (msg.type === "review-blocked") {
+        progress.stop();
+        const findings = msg.findings.map(item => "• " + clean(item));
+        await show({
+          title: "O revisor pediu mudanças",
+          lines: ["Esta proposta foi bloqueada. Nada foi aplicado.", ...findings.slice(0, 3).map(line => line.slice(0, 180))],
+          options: [{ key: "view", label: "Ver diff" }, { key: "close", label: "Fechar" }],
+          body: [...findings, "", ...(msg.patch ? colorDiff(msg.patch) : ["Diff indisponível."]), ...(msg.truncated ? ["(diff truncado)"] : [])]
+        });
       } else if (msg.type === "decision-required") {
         progress.stop();
         const files = fileList(msg.files);
         details.files = files;
-        const verdict = msg.failed ? "✖ Os testes do projeto falharam." : msg.verified ? "✔ Os testes do projeto passaram." : "! Sem testes: confira o diff antes de aplicar.";
+        const verdict = msg.patchTruncated ? "Diff grande, binário ou fora de UTF-8. Aplicação bloqueada." : msg.failed ? "✖ Os testes do projeto falharam." : msg.verified ? "✔ Os testes do projeto passaram." : "! Sem testes: confira o diff antes de aplicar.";
         const action = await show({
           title: msg.failed ? "A alteração foi feita, mas os testes falharam" : "Pronto",
           lines: [verdict, ...(msg.testsChanged ? ["! Testes foram alterados nesta tarefa: eles não são prova independente."] : []), "", ...files.slice(0, 20).map(f => "  " + f), ...(files.length > 20 ? ["  … e mais " + (files.length - 20)] : []),
             "", "Seu projeto só muda se você aplicar. Nada é commitado."],
-          options: msg.failed
-            ? [{ key: "fix", label: "Tentar corrigir (até " + FIX_LIMITS.maxIterations + " tentativas, " + FIX_LIMITS.maxCalls + " chamadas)" }, { key: "view", label: "Ver diff" }, { key: "apply", label: "Aplicar mesmo assim" }, { key: "discard", label: "Descartar" }]
+          options: msg.patchTruncated
+            ? [{ key: "view", label: "Ver diff parcial" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }]
+            : msg.failed
+            ? [{ key: "fix", label: "Tentar corrigir (até " + FIX_LIMITS.maxIterations + " tentativas, " + FIX_LIMITS.maxCalls + " chamadas)" }, { key: "view", label: "Ver diff" }, { key: "discard", label: "Descartar" }]
             : [{ key: "apply", label: "Aplicar no projeto" }, { key: "view", label: "Ver diff" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }],
-          start: !msg.failed && !msg.verified ? 1 : 0, escape: "decide depois",
+          start: !msg.patchTruncated && !msg.failed && !msg.verified ? 1 : 0, escape: "decide depois",
           body: [...colorDiff(msg.patch), ...(msg.patchTruncated ? ["", "(diff grande: o restante está em " + clean(msg.workspace) + ")"] : [])]
         });
         send({ type: "decision", action: action || "later" });
@@ -176,5 +201,5 @@ export async function runRequest({ ctx, pi, launch, start, control, details }) {
   if (applied?.ok) post("✔ Aplicado no projeto: " + (details.files || []).join(", ") + (result.verification === "passed" ? " · testes passaram" : result.verification === "unverified" ? " · sem testes" : "") + " · " + seconds);
   else if (applied && applied.code !== "APPLY_PENDING") post(say(applied.code, applied.code === "APPLY_DECLINED" ? "–" : "✖"));
   else if (failure && !applied && !(RETRY_ACCOUNT.has(failure))) post(say(failure) + (failure === "SESSION_CANCELLED" ? "" : " (" + clean(failure) + ")"));
-  return { result, code: failure, needsAccount: !applied && RETRY_ACCOUNT.has(failure), explain: () => post(say(failure) + " (" + clean(failure) + ")"), action: applied?.action, task: applied?.task, pending: applied?.code === "APPLY_PENDING" || ["APPLY_LOCAL_CHANGES", "APPLY_CONFLICT", "APPLY_FAILED"].includes(applied?.code) };
+  return { result, code: failure, needsAccount: !applied && RETRY_ACCOUNT.has(failure), explain: () => post(say(failure) + " (" + clean(failure) + ")"), action: applied?.action, task: applied?.task, pending: applied?.code === "APPLY_PENDING" || ["APPLY_STALE", "APPLY_INCOMPLETE_DIFF", "APPLY_VERIFICATION_FAILED", "APPLY_LOCAL_CHANGES", "APPLY_CONFLICT", "APPLY_FAILED"].includes(applied?.code) };
 }

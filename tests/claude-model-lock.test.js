@@ -64,9 +64,30 @@ test("session policy args: planner read-only, executor limited to the approved f
   assert.deepEqual(sessionPolicyArgs({}), []);
 });
 
+test("Claude sessions isolate file tools from inherited permissions, hooks and MCP servers", () => {
+  const { sessionPolicyArgs } = require("../runtime/providers/claude-adapter");
+  for (const sessionStage of ["plan", "implement", "review"]) {
+    const args = sessionPolicyArgs({ sessionStage, sessionAllowedPaths: ["form.js"] });
+    for (const flag of ["--restricted", "--safe-mode", "--strict-mcp-config"]) assert.ok(args.includes(flag), flag);
+    assert.equal(args.find(arg => arg.startsWith("--tools=")), sessionStage === "implement"
+      ? "--tools=Read,Glob,Grep,Edit,Write" : "--tools=Read,Glob,Grep");
+    assert.ok(!args.includes("--add-dir"));
+  }
+});
+
 test("tool major version is read from real CLI banners, including the v-prefixed OpenCode one", () => {
   const { toolMajor } = require("../runtime/providers/model-lock");
   const cases = { "2.4.6": 2, "v2.4.6": 2, "opencode v2.4.6": 2, "opencode 1.9.0": 1, "1.9.0\n": 1, "OpenCode (v1.2.3)": 1,
     "": NaN, "opencode": NaN, "x12.3.4": NaN, "2.4": NaN, "1.2.3.4": NaN };
   for (const [banner, expected] of Object.entries(cases)) assert.ok(Object.is(toolMajor(banner), expected), JSON.stringify(banner) + " → " + toolMajor(banner));
+});
+
+test("Claude requires the identity at initialization, every real assistant and final usage", () => {
+  const id = "claude-haiku-5-5";
+  for (const events of [
+    [init(undefined), assistant(id), result([id])],
+    [init(id), assistant(id), result([])],
+    [init(id), assistant(id), result([], { modelUsage: undefined })],
+    [init(id), assistant(id), result([id], { session_id: "different" })]
+  ]) assert.equal(lock(id, events).code, "MODEL_LOCK_UNVERIFIED");
 });

@@ -1,12 +1,11 @@
 "use strict";
 
+const { wrapWithAccount } = require("../accounts/nexus");
 const { capabilities } = require("../core");
 const { ProviderAdapter } = require("./provider-adapter");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
-const { ownProcessGroup, signalManagedProcess } = require("./managed-process");
-const { detectExecutable, startProcess, safeEnvironment } = require("./process-execution");
+const { detectExecutable, startProcess, runProbe } = require("./process-execution");
 const { QUALIFIED_MODEL, checkModelLock, opencodeSessionId, checkOpenCodeExport } = require("./model-lock");
 const { assertSandboxHonourable } = require("./sandbox-contract");
 
@@ -14,26 +13,6 @@ const { assertSandboxHonourable } = require("./sandbox-contract");
 // source; do not assume v1's env override is understood. Install only an
 // exclusive temporary file inside the isolated worktree, never touch a
 // user's existing configuration, and refuse a mutated policy.
-// Like execFile, but a timeout also reaches the private server OpenCode 2.x starts
-// in its own session (setsid), which execFile's kill would leave running.
-function captureManaged(executable, args, { cwd, timeoutMs, maxBytes }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd, env: safeEnvironment(), shell: false, detached: ownProcessGroup, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-    let stdout = "";
-    let failed;
-    const fail = (error) => { if (!failed) { failed = error; signalManagedProcess(child, "SIGKILL"); } };
-    const timer = setTimeout(() => fail(new Error("OPENCODE_EXPORT_TIMEOUT")), timeoutMs);
-    child.stdout.on("data", chunk => { stdout += chunk; if (stdout.length > maxBytes) fail(new Error("OPENCODE_EXPORT_TOO_LARGE")); });
-    child.once("error", fail);
-    child.once("close", code => {
-      clearTimeout(timer);
-      if (failed) reject(failed);
-      else if (code !== 0) reject(new Error(`OPENCODE_EXPORT_EXIT_${code}`));
-      else resolve(stdout);
-    });
-  });
-}
-
 function withV2Policy(workspacePath, config, launch) {
   const directory = path.join(workspacePath, ".opencode");
   const file = path.join(directory, "opencode.json");
@@ -89,7 +68,7 @@ class OpenCodeAdapter extends ProviderAdapter {
   // (fail-closed) instead of being silently ignored.
   async capabilities() { return capabilities({ headless: true, structuredEvents: true, streaming: true, sessionResume: true, modelSelection: true, mcp: true }); }
   supportsExplicitModelLock(model) { return typeof model === "string" && QUALIFIED_MODEL.test(model); }
-  async observeModelLock(model, result, { workspacePath, toolMajor } = {}) {
+  async observeModelLock(model, result, { workspacePath, toolMajor, account } = {}) {
     const observed = checkModelLock(this.id, model, result.stdout, result.stdoutTruncated);
     if (observed.code !== "MODEL_LOCK_UNVERIFIED" || result.exitCode !== 0 || result.stdoutTruncated || !workspacePath) return observed;
     // Some versions omit modelID/providerID from step_finish. The official
@@ -98,11 +77,13 @@ class OpenCodeAdapter extends ProviderAdapter {
     const sessionId = opencodeSessionId(result.stdout);
     if (!sessionId) return observed;
     try {
-      const stdout = await captureManaged(this.executable,
-        // 2.x talks to a background service by default, which can already be owned by the user's own OpenCode;
-        // --standalone is the official private-server mode and reads the same session store.
-        [...this.commandPrefixArgs, "session", "export", sessionId, "--sanitize", ...(toolMajor === 2 ? ["--standalone"] : [])],
+      // Session storage belongs to the account used by run, not to the parent
+      // process. Keep 2.x on a private server for both run and export.
+      const { executable, args } = wrapWithAccount({ executable: this.executable, providerId: this.id, account,
+        args: [...this.commandPrefixArgs, "session", "export", sessionId, "--sanitize", ...(toolMajor === 2 ? ["--standalone"] : [])] });
+      const {ok, stdout} = await runProbe(executable, args,
         { cwd: workspacePath, timeoutMs: toolMajor === 2 ? 60000 : 10000, maxBytes: 1024 * 1024 });
+      if (!ok) return observed;
       return checkOpenCodeExport(model, sessionId, JSON.parse(stdout)) || observed;
     } catch { return observed; }
   }

@@ -1,6 +1,6 @@
 # ADR 0067 — Goal Loop no Maestro: autoridade única e gates verificáveis
 
-**Status:** loop gerenciado pelo Maestro implementado e opt-in; Goal nativo não implementado.  
+**Status:** loop gerenciado pelo Maestro implementado e opt-in; Goal nativo não implementado.
 **Issue:** [#67](https://github.com/IAPro-Community/Orquestrador-Maestro/issues/67)  
 **Baseline auditado:** branch `v1`, commit `f9a93336167cc0449ac1672c6f00784494343dbb`; revalidar HEAD antes de cada fase.
 

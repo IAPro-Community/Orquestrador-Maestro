@@ -23,7 +23,8 @@ async function codexModelLock(model, result, { account, resolveHome = codexHomeF
   try {
     home = account ? await resolveHome(account) : (env.CODEX_HOME || require("node:path").join(homedir, ".codex"));
   } catch { return verdict("MODEL_LOCK_UNVERIFIED"); }
-  const record = home ? await observeFromSessionRecord(home, threads[0]) : null;
+  const nexusHome = account?.via === "nexus" && account.provider === "codex" ? env.NEXUS_REAL_HOME || homedir : undefined;
+  const record = home ? await observeFromSessionRecord(home, threads[0], { nexusHome }) : null;
   if (!record) return verdict("MODEL_LOCK_UNVERIFIED");
   const mismatch = record.models.some(observed => observed !== model);
   const code = mismatch ? "MODEL_LOCK_MISMATCH" : record.models.length === 1 && record.turns === completed ? null : "MODEL_LOCK_UNVERIFIED";

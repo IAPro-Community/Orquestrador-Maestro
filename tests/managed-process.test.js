@@ -31,3 +31,17 @@ test("a process that already exited is a no-op", async () => {
   await new Promise(resolve => child.once("close", resolve));
   assert.doesNotThrow(() => signalManagedProcess(child, "SIGKILL"));
 });
+
+test("catalogue probes retain complete UTF-8, cap output, time out and report a missing executable distinctly", async () => {
+  const { runProbe } = require("../runtime/providers/process-execution");
+  const run = (code, options) => runProbe(process.execPath, ["-e",code], options);
+  const ok = await run("process.stdout.write(Buffer.from([195]));setTimeout(()=>process.stdout.write(Buffer.from([167])),25)");
+  assert.equal(ok.ok,true);
+  assert.equal(ok.stdout,"ç");
+  const large = await run("console.log('ç'.repeat(16))", {maxBytes:18});
+  assert.equal(large.code,"OUTPUT_LIMIT");
+  assert.equal(large.stdout,"");
+  const slow = await run("setTimeout(()=>{},60000)",{timeoutMs:300});
+  assert.equal(slow.code,"ETIMEDOUT");
+  assert.equal((await runProbe("maestro-missing-in-test",[])).code,"ENOENT");
+});

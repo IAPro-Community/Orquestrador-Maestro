@@ -54,8 +54,33 @@ function mergeToFile(destination, sourceFiles) {
   return { written: true, schemaVersion: CURRENT_CONFIG_SCHEMA, usedSources };
 }
 
+// Called after the canonical tree has been preserved. Only bring over the
+// local interaction settings; skip links, temporary files and account data.
+function restoreInteractionSettings(legacy, staged) {
+  const stat = file => fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat(legacy)?.isDirectory()) return;
+  const restore = relative => {
+    const source = path.join(legacy, relative);
+    const target = path.join(staged, relative);
+    if (!stat(source)?.isFile() || stat(target)) return;
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(target, 0o600);
+  };
+  for (const file of ["interaction-state.json", "models.json"]) restore(file);
+  for (const [dir, allowed] of [["profiles", /^[a-z0-9-]{1,64}\.json$/], ["orchestration", /^[a-f0-9]{64}\.json$/]]) {
+    const source = path.join(legacy, dir);
+    const destination = stat(path.join(staged, dir));
+    if (!stat(source)?.isDirectory() || (destination && !destination.isDirectory())) continue;
+    for (const file of fs.readdirSync(source)) if (allowed.test(file)) restore(path.join(dir, file));
+  }
+}
+
 function main(argv) {
   const [mode, destination, ...sources] = argv;
+  if (mode === "restore-interaction" && destination && sources.length === 1) {
+    return restoreInteractionSettings(sources[0], destination);
+  }
   if (mode !== "merge" || !destination) {
     throw new Error("Usage: update-migrations.js merge <destination> [legacy-config ...] [canonical-config]");
   }
@@ -69,4 +94,4 @@ if (require.main === module) {
   catch (error) { console.error(`update-migrations: ${error.message}`); process.exitCode = 1; }
 }
 
-module.exports = { CURRENT_CONFIG_SCHEMA, migrateConfig, mergeConfigFiles, mergeToFile, main };
+module.exports = { CURRENT_CONFIG_SCHEMA, migrateConfig, mergeConfigFiles, mergeToFile, restoreInteractionSettings, main };

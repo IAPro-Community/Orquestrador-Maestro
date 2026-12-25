@@ -295,7 +295,7 @@ copy_tree_preserving() {
   while IFS= read -r -d '' src_file; do
     relative="${src_file#$src_dir/}"
     dest_file="$dest_dir/$relative"
-    if [[ "$src_file" == *.json ]] && [ -f "$dest_file" ]; then
+    if [[ "$src_file" == *.json || "$src_file" == *.toml ]] && { [ -f "$dest_file" ] || [ -L "$dest_file" ]; }; then
       (umask 077; mkdir -p "$(dirname "$dest_file")")
       staged="$(mktemp "${TMPDIR:-/tmp}/maestro-profile-XXXXXX")" || { echo "Error: cannot stage profile file: $dest_file" >&2; exit 1; }
       copy_with_placeholders "$src_file" "$staged"
@@ -516,9 +516,19 @@ remove_empty_parents_under_root() {
   done
 }
 
+matches_installed_template() {
+  local source="$1" installed="$2" rendered result=0
+  [ -f "$installed" ] && [ ! -L "$installed" ] || return 1
+  rendered="$(mktemp "${TMPDIR:-/tmp}/maestro-uninstall-XXXXXX")" || return 1
+  copy_with_placeholders "$source" "$rendered" && cmp -s "$rendered" "$installed" || result=1
+  rm -f "$rendered"
+  return "$result"
+}
+
 uninstall_mapped_directory() {
   local src_dir="$1"
   local dest_dir="$2"
+  local tool="${3:-}"
   local src_file relative dest_file
   [ -d "$dest_dir" ] || return 0
   if ! path_under_root "$dest_dir" "$HOME_PATH"; then
@@ -529,10 +539,18 @@ uninstall_mapped_directory() {
     relative="${src_file#$src_dir/}"
     dest_file="$dest_dir/$relative"
     if [ -f "$dest_file" ]; then
+      if [ -n "$tool" ] && ! matches_installed_template "$src_file" "$dest_file"; then
+        echo "Preserved customized file in the $tool profile."
+        continue
+      fi
       rm -f "$dest_file"
       remove_empty_parents_under_root "$(dirname "$dest_file")" "$dest_dir"
     fi
   done < <(find "$src_dir" -type f -print0)
+  if [ -n "$tool" ] && [ -f "$dest_dir/.maestro-managed" ] && [ ! -L "$dest_dir/.maestro-managed" ] &&
+     printf 'managed by orquestrador-maestro\ntool: %s\n' "$tool" | cmp -s - "$dest_dir/.maestro-managed"; then
+    rm -f "$dest_dir/.maestro-managed"
+  fi
   remove_empty_parents_under_root "$dest_dir" "$HOME_PATH"
 }
 
@@ -676,7 +694,9 @@ if [ "$INSTALL_TOOL_PROFILES" = true ]; then
   fi
 
   profile_previously_installed() {
-    case "$PREVIOUS_INSTALL_PROFILES" in
+    # Command substitution strips the final newline. Restore the delimiter
+    # so an exact match also works for the last (or only) recorded profile.
+    case "$PREVIOUS_INSTALL_PROFILES"$'\n' in
       *$'\n'"$1"$'\n'*) return 0 ;;
       *) return 1 ;;
     esac
@@ -858,7 +878,7 @@ EOF
     IFS='|' read -r src dest _label _component _kind _managed_tool <<EOF
 $entry
 EOF
-    uninstall_mapped_directory "$src" "$dest"
+    uninstall_mapped_directory "$src" "$dest" "$_managed_tool"
   done
 
   for entry in "${FILE_TARGETS[@]+"${FILE_TARGETS[@]}"}"; do
@@ -870,7 +890,11 @@ EOF
         echo "Error: refusing to remove target outside home: $dest" >&2
         exit 1
       fi
-      rm -f "$dest"
+      if matches_installed_template "$_src" "$dest"; then
+        rm -f "$dest"
+      else
+        echo "Preserved customized tool configuration."
+      fi
     fi
   done
 
@@ -889,12 +913,15 @@ EOF
   done < <(get_managed_mirror_names)
 
   for spec in "${SYNC_MIRROR_SPECS[@]}"; do
-    IFS='|' read -r program rel _prefix <<< "$spec"
+    IFS='|' read -r program rel prefix <<< "$spec"
     if ! sync_mirror_selected "$program"; then
       continue
     fi
     mirror_root="$HOME_PATH/$rel"
     if [ -d "$mirror_root" ]; then
+      if [ "$BACKUP_DIR_CREATED" = true ] && [ -f "$mirror_root/.orquestrador-managed-skills.json" ]; then
+        node "$REPO_ROOT/scripts/install-profile-state.js" retire-mirror "$mirror_root" "$BACKUP_DIR" "$prefix"
+      fi
       remove_empty_parents_under_root "$mirror_root" "$HOME_PATH"
     fi
   done
@@ -990,6 +1017,9 @@ if [ -d "$TARGET_ORQUESTRADOR" ]; then
   fi
   node "$REPO_ROOT/scripts/managed-files.js" preserve "$TARGET_ORQUESTRADOR" "$STAGED_ORQUESTRADOR" "$BACKUP_DIR/update-artifacts"
 fi
+if [ -d "$BACKUP_DIR/$LEGACY_ORQUESTRADOR_NAME" ]; then
+  node "$REPO_ROOT/scripts/update-migrations.js" restore-interaction "$STAGED_ORQUESTRADOR" "$BACKUP_DIR/$LEGACY_ORQUESTRADOR_NAME"
+fi
 
 if [ -d "$TARGET_ORQUESTRADOR" ]; then
   if ! path_under_root "$TARGET_ORQUESTRADOR" "$HOME_PATH"; then
@@ -1023,10 +1053,8 @@ for entry in "${TARGETS[@]+"${TARGETS[@]}"}"; do
   IFS='|' read -r src dest label _component _kind managed_tool <<EOF
 $entry
 EOF
-  if [ -n "$managed_tool" ] && { [ -f "$dest/.maestro-managed" ] || { [ "$managed_tool" = "opencode" ] && [ -f "$dest/opencode.json" ]; }; }; then
-    # Maestro-managed or existing OpenCode tool profile: the tree mirror stays authoritative, but a
-    # settings file that already exists is merged, never wiped, so user-owned
-    # root keys (an OpenCode `provider` block, for example) survive reinstalls.
+  if [ -n "$managed_tool" ]; then
+    # Existing tool settings need preservation even before the first marker.
     copy_tree_preserving "$src" "$dest" "${BACKUP_DIR:-}/$label"
   else
     copy_tree_with_placeholders "$src" "$dest"
@@ -1043,7 +1071,14 @@ for entry in "${FILE_TARGETS[@]+"${FILE_TARGETS[@]}"}"; do
   IFS='|' read -r src dest _label _component _kind <<EOF
 $entry
 EOF
-  copy_with_placeholders "$src" "$dest"
+  if [ -f "$dest" ] || [ -L "$dest" ]; then
+    staged="$(mktemp "${TMPDIR:-/tmp}/maestro-profile-XXXXXX")"
+    copy_with_placeholders "$src" "$staged"
+    node "$REPO_ROOT/scripts/install-profile-file.js" install "$staged" "$dest" || { rm -f "$staged"; exit 1; }
+    rm -f "$staged"
+  else
+    copy_with_placeholders "$src" "$dest"
+  fi
 done
 
 chmod +x \

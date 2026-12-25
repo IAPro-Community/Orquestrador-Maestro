@@ -12,6 +12,19 @@ const compat = require("../extensions/omp/compat.json");
 const extensionFile = path.join(root, "cli/extensions/omp/maestro.mjs");
 const hostModelFile = path.join(root, "cli/extensions/omp/host-model.mjs");
 const MARKER = ".maestro-omp-install";
+const RETAINED = ".maestro-omp-retained";
+
+// A filename alone is not evidence that this is our installation. In
+// particular, never update or remove a directory reached through a link.
+function ownsHost(dir, marker = MARKER) {
+  try {
+    const file = path.join(dir, marker);
+    if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) return false;
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    return [record.omp, record.bun].every(v => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v))
+      && typeof record.installedAt === "string" && Number.isFinite(Date.parse(record.installedAt));
+  } catch { return false; }
+}
 
 const parse = v => { const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || "")); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
 const cmp = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
@@ -42,7 +55,7 @@ const ompCli = dir => path.join(dir, "node_modules", "@oh-my-pi", "pi-coding-age
 function detectOmp({ env = process.env, exec = run } = {}) {
   const candidates = [];
   const dir = dataDir(env);
-  if (fs.existsSync(path.join(dir, MARKER)) && bunBinary(dir) && fs.existsSync(ompCli(dir))) {
+  if (ownsHost(dir) && bunBinary(dir) && fs.existsSync(ompCli(dir))) {
     candidates.push({ kind: "isolated", dir, command: bunBinary(dir), prefix: [ompCli(dir)], agentDir: path.join(dir, "agent") });
   }
   if (env.MAESTRO_OMP_BIN) candidates.push({ kind: "override", command: env.MAESTRO_OMP_BIN, prefix: [] });
@@ -70,10 +83,13 @@ const HOST_LOOK = {
   composer: "  shape: claude\n",
   statusLine: "  preset: custom\n  separator: slash\n  leftSegments: [path, git]\n  rightSegments: []\n  transparent: true\n"
 };
+const INITIAL_KEYS = "app.thinking.cycle: []\n";
+const INITIAL_CONFIG = "setupVersion: 3\n" + Object.entries(HOST_LOOK).map(([section, body]) => section + ":\n" + body).join("");
 function seedHost(agentDir) {
   // Only for the isolated install: skips OMP's first-run login wizard because Maestro mode needs no host model.
   fs.mkdirSync(agentDir, { recursive: true });
   const config = path.join(agentDir, "config.yml");
+  if (!fs.lstatSync(agentDir).isDirectory() || fs.lstatSync(config, { throwIfNoEntry: false })?.isSymbolicLink()) return;
   // OMP's default bar shows its own model, context and icons that common fonts cut in half; Maestro uses none of it.
   // A section that already exists, edited or not, is kept.
   let current = fs.existsSync(config) ? fs.readFileSync(config, "utf8") : "setupVersion: 3\n";
@@ -84,7 +100,7 @@ function seedHost(agentDir) {
   if (current !== before || !fs.existsSync(config)) fs.writeFileSync(config, current);
   // Removes the "change thinking effort" hint, which only concerns OMP's own model.
   if (!["yml", "yaml", "json"].some(ext => fs.existsSync(path.join(agentDir, "keybindings." + ext)))) {
-    fs.writeFileSync(path.join(agentDir, "keybindings.yml"), "app.thinking.cycle: []\n");
+    fs.writeFileSync(path.join(agentDir, "keybindings.yml"), INITIAL_KEYS);
   }
   // OMP would otherwise open on a dialog about importing Claude Code files, which Maestro does not need.
   const reviewed = path.join(agentDir, "foreign-config-reviewed");
@@ -101,28 +117,78 @@ function install({ env = process.env, exec = run, dryRun = false } = {}) {
   const specs = [`${compat.omp.package}@${compat.omp.tested}`, `${compat.bun.package}@${compat.bun.install}`];
   const plan = { dir, steps: [["npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", ...specs]], [process.execPath, [path.join("node_modules", "bun", "install.js")]]] };
   if (dryRun) return { ok: true, dryRun: true, ...plan };
-  if (fs.existsSync(dir) && !fs.existsSync(path.join(dir, MARKER)) && fs.readdirSync(dir).length) {
+  const managed = ownsHost(dir) || ownsHost(dir, RETAINED);
+  const linked = [dir, ...[MARKER, RETAINED, "package.json", "package-lock.json", "node_modules"].map(name => path.join(dir, name))]
+    .some(file => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+  if (linked || (fs.existsSync(dir) && !managed && fs.readdirSync(dir).length)) {
     return { ok: false, code: "INSTALL_DIR_NOT_OURS", message: "O diretório já existe e não foi criado pelo Maestro: " + dir };
   }
-  fs.mkdirSync(dir, { recursive: true });
+  // On a first install, keep npm's partial files out of the final directory.
+  // An interrupted download must not turn the next attempt into INSTALL_DIR_NOT_OURS.
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const target = managed ? dir : fs.mkdtempSync(path.join(path.dirname(dir), ".maestro-omp-stage-"));
+  try {
+    const result = installInto(target, plan, exec);
+    if (!result.ok) return result;
+    if (!managed) {
+      if (fs.existsSync(dir)) fs.rmdirSync(dir); // refuses a non-empty directory
+      fs.renameSync(target, dir);
+    }
+    fs.rmSync(path.join(dir, RETAINED), { force: true });
+    return { ok: true, dir, omp: compat.omp.tested, bun: compat.bun.install };
+  } finally {
+    if (!managed && fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
+  }
+}
+
+function installInto(dir, plan, exec) {
   if (!fs.existsSync(path.join(dir, "package.json"))) fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "maestro-omp-host", private: true }) + "\n");
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   const first = exec(npm, plan.steps[0][1], { cwd: dir, timeout: 600000 });
-  if (!first.ok) return { ok: false, code: "INSTALL_NPM_FAILED", message: first.stderr.trim().split("\n").slice(-3).join(" | ") };
+  if (!first.ok) return { ok: false, code: "INSTALL_NPM_FAILED", message: first.error?.code === "ENOENT"
+    ? "npm não encontrado. Instale o npm e repita maestro-cli install."
+    : first.stderr.trim().split("\n").slice(-3).join(" | ") };
   const second = exec(process.execPath, [path.join(dir, "node_modules", "bun", "install.js")], { cwd: path.join(dir, "node_modules", "bun"), timeout: 600000 });
   if (!second.ok) return { ok: false, code: "INSTALL_BUN_FAILED", message: second.stderr.trim().split("\n").slice(-3).join(" | ") };
   fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ omp: compat.omp.tested, bun: compat.bun.install, installedAt: new Date().toISOString() }) + "\n");
   seedHost(path.join(dir, "agent"));
-  return { ok: true, dir, omp: compat.omp.tested, bun: compat.bun.install };
+  return { ok: true };
+}
+
+// A used OMP host stores settings, local models and sessions in agent/. Keep
+// that directory in place. Never copy credentials into a new backup.
+function hasHostData(dir) {
+  const generated = [MARKER, "node_modules", "package.json", "package-lock.json", "agent"];
+  if (fs.readdirSync(dir).some(name => !generated.includes(name))) return true;
+  const agent = path.join(dir, "agent");
+  const stat = fs.lstatSync(agent, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isDirectory()) return true;
+  return fs.readdirSync(agent).some(name => {
+    const file = path.join(agent, name);
+    if (!fs.lstatSync(file).isFile()) return true;
+    if (name === "config.yml") return fs.readFileSync(file, "utf8") !== INITIAL_CONFIG;
+    if (name === "keybindings.yml") return fs.readFileSync(file, "utf8") !== INITIAL_KEYS;
+    if (name === "foreign-config-reviewed") return !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n$/.test(fs.readFileSync(file, "utf8"));
+    return true;
+  });
 }
 
 // Removes only a directory this launcher created (marker file); never the global OMP nor Maestro's own state.
 function uninstall({ env = process.env } = {}) {
   const dir = dataDir(env);
   if (!fs.existsSync(dir)) return { ok: true, removed: false, dir };
-  if (!fs.existsSync(path.join(dir, MARKER))) return { ok: false, code: "UNINSTALL_NOT_OURS", message: "Recusado: " + dir + " não foi instalado por este launcher." };
+  if (!ownsHost(dir)) {
+    if (ownsHost(dir, RETAINED)) return { ok: true, removed: false, retained: true, dir };
+    return { ok: false, code: "UNINSTALL_NOT_OURS", message: "Recusado: " + dir + " não foi instalado por este launcher." };
+  }
+  if (hasHostData(dir)) {
+    fs.rmSync(path.join(dir, "node_modules"), { recursive: true, force: true });
+    fs.renameSync(path.join(dir, MARKER), path.join(dir, RETAINED));
+    return { ok: true, removed: true, retained: true, dir };
+  }
   fs.rmSync(dir, { recursive: true, force: true });
   return { ok: true, removed: true, dir };
 }
 
-module.exports = { compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, MARKER, root };
+module.exports = { compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, ownsHost, MARKER, root };

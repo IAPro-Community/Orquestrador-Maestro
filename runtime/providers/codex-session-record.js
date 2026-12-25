@@ -15,11 +15,18 @@ function insideOf(root, target) {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-function findRollout(home, threadId) {
+function findRollout(home, threadId, { nexusHome } = {}) {
   if (!path.isAbsolute(home) || home.includes("\0") || !UUID.test(threadId)) return null;
   let realHome, sessions;
   try { realHome = fs.realpathSync(home); sessions = fs.realpathSync(path.join(home, "sessions")); } catch { return null; }
-  if (!insideOf(realHome, sessions)) return null;
+  if (!insideOf(realHome, sessions)) {
+    // Nexus may link the profile's sessions to the real user's shared Codex history.
+    // Compare the resolved target to the literal expected path so redirected roots fail closed.
+    if (!nexusHome || !path.isAbsolute(nexusHome)) return null;
+    try {
+      if (sessions !== path.join(fs.realpathSync(nexusHome), ".codex", "sessions")) return null;
+    } catch { return null; }
+  }
   const names = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
   const wanted = new RegExp("^rollout-\\d{4}-\\d{2}-\\d{2}T[\\d-]+-" + threadId + "\\.jsonl$");
   for (const year of names(sessions).filter(e => e.isDirectory() && /^\d{4}$/.test(e.name))) {
@@ -60,9 +67,9 @@ function readSessionModels(file, threadId) {
   return { threadId, models: [...models].sort(), turns };
 }
 
-async function observeFromSessionRecord(home, threadId, { attempts = 10, delayMs = 200 } = {}) {
+async function observeFromSessionRecord(home, threadId, { attempts = 10, delayMs = 200, nexusHome } = {}) {
   for (let i = 0; i < attempts; i++) {
-    const file = findRollout(home, threadId);
+    const file = findRollout(home, threadId, { nexusHome });
     if (file) { const record = readSessionModels(file, threadId); if (record && record.turns > 0) return record; }
     await sleep(delayMs);
   }

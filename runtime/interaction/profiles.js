@@ -25,6 +25,7 @@ function listProfiles({ root = resolveMaestroRoot() } = {}) {
   const found = new Map();
   const add = (source, dir, file) => {
     const id = file.slice(0, -5);
+    if (id === BUILTIN) return; // Match getProfile even if an old user file shadows the reserved name.
     try { found.set(id, { id, source, ...describe(loadTaskProfile(path.join(dir, file))) }); }
     catch (error) { found.set(id, { id, source, invalid: error.code || "PROFILE_INVALID", message: String(error.message).slice(0, 160) }); }
   };
@@ -52,6 +53,7 @@ function saveProfile(raw, { root = resolveMaestroRoot(), overwrite = false } = {
   fs.writeFileSync(probe, JSON.stringify(raw));
   let profile;
   try { profile = loadTaskProfile(probe); } finally { fs.rmSync(probe, { force: true }); }
+  if (profile.id === BUILTIN) throw blocked("PROFILE_RESERVED", "Nome reservado ao perfil integrado " + BUILTIN + ". Escolha outro nome.");
   const target = path.join(dir, profile.id + ".json");
   if (fs.existsSync(target) && !overwrite) throw blocked("PROFILE_EXISTS", "Já existe um perfil " + profile.id + ".");
   fs.writeFileSync(target, JSON.stringify(raw, null, 2) + "\n");

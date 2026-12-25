@@ -2,39 +2,58 @@
 // What the next task may know about the previous ones: the request, the files and the outcome of the last three.
 // Kept in <project>/.orquestrador (never versioned) and sent only to the planner. Never a transcript, plan or diff.
 const fs = require("node:fs");
-const path = require("node:path");
+const { sessionFile, stageRecord } = require("./session-files");
+const { ownsSession, headOf } = require("./session-base");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 
 const MAX_TURNS = 3, MAX_CHARS = 1500, MAX_AGE_MS = 24 * 3600 * 1000;
-const fileOf = (projectPath, name) => path.join(projectPath, ".orquestrador", "runtime", name + ".json");
+const fileOf = (projectPath, name) => sessionFile(projectPath, name + ".json");
 const read = (projectPath, name) => { try { return JSON.parse(fs.readFileSync(fileOf(projectPath, name), "utf8")); } catch { return null; } };
 function write(projectPath, name, value) {
   const file = fileOf(projectPath, name);
   if (value === null) return fs.rmSync(file, { force: true });
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(stageRecord(file, value), file);
 }
 
 const OUTCOMES = { applied: "aplicado no projeto", discarded: "descartado pelo usuário", pending: "pronto, ainda não aplicado", answered: "pergunta respondida", failed: "não concluído", undone: "desfeito pelo usuário" };
 
-function remember(projectPath, { task, files = [], outcome }, now = Date.now()) {
-  const turns = (read(projectPath, "conversation")?.turns || []).slice(-(MAX_TURNS - 1));
-  turns.push({ at: now, task: sanitizeDiagnostic(String(task)).slice(0, 400), files: files.slice(0, 12), outcome });
-  write(projectPath, "conversation", { turns });
-}
-function setLastOutcome(projectPath, outcome) {
-  const turns = read(projectPath, "conversation")?.turns || [];
-  if (turns.length) { turns.at(-1).outcome = outcome; write(projectPath, "conversation", { turns }); }
-}
-function recall(projectPath, now = Date.now()) {
-  const turns = (read(projectPath, "conversation")?.turns || []).filter(turn => now - turn.at < MAX_AGE_MS);
-  const lines = turns.map(turn => "- Pedido: " + turn.task + (turn.files.length ? " | Arquivos: " + turn.files.join(", ") : "") + " | Resultado: " + (OUTCOMES[turn.outcome] || OUTCOMES.failed));
-  while (lines.join("\n").length > MAX_CHARS) lines.shift();
-  return lines.join("\n");
-}
+// Classic mode keeps its original project files. Orchestrated conversations
+// never consume another chat's pending worktree or send its recent prompts.
+function forConversation(key) {
+  if (key != null && !/^[0-9a-f]{64}$/.test(key)) throw new Error("Conversa inválida.");
+  const history = key ? "conversation-" + key : "conversation";
+  const pending = key ? "pending-" + key : "pending";
 
-// A result waiting for a decision ("pedir ajuste", "decidir depois", failed tests that can be corrected).
-const getPending = projectPath => { const p = read(projectPath, "pending"); return p && fs.existsSync(String(p.workspace)) ? p : null; };
-const setPending = (projectPath, value) => write(projectPath, "pending", value);
+  function remember(projectPath, { task, files = [], outcome }, now = Date.now()) {
+    const turns = (read(projectPath, history)?.turns || []).slice(-(MAX_TURNS - 1));
+    turns.push({ at: now, task: sanitizeDiagnostic(String(task)).slice(0, 400), files: files.slice(0, 12), outcome });
+    write(projectPath, history, { turns });
+  }
+  function setLastOutcome(projectPath, outcome) {
+    const turns = read(projectPath, history)?.turns || [];
+    if (turns.length) { turns.at(-1).outcome = outcome; write(projectPath, history, { turns }); }
+  }
+  function recall(projectPath, now = Date.now()) {
+    const turns = (read(projectPath, history)?.turns || []).filter(turn => now - turn.at < MAX_AGE_MS);
+    const lines = turns.map(turn => "- Pedido: " + turn.task + (turn.files.length ? " | Arquivos: " + turn.files.join(", ") : "") + " | Resultado: " + (OUTCOMES[turn.outcome] || OUTCOMES.failed));
+    while (lines.join("\n").length > MAX_CHARS) lines.shift();
+    return lines.join("\n");
+  }
 
-module.exports = { remember, setLastOutcome, recall, getPending, setPending, MAX_CHARS };
+  // A result waiting for a decision ("pedir ajuste", "decidir depois", failed tests that can be corrected).
+  function getPending(projectPath) {
+    const file = fileOf(projectPath, pending);
+    if (!fs.existsSync(file)) return null;
+    const p = read(projectPath, pending);
+    if (!p || !Array.isArray(p.paths) || !p.paths.every(file => typeof file === "string") ||
+        !Array.isArray(p.sessions) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(p.origin) || !ownsSession(projectPath, p) ||
+        (p.resultHead !== undefined && p.resultHead !== headOf(p.workspace))) {
+      throw Object.assign(new Error("Não foi possível validar a sessão pendente. Os arquivos foram preservados."), { code: "SESSION_INVALID_PENDING" });
+    }
+    return p;
+  }
+  const setPending = (projectPath, value) => write(projectPath, pending, value);
+
+  return { key, remember, setLastOutcome, recall, getPending, setPending };
+}
+module.exports = { ...forConversation(), forConversation, MAX_CHARS };

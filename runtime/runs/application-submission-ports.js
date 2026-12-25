@@ -107,6 +107,11 @@ function createApplicationSubmissionPorts({
         projectId: manifest.projectId,
         workspacePath: binding.workspace,
         providerId: target.providerId,
+        // Durable admission already carries a human approval receipt. AGY's
+        // print-mode defaults inherit the user's saved agent mode, which may
+        // be `plan`; make an approved durable execution explicit per call so
+        // it does not silently return success without editing the worktree.
+        ...(target.providerId === "agy" ? { mode: "accept-edits" } : {}),
         // "none" means no explicit sandbox guarantee; do not translate it
         // into an unsafe provider-specific permission escalation.
         sandbox: target.sandbox === "none" ? undefined : target.sandbox,

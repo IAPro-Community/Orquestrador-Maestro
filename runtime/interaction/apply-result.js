@@ -3,8 +3,10 @@
 // take the last one back. Never commits, never stages, never overwrites an edit the user made meanwhile.
 const fs = require("node:fs");
 const path = require("node:path");
+const { sessionFile, stageRecord } = require("./session-files");
 const { execFileSync } = require("node:child_process");
 const { blocked } = require("./task-session");
+const { projectRef } = require("./session-base");
 
 const git = (cwd, args, input, encoding = "utf8") => execFileSync("git", args, { cwd, input, encoding, stdio: ["pipe", "pipe", "pipe"], timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
 const range = origin => origin ? [origin, "HEAD"] : ["HEAD"];
@@ -27,54 +29,67 @@ const readPatch = (workspacePath, { origin } = {}) => git(workspacePath, ["diff"
 function changedSinceStart(workspacePath, projectPath, origin, file) {
   let before = null;
   try { before = git(workspacePath, ["rev-parse", "--verify", "-q", (origin || "HEAD") + ":" + file]).trim(); } catch { /* new file */ }
-  const full = path.join(projectPath, file);
+  const root = fs.realpathSync(projectPath);
+  const full = path.resolve(root, file);
+  if (!full.startsWith(root + path.sep)) return true;
+  let current = full;
+  while (current !== root) {
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+    current = path.dirname(current);
+  }
   const exists = fs.existsSync(full);
   if (before === null) return exists;
   return !exists || git(projectPath, ["hash-object", "--", file]).trim() !== before;
 }
 
-const undoFile = projectPath => path.join(projectPath, ".orquestrador", "runtime", "last-apply.json");
+const undoFile = projectPath => sessionFile(projectPath, "last-apply.json");
 
-function applyChange({ workspacePath, projectPath, origin }) {
+function applyChange({ workspacePath, projectPath, origin, conversationKey, expectedPatch, expectedRef }) {
+  if (expectedRef && projectRef(projectPath) !== expectedRef) throw blocked("APPLY_STALE");
   const files = summarizeChange(workspacePath, { origin });
   if (!files.length) throw blocked("APPLY_NOTHING", "A sessão não alterou nenhum arquivo.");
   if (files.some(file => changedSinceStart(workspacePath, projectPath, origin, file.path))) {
     throw blocked("APPLY_LOCAL_CHANGES", "Você alterou os mesmos arquivos depois que a tarefa começou.");
   }
   const patch = readPatch(workspacePath, { origin });
+  if (expectedPatch && !patch.equals(expectedPatch)) throw blocked("APPLY_STALE");
   try { git(projectPath, ["apply", "--check", "--whitespace=nowarn", "-"], patch); }
   catch { throw blocked("APPLY_CONFLICT", "O projeto mudou desde o início da tarefa e a alteração não se encaixa mais."); }
   // The record is written before the change and takes its place only after it. If it cannot be written, the older
   // record is removed: better no undo than one that reverts a different change.
-  const record = undoFile(projectPath), next = record + ".next";
-  let recorded = false;
+  const record = undoFile(projectPath);
+  let next;
   try {
-    fs.mkdirSync(path.dirname(record), { recursive: true });
-    fs.writeFileSync(next, JSON.stringify({ appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") }), { mode: 0o600 });
-    recorded = true;
+    next = stageRecord(record, { conversationKey, ref: projectRef(projectPath), appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") });
   } catch { /* only undo becomes unavailable */ }
   try { git(projectPath, ["apply", "--whitespace=nowarn", "-"], patch); }
-  catch (error) { fs.rmSync(next, { force: true }); throw error; }
-  try { if (recorded) fs.renameSync(next, record); else fs.rmSync(record, { force: true }); }
+  catch (error) { if (next) fs.rmSync(next, { force: true }); throw error; }
+  try { if (next) fs.renameSync(next, record); else fs.rmSync(record, { force: true }); }
   catch { fs.rmSync(record, { force: true }); }
   return Object.freeze({ files });
 }
 
 // Reverts the last applied result. Later edits elsewhere in the same files survive; overlapping ones block the undo.
-function undoLastApply(projectPath) {
+function undoLastApply(projectPath, conversationKey) {
   let last;
   try { last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8")); } catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
+  if (conversationKey && conversationKey !== last.conversationKey) throw blocked("UNDO_CONFLICT", "A última aplicação é de outra conversa.");
+  if (last.ref && last.ref !== projectRef(projectPath)) throw blocked("UNDO_CONFLICT", "A branch ou o commit mudou desde a aplicação.");
   const patch = Buffer.from(last.patch, last.encoding === "base64" ? "base64" : "utf8");
   try { git(projectPath, ["apply", "-R", "--check", "--whitespace=nowarn", "-"], patch); }
   catch { throw blocked("UNDO_CONFLICT", "Os arquivos mudaram depois da aplicação."); }
   git(projectPath, ["apply", "-R", "--whitespace=nowarn", "-"], patch);
   fs.rmSync(undoFile(projectPath), { force: true });
-  return Object.freeze({ files: Object.freeze([...last.files]) });
+  return Object.freeze({ files: Object.freeze([...last.files]), conversationKey: last.conversationKey });
 }
 
 // Files of the change that "undo" would take back.
-function lastApplied(projectPath) {
-  try { return JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8")).files; }
+function lastApplied(projectPath, conversationKey) {
+  try {
+    const last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8"));
+    if (conversationKey && conversationKey !== last.conversationKey) throw Error();
+    return last.files;
+  }
   catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
 }
 

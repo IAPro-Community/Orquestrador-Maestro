@@ -59,3 +59,68 @@ test("activity: tool and project path only, for every harness", () => {
   tracker.push(JSON.stringify(claude("Edit", { file_path: "/w/a.js" })) + "\n");
   assert.deepEqual(seen, ["lendo a.js", "editando a.js"], "split chunks joined, repeats and bursts dropped");
 });
+
+test("a short terminal can read routing details without accepting a hidden selection", async () => {
+  const { ask } = await import("../cli/extensions/omp/screen.mjs");
+  let view, result;
+  const ctx = { ui: { custom: factory => { view = factory({ requestRender() {}, size: () => ({ rows: 12 }) }, {}, {}, key => { result = key; }); } } };
+  await ask(ctx, { scrollMenu: true, title: "Conversa", lines: Array.from({ length: 11 }, (_, i) => "Detalhe " + i),
+    options: [{ key: "yes", label: "Usar sugestão" }, { key: "cancel", label: "Cancelar" }] });
+  const read = () => {
+    const screen = view.render(40);
+    assert.equal(screen.length, 12);
+    return screen.join("\n");
+  };
+  assert.match(read(), /❯ Usar sugestão/);
+  view.handleInput("\x1b[5~");
+  assert.match(read(), /Detalhe 0/);
+  view.handleInput("\r");
+  assert.equal(result, undefined);
+  assert.match(read(), /❯ Usar sugestão/);
+  view.handleInput("\x1b[B");
+  assert.match(read(), /❯ Cancelar/);
+  view.handleInput("\r");
+  assert.equal(result, "cancel");
+});
+
+test("plan approval still shows the action after resizing, and Enter cannot confirm from a hidden row", async () => {
+  const { ask } = await import("../cli/extensions/omp/screen.mjs");
+  let view, result, rows = 36;
+  const ctx = { ui: { custom: factory => { view = factory({ requestRender() {}, size: () => ({ rows }) }, {}, {}, key => { result = key; }); } } };
+  await ask(ctx, { title: "Revise o plano antes de continuar", lines: Array.from({ length: 15 }, (_, i) => "Passo " + i),
+    options: [{ key: "yes", label: "Executar" }, { key: "no", label: "Cancelar" }] });
+  const read = width => {
+    const screen = view.render(width);
+    assert.equal(screen.length, rows);
+    assert.ok(screen.every(line => [...line.replace(/\x1b\[\d+m/g, "")].length <= width));
+    return screen.join("\n");
+  };
+  assert.match(read(125), /Passo 0[\s\S]+❯ Executar/);
+  rows = 13;
+  assert.match(read(48), /❯ Executar[\s\S]+PgUp/);
+  view.handleInput("\x1b[5~");
+  assert.doesNotMatch(read(48), /Executar/);
+  view.handleInput("\r");
+  assert.equal(result, undefined);
+  assert.match(read(48), /❯ Executar/);
+  view.handleInput("\x1b[B");
+  assert.match(read(28), /❯ Cancelar/);
+  view.handleInput("\r");
+  assert.equal(result, "no");
+});
+
+test("the model picker describes a user override instead of advertising the shipped preset", async () => {
+  const { openMenu } = await import("../cli/extensions/omp/menu.mjs");
+  const custom = { id: "haiku-haiku", source: "user", planner: "claude/claude-sonnet-5-5", executor: "claude/claude-haiku-5-5" };
+  let choices;
+  await openMenu({
+    ctx: { ui: { select: async (title, options) => {
+      if (title.startsWith("Maestro")) return "Modelos";
+      choices = options;
+    } } },
+    catalog: async () => ({ providers: ["claude"] }),
+    state: async () => ({ active: { mode: "maestro" }, profiles: [custom], current: custom })
+  });
+  assert.ok(choices.some(label => label.startsWith("haiku-haiku — claude/claude-sonnet-5-5")));
+  assert.equal(choices.some(label => label.startsWith("Econômico")), false);
+});

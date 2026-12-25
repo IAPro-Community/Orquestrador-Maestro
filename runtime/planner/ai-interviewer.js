@@ -11,19 +11,21 @@ const { BatchRefinementCoordinator } = require("./batch-refinement-coordinator")
 const { ClackBatchInteractionAdapter } = require("./clack-batch-adapter");
 
 class AiInterviewer {
-  constructor({ resolvedSkills, preflightFacts, application, intent, aiProvider = "opencode", prompts = defaultPrompts, maxDiscoveryRounds, autoPolicy }) {
+  constructor({ resolvedSkills, preflightFacts, application, intent, aiProvider = "opencode", workspacePath = process.cwd(), prompts = defaultPrompts, maxDiscoveryRounds, autoPolicy }) {
     this.p = prompts;
     this.resolvedSkills = resolvedSkills;
     this.facts = preflightFacts;
     this.app = application;
     this.intent = intent;
     this.aiProvider = aiProvider;
+    this.scope = { providerId: aiProvider, workspacePath };
     this.maxDiscoveryRounds = maxDiscoveryRounds;
     this.autoPolicy = autoPolicy;
     this.conversationHistory = [];
     this.intentSpec = createIntentSpec(intent);
     this.refiner = new IntentRefiner({
       aiProvider,
+      workspacePath,
       application,
       taskRelevantContext: { items: Object.entries(preflightFacts || {}).map(([k, v]) => ({ key: k, value: v, type: "FACT" })) }
     });
@@ -59,8 +61,8 @@ class AiInterviewer {
 
   async _runBatchRefinementDefault(provider) {
     const taskRelevantContext = { items: Object.entries(this.facts || {}).map(([k, v]) => ({ key: k, value: v, type: "FACT" })) };
-    const discoverer = new BatchIntentDiscoverer({ provider });
-    const reconciler = new IntentReconciler({ provider });
+    const discoverer = new BatchIntentDiscoverer({ provider, ...this.scope });
+    const reconciler = new IntentReconciler({ provider, ...this.scope, throwOnFailure: true });
     const adapter = new ClackBatchInteractionAdapter({ prompts: this.p });
 
     const coordinator = new BatchRefinementCoordinator({
@@ -79,8 +81,8 @@ class AiInterviewer {
       s.stop();
 
       if (result.cancelled) {
-        this.p.log.info("Operacao cancelada pelo usuario.");
-        return this.buildSpec();
+        this.p.log?.info?.("Operação cancelada pelo usuário.");
+        return this._buildAutoStatus("CANCELLED", []);
       }
 
       if (result.blocked) {
@@ -92,7 +94,7 @@ class AiInterviewer {
           ...result.intentSpec,
           status: "REFINING"
         });
-        return this.buildSpec();
+        return this._buildAutoStatus("HUMAN_INPUT_REQUIRED", (result.blockers || []).map(b => b.dimension).filter(Boolean));
       }
 
       if (result.success && result.intentSpec) {
@@ -120,8 +122,8 @@ class AiInterviewer {
         const installation = await provider.detect();
         if (installation.installed) {
           const taskRelevantContext = { items: Object.entries(this.facts || {}).map(([k, v]) => ({ key: k, value: v, type: "FACT" })) };
-          const discoverer = new BatchIntentDiscoverer({ provider });
-          const reconciler = new IntentReconciler({ provider });
+          const discoverer = new BatchIntentDiscoverer({ provider, ...this.scope });
+          const reconciler = new IntentReconciler({ provider, ...this.scope, throwOnFailure: true });
           const adapter = { collectBatch: async () => ({ action: "cancel", answers: {} }) };
           const coordinator = new BatchRefinementCoordinator({ discoverer, reconciler, adapter });
           const result = await coordinator.run(this.intentSpec, taskRelevantContext, this.resolvedSkills, {

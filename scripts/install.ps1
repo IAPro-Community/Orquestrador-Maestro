@@ -247,7 +247,7 @@ function Copy-TreePreservingJson {
   foreach ($file in Get-TreeFiles -SourceDir $SourceDir) {
     $relative = Get-RelativePath -BasePath $SourceDir -Path $file.FullName
     $dest = Join-Path $DestinationDir $relative
-    if ($file.Extension -eq ".json" -and (Test-Path -LiteralPath $dest -PathType Leaf)) {
+    if ($file.Extension -in @(".json", ".toml") -and (Test-Path -LiteralPath $dest -PathType Leaf)) {
       $relDir = Split-Path -Parent $relative
       $fileBackupDir = if ($backupRootDir -and $relDir -and $relDir -ne ".") { Join-Path $backupRootDir $relDir } else { $backupRootDir }
       $staged = Join-Path ([System.IO.Path]::GetTempPath()) ("maestro-profile-" + [guid]::NewGuid().ToString("N") + ".json")
@@ -452,8 +452,21 @@ function Remove-EmptyParentsUnderRoot {
   }
 }
 
+function Test-InstalledTemplate {
+  param([string]$SourceFile, [string]$InstalledFile)
+  $item = Get-Item -LiteralPath $InstalledFile -Force
+  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $rendered = [System.IO.Path]::GetTempFileName()
+  try {
+    Copy-WithPlaceholders -SourceFile $SourceFile -DestinationFile $rendered
+    return (Get-FileHash -LiteralPath $rendered).Hash -eq (Get-FileHash -LiteralPath $InstalledFile).Hash
+  } finally {
+    Remove-Item -LiteralPath $rendered -Force
+  }
+}
+
 function Uninstall-MappedDirectory {
-  param([string]$SourceDir, [string]$DestinationDir)
+  param([string]$SourceDir, [string]$DestinationDir, [string]$ManagedTool)
   if (-not (Test-Path -LiteralPath $DestinationDir)) { return }
   if (-not (Test-PathUnderRoot -Path $DestinationDir -Root $HomePath)) {
     throw "Refusing to uninstall target outside home: $DestinationDir"
@@ -462,9 +475,19 @@ function Uninstall-MappedDirectory {
     $relative = Get-RelativePath -BasePath $SourceDir -Path $sourceFile.FullName
     $dest = Join-Path $DestinationDir $relative
     if (Test-Path -LiteralPath $dest) {
+      if ($ManagedTool -and -not (Test-InstalledTemplate -SourceFile $sourceFile.FullName -InstalledFile $dest)) {
+        Write-Host "Preserved customized file in the $ManagedTool profile."
+        continue
+      }
       Remove-Item -LiteralPath $dest -Force
       Remove-EmptyParentsUnderRoot -Path (Split-Path -Parent $dest) -Root $DestinationDir
     }
+  }
+  $marker = Join-Path $DestinationDir ".maestro-managed"
+  if ($ManagedTool -and (Test-Path -LiteralPath $marker -PathType Leaf) -and
+      -not ((Get-Item -LiteralPath $marker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+      [IO.File]::ReadAllText($marker) -ceq "managed by orquestrador-maestro`ntool: $ManagedTool`n") {
+    Remove-Item -LiteralPath $marker -Force
   }
   Remove-EmptyParentsUnderRoot -Path $DestinationDir -Root $HomePath
 }
@@ -763,14 +786,18 @@ if ($Uninstall) {
     Remove-Item -LiteralPath $TargetAgents -Force
   }
   foreach ($target in $extraTargets) {
-    Uninstall-MappedDirectory -SourceDir $target.Source -DestinationDir $target.Destination
+    Uninstall-MappedDirectory -SourceDir $target.Source -DestinationDir $target.Destination -ManagedTool $target.ManagedTool
   }
   foreach ($target in $extraFileTargets) {
     if (Test-Path -LiteralPath $target.Destination) {
       if (-not (Test-PathUnderRoot -Path $target.Destination -Root $HomePath)) {
         throw "Refusing to remove target outside home: $($target.Destination)"
       }
-      Remove-Item -LiteralPath $target.Destination -Force
+      if (Test-InstalledTemplate -SourceFile $target.Source -InstalledFile $target.Destination) {
+        Remove-Item -LiteralPath $target.Destination -Force
+      } else {
+        Write-Host "Preserved customized tool configuration."
+      }
     }
   }
   $managedMirrorNames = Get-ManagedMirrorNames -SourceRoot $SourceOrquestrador
@@ -783,6 +810,10 @@ if ($Uninstall) {
       if (Test-Path -LiteralPath $candidate) {
         Uninstall-SyncedMirrorDirectory -DestinationDir $candidate -Label "$($spec.LabelPrefix)__$managedName"
       }
+    }
+    if ($script:BackupDirCreated -and (Test-Path -LiteralPath (Join-Path $mirrorRoot ".orquestrador-managed-skills.json") -PathType Leaf)) {
+      & node (Join-Path $RepoRoot "scripts/install-profile-state.js") retire-mirror $mirrorRoot $BackupDir $spec.LabelPrefix
+      if ($LASTEXITCODE -ne 0) { throw "Failed to archive managed skills metadata." }
     }
     Remove-EmptyParentsUnderRoot -Path $mirrorRoot -Root $HomePath
   }
@@ -873,6 +904,11 @@ try {
     & node (Join-Path $RepoRoot "scripts/managed-files.js") preserve $TargetOrquestrador $StagedOrquestrador (Join-Path $BackupDir "update-artifacts")
     if ($LASTEXITCODE -ne 0) { throw "Staged user-file preservation failed." }
   }
+  $legacyBackup = Join-Path $BackupDir $LegacyOrquestradorName
+  if (Test-Path -LiteralPath $legacyBackup -PathType Container) {
+    & node (Join-Path $RepoRoot "scripts/update-migrations.js") restore-interaction $StagedOrquestrador $legacyBackup
+    if ($LASTEXITCODE -ne 0) { throw "Legacy interaction settings migration failed." }
+  }
 
   $previousMoved = $false
   if (Test-Path -LiteralPath $TargetOrquestrador) {
@@ -911,7 +947,7 @@ Copy-WithPlaceholders -SourceFile $SourceAgents -DestinationFile $TargetAgents
 
 foreach ($target in $extraTargets) {
   $markerPath = Join-Path $target.Destination ".maestro-managed"
-  if ($target.ManagedTool -and ((Test-Path -LiteralPath $markerPath -PathType Leaf) -or ($target.ManagedTool -eq "opencode" -and (Test-Path -LiteralPath (Join-Path $target.Destination "opencode.json") -PathType Leaf)))) {
+  if ($target.ManagedTool) {
     Copy-TreePreservingJson -SourceDir $target.Source -DestinationDir $target.Destination -BackupDirLabel $target.Label
   } else {
     Copy-TreeWithPlaceholders -SourceDir $target.Source -DestinationDir $target.Destination
@@ -925,7 +961,18 @@ foreach ($target in $extraTargets) {
   }
 }
 foreach ($target in $extraFileTargets) {
-  Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $target.Destination
+  if (Test-Path -LiteralPath $target.Destination -PathType Leaf) {
+    $staged = [System.IO.Path]::GetTempFileName()
+    try {
+      Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $staged
+      & node (Join-Path $RepoRoot "scripts/install-profile-file.js") install $staged $target.Destination
+      if ($LASTEXITCODE -ne 0) { throw "Failed to merge managed tool settings." }
+    } finally {
+      Remove-Item -LiteralPath $staged -Force
+    }
+  } else {
+    Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $target.Destination
+  }
 }
 
 if (-not $SkipSkillSync) {

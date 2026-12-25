@@ -94,6 +94,8 @@ async function handleSessionCommand(args, { input = process.stdin, output = proc
       await executeTaskSession({ app, projectPath: path.resolve(options.projectPath), profile, task, state, approvedPlannerUse: true,
         signal: controller.signal, approvePlan: async (plan, commands) => {
           printPlan(plan, log);
+          if (commands.length && !require("../../runtime/verification/session-command").isolationTool())
+            log("Sem isolamento de scripts. Só autorize testes se confiar no projeto.");
           log("Verificações: " + commands.map(command => command.command).join(", "));
           return (await ask("Aprova plano e autoriza o implementador " + profile.executor.provider + "/" + profile.executor.model + " (pode usar cota)? [sim/N]: ")) === "sim";
         },

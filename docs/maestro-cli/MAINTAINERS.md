@@ -9,6 +9,10 @@
 | Base da tarefa, aplicar/desfazer, memória curta, atividade | `runtime/interaction/session-base.js`, `apply-result.js`, `conversation.js`, `activity.js` |
 | Transporte privado extensão ⇄ runtime | `cli/extensions/omp/worker.cjs` (NDJSON, um processo por tarefa), `catalog.cjs` (seletores) |
 | Compatibilidade OMP/Bun | `cli/extensions/omp/compat.json` |
+| [Orquestrar](6-orquestrar.md), descoberta e permissões por papel | `cli/commands/orchestrate.js`, `runtime/interaction/orchestrator-discovery.js` |
+| Preferências por conversa e menu compartilhado | `runtime/interaction/orchestration-settings.js`, `cli/orchestration-menu.mjs` |
+| [Chat com cliente nativo](7-chat.md), cópia e diagnóstico | `cli/commands/chat.js`, `runtime/interaction/chat-host.js`, `chat-workspace.js`, `project-brief.js` |
+| Verificações do projeto na sessão | `runtime/verification/session-command.js`, `engine.js`, `runtime/interaction/session-scope.js` |
 | Modos, Goal, estratégia | `runtime/interaction/session-modes.js` |
 | Sessão (plano → implementação → revisão) | `runtime/interaction/task-session.js`, `session-scope.js` |
 | Pendente, aplicar/descartar, trava por projeto | `runtime/interaction/result-lifecycle.js` |
@@ -26,6 +30,19 @@ Princípio: a extensão é só interface. Toda execução termina em `executeTas
 - **Privacidade no OMP:** pedido, plano e diff não entram na sessão dele. As respostas a perguntas entram, porque são a conversa; ficam fora do contexto do modelo do host.
 - **`flexible: true`** liga resposta, arquivos novos, testes sob pedido e passos (`parsePlannerReply`). Sem ele, `parsePlan` continua estrito.
 - **Passos:** a falha de testes em um passo intermediário é tolerada; o último precisa passar.
+
+### Orquestrar
+
+`/orquestrar` usa a identidade de sessão fornecida por OMP. Sem ID, a chave é temporária. A CLI usa `--conversation` ou a conversa padrão. Uma chave derivada do caminho do projeto, interface e identificador separa `orchestration/<chave>.json` na raiz do Maestro e `pending-<chave>.json` e `conversation-<chave>.json` no runtime do projeto. Autorizações de execução nunca são gravadas nessa configuração. Os outros modos mantêm os arquivos anteriores. A trava e o registro de desfazer são do projeto. O desfazer usa a chave da aplicação original ao atualizar o histórico.
+
+A CLI e o OMP passam o perfil confirmado para `runMode`. O planejador pode responder, perguntar ou sugerir um plano. Cada pergunta aceita volta ao mesmo ciclo com os esclarecimentos anteriores. O executor recebe os passos aprovados. Uma verificação final com falha, uma execução confirmada sem edições ou uma criação pendente permite solicitar uma correção. O modo exige `create` para novos caminhos. O controle de escopo emite `SESSION_INCOMPLETE` se o passo fizer apenas parte das criações e `SESSION_NO_CHANGES` se nada mudar. A nova tentativa começa sobre `previous` e mantém a origem do diff, os critérios e o saldo de chamadas. Cada tentativa requer novo consentimento.
+
+Para testar a jornada em isolamento, use os comandos abaixo. O teste de terminal requer a instalação isolada e o tmux indicados na seção de testes.
+
+```sh
+node --test tests/orchestrator-discovery.test.js tests/cli-orchestrate.test.js tests/omp-orchestration.test.js tests/session-modes.test.js
+MAESTRO_OMP_ISO=/tmp/omp node --test --test-name-pattern="Orchestrate in the real TUI" tests/e2e/omp-tui.e2e.test.js
+```
 
 ### Verificação do modelo (model lock)
 

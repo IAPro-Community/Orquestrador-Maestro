@@ -1,11 +1,16 @@
 "use strict";
 
+const { planningScope, providerInstalled, planningOutput } = require("./intent-refiner");
+const { StructuredOutputError } = require("./proposal-parser");
+
 const { extractAssistantText } = require("../providers/provider-output");
 
 class IntentReconciler {
-  constructor({ provider } = {}) {
+  constructor({ provider, providerId = provider?.id, workspacePath = process.cwd(), throwOnFailure = false } = {}) {
     this._provider = provider || null;
+    this._scope = planningScope(providerId, workspacePath);
     this._aiCalls = 0;
+    this._throwOnFailure = throwOnFailure;
   }
 
   get aiCalls() {
@@ -13,7 +18,8 @@ class IntentReconciler {
   }
 
   async reconcile(intentSpec, confirmedAnswers, context, discoveryCandidates = {}) {
-    if (!this._provider || !this._provider.detect || !this._provider.detect()) {
+    if (!await providerInstalled(this._provider)) {
+      if (this._throwOnFailure) throw Object.assign(new Error("Provider not available"), { code: "PROVIDER_UNAVAILABLE" });
       return Object.freeze({ success: false, error: "Provider not available", proposal: null });
     }
 
@@ -24,12 +30,12 @@ class IntentReconciler {
       const handle = await this._provider.execute({
         prompt,
         model: "default",
-        workspacePath: process.cwd()
+        ...this._scope
       });
-      const result = await handle.result;
-      const proposal = this._parseResponse(result.stdout);
+      const proposal = this._parseResponse(planningOutput(await handle.result));
       return Object.freeze({ success: true, error: null, proposal });
     } catch (err) {
+      if (this._throwOnFailure) throw err;
       return Object.freeze({ success: false, error: err.message, proposal: null });
     }
   }
@@ -84,7 +90,7 @@ OUTPUT FORMAT (JSON only):
 
   _parseResponse(stdout) {
     if (!stdout || typeof stdout !== "string") {
-      return { objective: null, addRequirements: [], addConstraints: [], detectedUnknowns: [], question: null };
+      throw new StructuredOutputError("Reconciliation did not produce valid JSON.");
     }
 
     let text = extractAssistantText(stdout) || stdout;
@@ -104,7 +110,7 @@ OUTPUT FORMAT (JSON only):
         question: parsed.question || null
       };
     } catch {
-      return { objective: null, addRequirements: [], addConstraints: [], detectedUnknowns: [], question: null };
+      throw new StructuredOutputError("Reconciliation did not produce valid JSON.");
     }
   }
 }

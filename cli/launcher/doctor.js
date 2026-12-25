@@ -13,6 +13,10 @@ function doctor({ env = process.env, exec = launcher.run, cwd = process.cwd() } 
   const checks = [];
   const add = (id, status, message, action) => checks.push({ id, status, message, ...(action ? { action } : {}) });
 
+  const isolated = require("../../runtime/verification/session-command").isolationTool();
+  add("session-checks", isolated ? "ok" : "warn", isolated
+    ? "Testes das sessões em cópia com escrita isolada e sem rede externa (bubblewrap)"
+    : "Sem isolamento adicional dos testes da sessão", isolated ? undefined : "Só execute scripts locais de projetos de confiança. No Linux, confira o suporte a bubblewrap e namespaces.");
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   nodeMajor >= 20 ? add("node", "ok", "Node " + process.versions.node) : add("node", "fail", "Node " + process.versions.node + " (precisa ≥ 20)", "Instale Node 20.19 ou mais novo.");
   const git = exec("git", ["--version"]);
@@ -50,7 +54,7 @@ function doctor({ env = process.env, exec = launcher.run, cwd = process.cwd() } 
   fs.existsSync(launcher.extensionFile) ? add("extension", "ok", "Extensão Maestro presente") : add("extension", "fail", "Extensão ausente: " + launcher.extensionFile, "Reinstale o pacote do Maestro.");
 
   const dir = launcher.dataDir(env);
-  if (fs.existsSync(path.join(dir, launcher.MARKER))) {
+  if (launcher.ownsHost(dir)) {
     const bun = launcher.bunBinary(dir);
     const version = bun && exec(bun, ["--version"]);
     version?.ok && launcher.satisfies(version.stdout, { min: launcher.compat.bun.min }) ? add("bun", "ok", "Bun " + first(version.stdout) + " (instalação isolada)")

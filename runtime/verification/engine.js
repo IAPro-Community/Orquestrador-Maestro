@@ -1,6 +1,7 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const { sessionCommand } = require("./session-command");
 const { safeEnvironment } = require("../providers/process-execution");
 const { ownProcessGroup, signalManagedProcess } = require("../providers/managed-process");
 const path = require("node:path");
@@ -81,7 +82,10 @@ function runCommand(command, options = {}) {
     }
     let child;
     try {
-      child = spawn(spawnCommand, spawnArgs, { cwd: options.cwd, shell: false, detached: ownProcessGroup, windowsHide: true, env: safeEnvironment() });
+      const env = safeEnvironment();
+      const launch = options.interactive ? sessionCommand(spawnCommand, spawnArgs, options.cwd, env)
+        : { command: spawnCommand, args: spawnArgs, env };
+      child = spawn(launch.command, launch.args, { cwd: options.cwd, shell: false, detached: ownProcessGroup, windowsHide: true, env: launch.env });
     } catch (error) {
       resolve({ exitCode: 1, stdout: "", stderr: String((error && error.message) || error), durationMs: Date.now() - startedAt, timedOut: false, error: String((error && error.message) || error) });
       return;
@@ -131,11 +135,11 @@ function runCommand(command, options = {}) {
 }
 
 class VerificationEngine {
-  async verify({ id, runId, commands, cwd, timeoutMs, signal, notApplicable = false, notApplicableReason = null }) {
+  async verify({ id, runId, commands, cwd, timeoutMs, signal, interactive = false, notApplicable = false, notApplicableReason = null }) {
     const checks = [];
     for (const entry of commands || []) {
       if (signal?.aborted && checks.length) break; // cancelled: the failed check stands, nothing else starts
-      const result = await runCommand(entry.command, { cwd, signal, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
+      const result = await runCommand(entry.command, { cwd, signal, interactive, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
       checks.push(createVerificationCheck({
         name: entry.name,
         command: sanitizeDiagnostic(entry.command, { maxChars: 2000 }),

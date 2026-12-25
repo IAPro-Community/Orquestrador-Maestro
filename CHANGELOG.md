@@ -1,6 +1,10 @@
 # Changelog
 
-## Não lançado — `maestro-cli` (CLI com OMP como host opcional)
+## 1.5.0 (não publicado)
+
+> Release minor proposta: adiciona o Maestro CLI e a orquestração por conversa sem substituir nem alterar os comandos existentes. O candidato continua sujeito aos gates de release; esta mudança não publica o pacote.
+
+### Maestro CLI (OMP como host opcional)
 
 - Novo executável `maestro-cli` (o `orquestrador-maestro` e seus comandos seguem iguais): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
 - Modos `native`, `maestro` e `plan`. *Tentar corrigir* reutiliza a política do Goal Loop do Maestro com limites de tentativas, chamadas e falha repetida.
@@ -33,7 +37,7 @@
 - Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
 
-## Não publicado — correções (linha 1.5.0)
+### Correções e execução durável já preparadas para a linha 1.5.0
 
 - Segurança (#121): o terminal gerenciado aplica a deny-policy; `update` instala a versão exata resolvida; `memory import` descarta campos fora do schema e promoção forjada; telemetria envia só o nome das flags; configuração 0600; cache do manual OpenAI por usuário.
 - Windows (#106): `update` não tenta substituir a própria CLI em execução; mostra o comando a rodar.

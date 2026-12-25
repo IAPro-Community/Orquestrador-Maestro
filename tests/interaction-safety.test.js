@@ -167,3 +167,203 @@ test("the shipped reviewer profile can afford a five step plan", () => {
   const profile = loadTaskProfile(path.join(__dirname, "..", "runtime", "interaction", "profiles", "strong-cheap-reviewer.json"));
   assert.ok(profile.budget.maxCalls >= 8);
 });
+
+test("an approval authorizes exactly the displayed diff even if the workspace is committed again", async t => {
+  const r = repo(t);
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("8"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "reviewed\n");
+  const pending = recordPending(r.root, { last, state: last, task: "a" });
+  const result = await settleResult(r.root, pending, view => {
+    assert.match(view.patch, /reviewed/);
+    fs.writeFileSync(path.join(last.workspace, "a.txt"), "different\n");
+    r.git(last.workspace, "commit", "-qam", "concurrent change");
+    return "apply";
+  });
+  assert.equal(result.code, "APPLY_STALE");
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+  assert.ok(fs.existsSync(last.workspace));
+});
+
+test("resuming a pending proposal after a branch switch does not write to a different branch", async t => {
+  const r = repo(t);
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("9"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "reviewed\n");
+  const pending = recordPending(r.root, { last, state: last, task: "a" });
+  r.git(r.root, "switch", "-qc", "other");
+  const result = await settleResult(r.root, pending, () => "apply");
+  assert.equal(result.code, "APPLY_STALE");
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+  assert.ok(fs.existsSync(last.workspace));
+});
+
+test("session copies cannot follow a tracked link or expose the committed contents of a sensitive file", {skip:process.platform === "win32"}, async t => {
+  const r = repo(t);
+  const { WorkspaceManager } = require("../runtime/workspaces");
+  const outside = path.join(r.tmp,"sentinel");
+  fs.writeFileSync(outside, "synthetic sentinel");
+  fs.writeFileSync(path.join(r.root,".env"),"SYNTHETIC=sentinel\n");
+  fs.symlinkSync(outside, path.join(r.root,"external.txt"));
+  r.git(r.root,"add",".env","external.txt");
+  r.git(r.root,"commit","-qm","synthetic fixture");
+  const m = new WorkspaceManager({sessionRootDirectory:path.join(r.tmp,"sessions")});
+  const w = await m.createSessionWorktree({repositoryPath:r.root,projectId:"p",sessionId:"s"});
+  assert.equal(fs.existsSync(path.join(w.path,".env")),false);
+  assert.equal(fs.existsSync(path.join(w.path,"external.txt")),false);
+  assert.equal(fs.readFileSync(outside,"utf8"),"synthetic sentinel");
+});
+
+test("a failed result cannot be applied even if a client sends an apply decision", async t => {
+  const r = repo(t);
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("10"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace,"a.txt"),"failed\n");
+  const pending = recordPending(r.root,{ last, state:last, task:"a", extra:{repair:"failed check",verified:false} });
+  const result = await settleResult(r.root,pending,()=>"apply");
+  assert.equal(result.code,"APPLY_VERIFICATION_FAILED");
+  assert.equal(fs.readFileSync(path.join(r.root,"a.txt"),"utf8"),"um\n");
+});
+
+test("a retained proposal is tied to a registered session of the same repository", t => {
+  const r = repo(t), other = repo(t);
+  const { setPending, getPending } = require("../runtime/interaction/conversation");
+  const pending = { ...other.worktree("11"), origin: other.git(other.root, "rev-parse", "HEAD").trim(), paths: ["a.txt"] };
+  for (const workspace of [r.root, pending.workspace]) {
+    setPending(r.root, { ...pending, workspace });
+    assert.throws(() => getPending(r.root), { code: "SESSION_INVALID_PENDING" });
+  }
+});
+
+test("a broken pending record cannot be silently overwritten by a new session", t => {
+  const r = repo(t);
+  const { setPending, getPending } = require("../runtime/interaction/conversation");
+  setPending(r.root, { workspace: r.root });
+  fs.writeFileSync(path.join(r.root, ".orquestrador/runtime/pending.json"), "{");
+  assert.throws(() => getPending(r.root), { code: "SESSION_INVALID_PENDING" });
+});
+
+test("metadata symlinks cannot redirect the project lock, pending state or undo record", {skip:process.platform === "win32"}, t => {
+  const r = repo(t);
+  const { lockProject } = require("../runtime/interaction/result-lifecycle");
+  const { setPending } = require("../runtime/interaction/conversation");
+  const outside = path.join(r.tmp, "outside");
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(r.root, ".orquestrador"));
+  assert.throws(() => lockProject(r.root), { code: "SESSION_STATE_UNSAFE" });
+  assert.throws(() => setPending(r.root, {workspace: r.root}), { code: "SESSION_STATE_UNSAFE" });
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("checking tests or explicitly forbidding edits is not consent to change verification", t => {
+  const { asksForTests, parsePlannerReply } = require("../runtime/interaction/task-session");
+  const r = repo(t);
+  for (const task of ["Não altere os testes", "corrija o bug sem tocar em testes", "rode os testes", "o teste falha", "do not edit tests", "run tests", "corrija o produto e execute os testes", "preservar os testes", "create source.js without changing tests"]) {
+    assert.equal(asksForTests(task), false, task);
+    assert.throws(() => parsePlannerReply(JSON.stringify({objective: "editar", create:["tests/new.test.js"]}), r.root, { task, orchestrated:true }), {code:"PLAN_INVALID"});
+  }
+  for (const task of ["adicione um teste", "criar testes de integração", "atualizar os testes", "write a test", "add unit tests", "inclua testes"]) {
+    assert.equal(asksForTests(task), true, task);
+  }
+});
+
+test("project discovery lists checks and mentioned paths without executing scripts or including secrets", t => {
+  const { inspectProject } = require("../runtime/interaction/project-brief");
+  const r = repo(t);
+  fs.writeFileSync(path.join(r.root, "package.json"), JSON.stringify({scripts:{test:"node check.js",preinstall:"bad"},dependencies:{react:"*"}}));
+  fs.writeFileSync(path.join(r.root, "check.js"), "throw Error('must not run')");
+  fs.writeFileSync(path.join(r.root, ".env"), "SYNTHETIC=fixture");
+  const info = inspectProject(r.root, "Ver @check.js @absent.js @.env");
+  assert.deepEqual(info.frameworks, ["react"]);
+  assert.deepEqual(info.languages, ["JavaScript"]);
+  assert.deepEqual(info.targets, [{file:"check.js",listed:true},{file:"absent.js",listed:false}]);
+  assert.deepEqual(info.checks, ["npm run test"]);
+  assert.doesNotMatch(JSON.stringify(info), /env|SYNTHETIC|preinstall|bad/);
+});
+
+test("the interactive verifier cannot modify an external or original file on the isolated Linux path", {
+  skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap, set MAESTRO_CHAT_E2E=1" : false
+}, async t => {
+  const f = await session(t, "success");
+  const sentinels = [path.join(f.root, "original.txt"), path.join(f.tmp, "outside.txt")];
+  for (const file of sentinels) fs.writeFileSync(file, "original");
+  fs.appendFileSync(path.join(f.root, "test/form.test.js"),
+    "\nfor (const file of " + JSON.stringify(sentinels) + ") { try { require('node:fs').writeFileSync(file, 'unexpected'); } catch {} }\n");
+  f.git("add","test/form.test.js"); f.git("commit", "-qm","isolamento de verificação");
+  const { state, error } = await attempt(f);
+  assert.equal(error,null,error?.code);
+  assert.equal(state.implement.verification.status,"passed");
+  for (const file of sentinels) assert.equal(fs.readFileSync(file,"utf8"),"original");
+});
+
+test("the verifier cannot change a source file after a successful check and deliver the changed bytes", SKIP, async t => {
+  const f = await session(t, "success");
+  fs.appendFileSync(path.join(f.root, "test/form.test.js"),
+    "\nrequire('node:fs').appendFileSync('form.js', '// unexpected edit after check');\n");
+  f.git("commit","-qam","verificador que altera a entrada");
+  const {error} = await attempt(f);
+  assert.equal(error?.code,"SESSION_VERIFIED_EDIT_CHANGED");
+  assert.doesNotMatch(fs.readFileSync(path.join(f.root,"form.js"),"utf8"),/unexpected/);
+});
+
+test("a redirected Git index blocks interactive work before the first write", t => {
+  const r = repo(t);
+  const { lockProject } = require("../runtime/interaction/result-lifecycle");
+  const before = process.env.GIT_INDEX_FILE;
+  process.env.GIT_INDEX_FILE = path.join(r.tmp, "synthetic-index");
+  t.after(() => { if (before === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = before; });
+  assert.throws(() => lockProject(r.root), { code: "SESSION_GIT_ENV" });
+  assert.equal(fs.existsSync(path.join(r.root,".orquestrador")),false);
+});
+
+test("retained adjustments do not save credential-like fields from the original task", t => {
+  const r = repo(t);
+  const { recordPending } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("12"), paths: ["a.txt"], origin: r.git(r.root,"rev-parse","HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace,"a.txt"),"a\n");
+  recordPending(r.root, { last, state: last, task: "Ajuste o valor API_KEY=synthetic_value_12345" });
+  const stored = fs.readFileSync(path.join(r.root,".orquestrador/runtime/pending.json"),"utf8");
+  assert.doesNotMatch(stored,/synthetic_value_12345/);
+});
+
+test("a partial or binary review cannot authorize the entire proposal", async t => {
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  for (const contents of ["x".repeat(401000), Buffer.from([0, 1, 2]), Buffer.from([0xe9, 0x20])]) {
+    const r = repo(t);
+    const last = { ...r.worktree("14"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+    fs.writeFileSync(path.join(last.workspace, "a.txt"), contents);
+    const pending = recordPending(r.root, { last, state: last, task: "edit" });
+    let partial;
+    const result = await settleResult(r.root, pending, view => { partial = view.patchTruncated; return "apply"; });
+    assert.equal(result.code, "APPLY_INCOMPLETE_DIFF");
+    assert.equal(partial, true);
+    assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+    assert.equal((await settleResult(r.root, pending, () => "discard")).code, "APPLY_DECLINED");
+    assert.equal(fs.existsSync(last.workspace), false);
+  }
+});
+
+test("the result cannot silently include a new staged path outside the approved list", t => {
+  const { recordPending } = require("../runtime/interaction/result-lifecycle");
+  const r = repo(t);
+  const last = { ...r.worktree("15"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "ok\n");
+  fs.writeFileSync(path.join(last.workspace, "other.txt"), "unexpected\n");
+  r.git(last.workspace, "add", "other.txt");
+  assert.throws(() => recordPending(r.root, { last, state: last, task: "edit" }), {code:"SESSION_SCOPE_VIOLATION"});
+  assert.equal(r.git(last.workspace, "rev-parse", "HEAD").trim(), last.origin);
+  assert.equal(fs.existsSync(path.join(r.root, "other.txt")), false);
+});
+
+test("a changed retained worktree cannot become the base for an adjustment", t => {
+  const { recordPending } = require("../runtime/interaction/result-lifecycle");
+  const { getPending } = require("../runtime/interaction/conversation");
+  const r = repo(t);
+  const last = { ...r.worktree("16"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "ok\n");
+  recordPending(r.root, {last,state:last,task:"edit"});
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "changed\n");
+  r.git(last.workspace, "-c", "core.hooksPath=/dev/null", "commit", "-qam", "later");
+  assert.throws(() => getPending(r.root), {code:"SESSION_INVALID_PENDING"});
+  assert.equal(fs.existsSync(last.workspace), true);
+});

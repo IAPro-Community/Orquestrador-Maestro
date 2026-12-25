@@ -59,7 +59,7 @@ function slugFor(relativePath) {
   const basename = parts.pop();
   // Docusaurus removes numeric document prefixes from the generated route.
   // Keep the search index and its links aligned with the actual doc routes.
-  const routeBasename = basename.replace(/^\d+[-_]/, '');
+  const routeBasename = basename.replace(/^(?!\d{4}-\d{2}-\d{2}[-_])\d+[-_]/, '');
   parts.push(routeBasename);
   const route = parts.join('/');
   return route.endsWith('/README') ? route.slice(0, -7) : route;

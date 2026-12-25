@@ -1,11 +1,14 @@
 // OMP extension: Maestro as the orchestration authority, OMP as the host UI.
 // No OMP inference, no agent tool override, no second scheduler. Text typed in the composer is a request to Maestro
 // (unless the user chose plain OMP), so nobody has to learn a command or reaches the unconfigured host model.
+import { randomUUID } from "node:crypto";
+import settingsStore from "../../../runtime/interaction/orchestration-settings.js";
+import { preferences } from "../../orchestration-menu.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ask, clean } from "./screen.mjs";
 import { FIX_LIMITS, runRequest } from "./run-view.mjs";
-import { openMenu, pickAccount } from "./menu.mjs";
+import { openMenu, pickAccount, pickOrchestration, configureOrchestration } from "./menu.mjs";
 
 const worker = fileURLToPath(new URL("./worker.cjs", import.meta.url));
 const catalogScript = fileURLToPath(new URL("./catalog.cjs", import.meta.url));
@@ -34,6 +37,20 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
     const control = {};   // control.cancel exists only while a request is running
     const details = {};   // last run, shown on demand in the menu
     let busy = false, cached, authorized = "", accounts = {};
+    let fallback = randomUUID(), activeKey, asked = 0;
+    const keyOf = ctx => settingsStore.conversationKey(ctx.cwd, "omp", ctx.sessionManager?.getSessionId?.() || fallback);
+    function enter(ctx) {
+      const key = keyOf(ctx);
+      if (activeKey !== key) {
+        activeKey = key;
+        ++asked;
+        cached = undefined;
+        authorized = "";
+        accounts = {};
+        for (const k of Object.keys(details)) delete details[k];
+      }
+      return key;
+    }
     pi.on("input", (event, ctx) => {
       const text = String(event.text ?? "").trim();
       if (busy) {
@@ -42,7 +59,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
         return { handled: true };
       }
       // Commands (/), shell (!, $) and plain OMP mode keep OMP's own behaviour; everything else is a request.
-      if (!text || /^[/!$]/.test(text) || event.source !== "interactive" || cached?.active?.mode === "native" || (ctx && !ready(ctx))) return;
+      if (!text || /^[/!$]/.test(text) || event.source !== "interactive" || (cached?.active?.mode === "native" && !cached.settings && !cached.settingsError) || (ctx && !ready(ctx))) return;
       return { text: "/maestro " + text };
     });
     const ready = (ctx) => {
@@ -58,12 +75,13 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
     for (const event of ["session_before_switch", "session_before_branch", "session_before_tree"]) {
       pi.on(event, () => busy ? { cancel: true } : undefined);
     }
-    let asked = 0;
+
     // Only the newest answer counts: a slow background refresh must not undo a choice made after it started.
     const state = async (ctx) => {
+      const key = enter(ctx);
       const turn = ++asked;
-      const next = await catalog(["state"], { cwd: ctx.cwd });
-      if (turn === asked || !cached) { cached = next; showStatus(ctx); }
+      const next = { ...await catalog(["state", key], { cwd: ctx.cwd }), key };
+      if (key === activeKey && (turn === asked || !cached)) { cached = next; showStatus(ctx); }
       return next;
     };
     const roles = () => [...new Set([cached?.current?.planner, cached?.current?.executor, cached?.current?.reviewer].filter(Boolean).map(role => {
@@ -72,18 +90,43 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
       const used = accounts[provider] || account || cached.active.accounts?.[provider];
       return model.slice(provider.length + 1) + (used ? " (conta " + clean(used) + ")" : "");
     }))].join(" + ");
-    const showStatus = (ctx) => ctx.ui?.setStatus?.("maestro", cached.active.mode === "native" ? "OMP puro · /maestro volta ao Maestro"
-      : "Maestro · " + (cached.active.mode === "plan" ? "só planejar · " : "") + roles() + (cached.pending ? " · resultado pendente" : "") + " · /maestro abre o menu");
-    pi.on("session_start", (_event, ctx) => {
-      state(ctx).then(s => {
-        if (s.firstRun?.reason) ctx.ui?.notify?.("Maestro: " + clean(s.firstRun.reason), "warning");
-        else if (s.active.mode !== "native") ctx.ui?.notify?.(s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
-      }).catch(() => {});
-    });
+    const showStatus = ctx => {
+      const settings = cached.settings;
+      const status = cached.settingsError ? "Maestro · revise a configuração em /orquestrar" : settings
+        ? "Maestro · Orquestrar · " + (settings.planner?.model || preferences[settings.preference]) + " → " +
+          (settings.executor?.model || "econômico") + (settings.reviewer ? " · revisão " + settings.reviewer.model : "") + " · /orquestrar"
+        : cached.active.mode === "native" ? "OMP puro · /maestro volta ao Maestro"
+          : "Maestro · " + (cached.active.mode === "plan" ? "só planejar · " : "") + roles();
+      ctx.ui?.setStatus?.("maestro", status + (cached.pending ? " · resultado pendente" : "") + " · /maestro abre o menu");
+    };
+    for (const event of ["session_start", "session_switch", "session_branch"]) {
+      pi.on(event, async (_event, ctx) => {
+        fallback = randomUUID();
+        try {
+          const s = await state(ctx);
+          if (activeKey !== s.key) return;
+          if (s.settingsError) ctx.ui?.notify?.(s.settingsError, "warning");
+          else if (s.firstRun?.reason) ctx.ui?.notify?.("Maestro: " + clean(s.firstRun.reason), "warning");
+          else if (s.settings || s.active.mode !== "native") ctx.ui?.notify?.(s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
+        } catch (e) { ctx.ui?.notify?.(clean(e.message), "warning"); }
+      });
+    }
+    async function configure(ctx, disable = false) {
+      const key = enter(ctx);
+      const draft = disable ? null : await configureOrchestration(ctx, catalog, accounts, cached?.settings || (cached?.settingsError ? { preference: "balanced" } : null));
+      if (draft === undefined || activeKey !== key) return;
+      const pending = cached?.pending;
+      await catalog(["configure-chat", key], { cwd: ctx.cwd, input: JSON.stringify(draft) });
+      authorized = "";
+      const s = await state(ctx);
+      ctx.ui.notify(s.settings ? "Orquestração ativa só nesta conversa. /orquestrar altera os modelos." :
+        "Orquestração desativada." + (pending ? " Reative nesta conversa para rever o resultado pendente." : ""), "info");
+    }
     // One visible explanation for anything that fails outside a run.
     const guarded = async (ctx, work) => {
       if (busy) return ctx.ui.notify("Aguarde a tarefa atual (Esc cancela).", "warning");
       if (!ready(ctx)) return ctx.ui.notify("O OMP está ocupado ou com um modo próprio ativo. Termine-o antes de usar o Maestro.", "warning");
+      enter(ctx);
       busy = true; // reserved before any dialog: a repeated submission cannot launch twice
       try { await work(); }
       catch (error) { ctx.ui.notify("Maestro: " + (clean(error.message).slice(0, 200) || "falha inesperada"), "error"); }
@@ -92,12 +135,23 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
 
     async function execute(ctx, start) {
       if (!cached) await state(ctx);
-      const fixing = start.mode === "goal"; // "Tentar corrigir": its limits are on the button the user just chose
-      if (!start.review && !fixing) {
+      if (cached.settingsError) {
+        if (start.task) ctx.ui.setEditorText?.(start.task);
+        return ctx.ui.notify(cached.settingsError, "warning");
+      }
+      const orchestrating = Boolean(cached.settings);
+      const fixing = !orchestrating && start.mode === "goal"; // "Tentar corrigir": its limits are on the button the user just chose
+      if (orchestrating) start = { ...start, mode: "orchestrate", conversationKey: cached.key };
+      if (orchestrating && !start.review) {
+        const orchestrationProfile = await pickOrchestration(ctx, catalog, start.task, accounts, cached.settings);
+        if (!orchestrationProfile) { ctx.ui.setEditorText?.(start.task); return; }
+        start = { ...start, orchestrationProfile };
+      } else if (!start.review && !fixing) {
         // Asked once per OMP session, and again only when the models or accounts change.
         const key = roles();
         if (authorized !== key) {
-          const yes = await ask(ctx, { title: "Usar " + roles() + " nesta sessão?", lines: ["As tarefas consomem a cota dessa conta.", "O trabalho é feito em uma cópia; seu projeto só muda quando você aplicar."],
+          const yes = await ask(ctx, { title: "Usar " + roles() + " nesta sessão?", lines: ["As tarefas consomem a cota dessa conta.", "A IA trabalha na cópia. Confira o diff antes de aplicar.",
+            cached?.isolatedChecks === false ? "Sem isolamento de scripts. Autorize somente se confiar nos testes do projeto." : "Os testes rodam na cópia."],
             options: [{ key: "yes", label: "Sim, usar" }, { key: "no", label: "Não" }] });
           if (yes !== "yes") { if (start.task) ctx.ui.setEditorText?.(start.task); return; }
           authorized = key;
@@ -105,10 +159,10 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
       }
       const request = { ...start, ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}) };
       for (;;) {
-        const run = await runRequest({ ctx, pi, launch, control, details, start: { ...request, ...(Object.keys(accounts).length ? { accounts } : {}) } });
+        const run = await runRequest({ ctx, pi, launch, control, details, start: { ...request, ...(!orchestrating && Object.keys(accounts).length ? { accounts } : {}) } });
         if (run.needsAccount) {
           const provider = run.result?.provider;
-          const ref = provider ? await pickAccount(ctx, catalog, { provider, title: "A conta atual do " + clean(provider) + " não está disponível. Continuar com qual?" }).catch(() => null) : null;
+          const ref = provider && !orchestrating ? await pickAccount(ctx, catalog, { provider, title: "A conta atual do " + clean(provider) + " não está disponível. Continuar com qual?" }).catch(() => null) : null;
           if (ref) { accounts = { ...accounts, [provider]: ref }; authorized = roles(); continue; }
           run.explain();
         }
@@ -121,13 +175,20 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
       }
     }
 
+    pi.registerCommand("orquestrar", {
+      description: "Ativar, configurar ou desativar o orquestrador nesta conversa",
+      handler: async (_args, ctx) => guarded(ctx, async () => {
+        await state(ctx);
+        return configure(ctx);
+      })
+    });
     pi.registerCommand("maestro-cancel", { description: "Cancelar a tarefa atual do Maestro (ou tecle Esc)", handler: async () => { control.cancel?.(); } });
     pi.registerCommand("maestro", {
       description: "Menu do Maestro: modelos, conta, modo, desfazer, detalhes",
       handler: async (args, ctx) => guarded(ctx, async () => {
         const task = args.trim();
         if (!task) {
-          return openMenu({ ctx, catalog, state, details, actions: { refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
+          return openMenu({ ctx, catalog, state, details, actions: { configure: () => configure(ctx), disable: () => configure(ctx, true), refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
             review: () => execute(ctx, { review: true }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
         }
         if (task.length > 4000) { ctx.ui.setEditorText?.(task); return ctx.ui.notify("O pedido passou de 4000 caracteres; divida em partes.", "warning"); }

@@ -12,6 +12,10 @@ O Orquestrador Maestro é para quem usa Codex, Claude, OpenCode, Cursor, Gemini 
 
 **`maestro-cli` (experimental, somente Linux, ainda não publicado no npm):** Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova. [Como usar](docs/maestro-cli/README.md).
 
+Nesta versão em desenvolvimento do Maestro CLI, abra [`/orquestrar`](docs/maestro-cli/6-orquestrar.md) para simular a escolha de modelos, definir quem planeja, executa e revisa e aprovar correções. A opção vale só para essa conversa. O Codex comum e o modo habitual do Maestro continuam disponíveis. Para testar no clone sem chamar modelos, rode `node bin/maestro-cli.js orchestrate --discover "Migrar autenticação"`.
+
+Prefere a interface do seu assistente? O piloto [`maestro-cli chat`](docs/maestro-cli/7-chat.md) abre Codex, Claude Code ou OpenCode em uma cópia para revisão no Linux. Rode `node bin/maestro-cli.js chat --list` para verificar os clientes. O piloto requer bubblewrap com overlay. Use projetos de confiança e confira os [limites da proteção](docs/maestro-cli/2-pedir-e-aplicar.md).
+
 ## Veja o projeto em ação
 
 Assista à demonstração para conhecer o funcionamento do Orquestrador Maestro. Clique na imagem para abrir o vídeo no YouTube.

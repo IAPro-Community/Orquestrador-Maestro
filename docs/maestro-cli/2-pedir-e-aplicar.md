@@ -18,14 +18,15 @@ Não há comandos para decorar: escreva em português, como em uma conversa.
 
 **Desfazer:** `/maestro` → *Desfazer última alteração aplicada*, e confirme na lista de arquivos. Vale para a última; edições suas em outros pontos do arquivo são mantidas.
 
-## O que ele garante
+## O que a aprovação protege
 
-- Trabalha em uma cópia que inclui suas mudanças ainda não commitadas. Arquivos de credenciais fora do Git não são copiados.
-- Se você editar o mesmo arquivo durante a tarefa, ele não sobrescreve: guarda o resultado e avisa.
-- Só aceita alterações nos arquivos do plano.
-- Nunca altera testes para fazê-los passar: só mexe neles se você citar testes no pedido.
-- Sem testes no projeto, avisa que o resultado **não foi verificado**. Confira o diff.
+- O modo Maestro usa uma cópia com edições locais e arquivos novos visíveis ao Git. A cópia omite links e caminhos conhecidos de credenciais. O histórico Git continua compartilhado com a worktree. Evite segredos em código, pedidos e testes.
+- O Maestro cria registros operacionais em `.orquestrador/`, pode acrescentar essa pasta ao arquivo de exclusões local do Git e usa branches temporárias. **Aplicar** é a decisão que leva o diff aos arquivos de trabalho. A branch do usuário e o índice permanecem separados dos commits temporários.
+- O modo supervisionado restringe as edições aos caminhos do plano. Testes exigem um pedido explícito de criação ou alteração. Quando os próprios testes mudam, confira também um exemplo independente.
+- Troca de branch, novo commit, mudanças sobrepostas e diferenças entre o resultado visto e o aplicado bloqueiam a operação. Se o diff for muito grande, binário ou fora de UTF-8, peça uma alteração menor. Testes com falha bloqueiam a aplicação. Sem scripts reconhecidos, o resultado fica **sem verificação automática**.
+- O Maestro detecta os scripts npm `test`, `tests`, `lint`, `typecheck` e `build`. Ele pode parar se uma dependência ignorada pelo Git estiver ausente da cópia. As verificações executam código do projeto. No Linux com isolamento disponível elas rodam com escrita restrita e sem rede. Se o diagnóstico apontar ausência de isolamento, os scripts usam as permissões locais. Confira `maestro-cli doctor` e abra apenas projetos de confiança.
+- Os controles do assistente dependem do adaptador. Uma worktree por si só não impede que um processo leia arquivos da máquina ou acesse serviços externos. No modo **Nativo do OMP** os comandos e as permissões pertencem ao OMP.
 
-Ele para e mostra o plano antes de executar quando o pedido é arriscado, usa mais de 5 arquivos, altera testes ou tem vários passos.
+Em pedidos de maior risco, com mais de cinco arquivos, alterações em testes ou vários passos, o modo Maestro mostra o plano antes de executar. [Orquestrar](6-orquestrar.md) pede aprovação em todos os planos e replanejamentos.
 
-**Ainda não faz:** apagar ou renomear arquivos, alterar dependências e configuração de build ou de testes.
+A sessão não oferece remoções, renomeações ou alterações nas dependências e configurações de verificação protegidas. Consulte [o controle de escopo](../../runtime/interaction/session-scope.js) e [as verificações de integridade](../../runtime/verification/input-integrity.js).

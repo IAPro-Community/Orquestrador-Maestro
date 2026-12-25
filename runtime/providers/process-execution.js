@@ -1,6 +1,7 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const { spawnProvider } = require("../runs/provider-lifetime");
 const { ownProcessGroup, signalManagedProcess } = require("./managed-process");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
 const { wrapWithAccount, createBannerFilter } = require("../accounts/nexus");
@@ -71,7 +72,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     error.rule = denial.rule;
     throw error;
   }
-  const child = spawn(executable, commandArgs, {
+  const child = spawnProvider(executable, commandArgs, {
     cwd: request.workspacePath,
     env: safeEnvironment(request.environment),
     shell: false,
@@ -214,4 +215,35 @@ function detectExecutable({ executable, args = [], providerId, timeoutMs = 5000 
   });
 }
 
-module.exports = { detectExecutable, startProcess, safeEnvironment };
+// Short catalogue, version and export requests can start a private server.
+// Use the same managed process group as the other provider calls. A partial
+// UTF-8 response is never usable as a catalogue or proof of model identity.
+function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 1024 * 1024 } = {}) {
+  return new Promise(resolve => {
+    const child = spawn(executable, args, { cwd, env: safeEnvironment(), shell: false, detached: ownProcessGroup,
+      stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const chunks = [];
+    let bytes = 0, settled = false;
+    const finish = (code, terminate = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (terminate) {
+        signalManagedProcess(child, "SIGKILL");
+        child.stdout?.destroy();
+        child.unref();
+      }
+      resolve({ ok:code === 0, code, stdout:code === 0 ? Buffer.concat(chunks).toString("utf8") : "" });
+    };
+    const timer = setTimeout(() => finish("ETIMEDOUT", true), timeoutMs);
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) finish("OUTPUT_LIMIT", true);
+      else chunks.push(chunk);
+    });
+    child.once("error", error => finish(error.code || "SPAWN_FAILED"));
+    child.once("close", code => finish(code));
+  });
+}
+
+module.exports = { detectExecutable, startProcess, safeEnvironment, runProbe };

@@ -63,7 +63,7 @@ function providerVersion(providerId) {
 const scenarios = (process.env.MAESTRO_REAL_PROVIDER_CASES ||
   "write,idempotency,cancel,timeout,crash,dag,closed,goal").split(",").map((value) => value.trim());
 // Codex exec is read-only unless told otherwise; admission accepts no write mode elsewhere.
-const WRITE_SANDBOX = { codex: "workspace-write", claude: "none", agy: "none", opencode: "none" };
+const WRITE_SANDBOX = { codex: "workspace-write", claude: "none", agy: "enabled", opencode: "none" };
 const SLOW = "Think step by step and write a 2000 word essay about version control before replying. Do not modify files.";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -88,6 +88,31 @@ async function waitFor(check, timeoutMs, label) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
     await sleep(250);
   }
+}
+
+// Wait for the provider itself, not a transient Git command or an idle
+// guardian. These observations are never used as targets for a signal.
+async function waitForProvider(root, worker, store, id) {
+  let last = null;
+  await waitFor(async () => {
+    if ((await store.getRunSubmission(id)).status !== "DISPATCHED") return false;
+    const pids = processesIn(root, [worker.child.pid]);
+    const guardian = pids.find(pid => {
+      try {
+        const file = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0")[1];
+        return file && path.basename(file) === "provider-lifetime.js";
+      } catch { return false; }
+    });
+    const provider = guardian && pids.find(pid => {
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+        return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) === guardian;
+      } catch { return false; }
+    });
+    const ready = provider && last === provider;
+    last = provider;
+    return ready;
+  }, 90000, "live provider process");
 }
 
 async function fixture(t, files = {}) {
@@ -241,19 +266,24 @@ test("real provider certification matrix (opt-in)", {
     if (scenarios.includes("write")) {
       await scenario("write", providerId, async (sub, record) => {
         const { root, app, submit } = await fixture(sub);
+        const check = externalCheck(sub, "proof", wordCheck("proof.txt", "maestro"));
         const params = plan(`write-${providerId}`, [{
           id: "write", providerId, sandbox: WRITE_SANDBOX[providerId],
-          objective: "Create a file named proof.txt in the current directory containing exactly the word maestro. Change nothing else."
+          objective: "Create a file named proof.txt in the current directory containing exactly the word maestro. Change nothing else.",
+          check
         }]);
         const admitted = await submit(params);
         await runWorkerOnce(root);
         const row = await app.store.getRunSubmission(admitted.submissionId);
         const run = await app.store.getRun(row.runId);
+        const verification = await app.getVerification(run.id);
         const execution = await lastExecution(app, run.id);
-        Object.assign(record, { submissionStatus: row.status, runStatus: run.status, ...usageOf(execution) });
+        Object.assign(record, { submissionStatus: row.status, runStatus: run.status,
+          verificationStatus: verification.status, ...usageOf(execution) });
         record.changes = git(root, "status", "--porcelain", "--untracked-files=all");
         assert.equal(run.providerId, providerId, "fallback provider executed");
         assert.equal(row.status, "COMPLETED");
+        assert.equal(verification.status, "passed", "the provider did not satisfy the declared file check");
         assert.equal(fs.readFileSync(path.join(root, "proof.txt"), "utf8").trim(), "maestro");
         assert.deepEqual(record.changes.split("\n").filter((line) => !/ (\.orquestrador|DEV\/)/.test(line)), ["?? proof.txt"]);
         assert.deepEqual(processesIn(root), [], "orphan processes");
@@ -274,8 +304,7 @@ test("real provider certification matrix (opt-in)", {
         const { root, app, submit } = await fixture(sub);
         const admitted = await submit(plan(`cancel-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
         const worker = startWorker(root);
-        await waitFor(async () => (await app.store.getRunSubmission(admitted.submissionId)).status === "DISPATCHED" &&
-          processesIn(root, [worker.child.pid]).length > 0, 90000, "provider process");
+        await waitForProvider(root, worker, app.store, admitted.submissionId);
         await app.store.requestRunSubmissionCancellation(admitted.submissionId);
         const exit = await worker.done;
         const row = await app.store.getRunSubmission(admitted.submissionId);
@@ -306,21 +335,27 @@ test("real provider certification matrix (opt-in)", {
         const { root, app, submit } = await fixture(sub);
         const admitted = await submit(plan(`crash-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
         const worker = startWorker(root);
-        await waitFor(async () => (await app.store.getRunSubmission(admitted.submissionId)).status === "DISPATCHED" &&
-          processesIn(root, [worker.child.pid]).length > 0, 90000, "provider process");
-        worker.child.kill("SIGKILL");
-        await worker.done;
-        // A killed worker cannot reap its provider; record it, then clean up.
+        await waitForProvider(root, worker, app.store, admitted.submissionId);
+        assert.equal(worker.child.kill("SIGKILL"), true);
+        assert.equal((await worker.done).signal, "SIGKILL");
         record.providerProcessesAfterKill = processesIn(root).length;
-        for (const pid of processesIn(root)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+        const stoppedAt = Date.now();
+        await waitFor(() => {
+          record.orphans = processesIn(root).length;
+          return record.orphans === 0;
+        }, 5000, "guardian cleanup after worker death");
+        record.cleanupMs = Date.now() - stoppedAt;
         const row = await app.store.getRunSubmission(admitted.submissionId);
         await waitFor(() => Date.now() > Date.parse(row.leaseExpiresAt || 0), 90000, "lease expiry");
         const reconcile = spawnSync(process.execPath,
           [cli, "runs", "reconcile", "--project-path", root, "--apply"], { cwd: root, encoding: "utf8", timeout: 60000 });
         assert.equal(reconcile.status, 0, reconcile.stderr);
         await runWorkerOnce(root);
-        record.submissionStatus = (await app.store.getRunSubmission(admitted.submissionId)).status;
+        const reconciled = await app.store.getRunSubmission(admitted.submissionId);
+        record.submissionStatus = reconciled.status;
         assert.equal(record.submissionStatus, "RECONCILIATION_REQUIRED");
+        assert.equal(reconciled.runId, row.runId, "different execution after crash");
+        assert.deepEqual(processesIn(root), [], "orphan after reconciliation");
         assert.equal((await app.store.listExecutions({})).length <= 1, true, "redispatched");
       });
     }
@@ -362,9 +397,9 @@ test("real provider certification matrix (opt-in)", {
     await scenario("goal-corrects-to-pass", `${first}+${second}`, async (sub, record) => {
       const { root, app, submit } = await fixture(sub);
       await submit(goal("goal-correct-01", [
-        { id: "first", providerId: first, objective: ask("first.txt"),
+        { id: "first", providerId: first, sandbox: WRITE_SANDBOX[first], objective: ask("first.txt"),
           check: externalCheck(sub, "first", wordCheck("first.txt", "maestro-7421")) },
-        { id: "second", providerId: second, dependsOn: ["first"], objective: ask("second.txt"),
+        { id: "second", providerId: second, sandbox: WRITE_SANDBOX[second], dependsOn: ["first"], objective: ask("second.txt"),
           check: externalCheck(sub, "second", wordCheck("second.txt", "maestro-9035")) }
       ], policy));
       Object.assign(record, summary(await runGoal(app, root)));

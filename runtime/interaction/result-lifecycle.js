@@ -3,9 +3,12 @@
 // Also the per-project lock, so two sessions never work on the same pending result.
 const fs = require("node:fs");
 const path = require("node:path");
+const { sessionFile } = require("./session-files");
 const conversation = require("./conversation");
+const { isTestPath } = require("../verification/input-integrity");
 const { blocked } = require("./task-session");
-const { commitResult, removeSessions } = require("./session-base");
+const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
+const { commitResult, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
 const { excludeMaestroState } = require("./session-scope");
 const { summarizeChange, readPatch, applyChange } = require("./apply-result");
 
@@ -18,35 +21,45 @@ const sessionsOf = (pending, state) => [...(pending?.sessions || []), ...ownSess
 // A run with nothing to apply (answer, plan, failure) removes only its own work; a pending result stays.
 const dropRun = (projectPath, state) => removeSessions(projectPath, ownSessions(state));
 
-function recordPending(projectPath, { last, pending, state, task, extra }) {
-  commitResult(last.workspace, last.paths);
-  const value = { workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths, sessions: sessionsOf(pending, state),
-    task: task.slice(0, 2000), testsChanged: Boolean(last.planArtifact?.tests?.length), ...extra };
-  conversation.setPending(projectPath, value);
+function recordPending(projectPath, { last, pending, state, task, extra, history = conversation }) {
+  const resultHead = commitResult(last.workspace, last.paths);
+  const value = { resultHead, projectRef: pending?.projectRef || last.projectRef || projectRef(projectPath),
+    workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths, sessions: sessionsOf(pending, state),
+    task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)), ...extra };
+  history.setPending(projectPath, value);
   return value;
 }
 
-function finish(projectPath, result, outcome) {
+function finish(projectPath, result, history, outcome) {
   removeSessions(projectPath, result.sessions);
-  conversation.setPending(projectPath, null);
-  if (outcome) conversation.setLastOutcome(projectPath, outcome);
+  history.setPending(projectPath, null);
+  if (outcome) history.setLastOutcome(projectPath, outcome);
 }
 
 // Offers a finished result through `ask`. Until the user decides, it stays recorded as pending and the next request continues it.
-async function settleResult(projectPath, result, ask) {
+async function settleResult(projectPath, result, ask, history = conversation) {
   const files = summarizeChange(result.workspace, { origin: result.origin });
-  if (!files.length) { finish(projectPath, result); return { ok: false, code: "APPLY_NOTHING" }; }
-  const patch = readPatch(result.workspace, { origin: result.origin }).toString("utf8");
+  if (!files.length) { finish(projectPath, result, history); return { ok: false, code: "APPLY_NOTHING" }; }
+  const expectedPatch = readPatch(result.workspace, { origin: result.origin });
+  const patch = expectedPatch.toString("utf8");
+  const patchTruncated = expectedPatch.length > MAX_PATCH || files.some(file => file.added === null) ||
+    !Buffer.from(patch, "utf8").equals(expectedPatch);
   const action = await ask({ files, verified: result.verified, failed: Boolean(result.repair), testsChanged: result.testsChanged === true,
-    workspace: result.workspace, patch: patch.slice(0, MAX_PATCH), patchTruncated: patch.length > MAX_PATCH });
+    workspace: result.workspace, patch: patch.slice(0, MAX_PATCH), patchTruncated });
   if (action === "apply") {
-    try { applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin }); }
+    if (patchTruncated) return { ok: false, code: "APPLY_INCOMPLETE_DIFF" };
+    if (result.repair) return { ok: false, code: "APPLY_VERIFICATION_FAILED" };
+    try {
+      if (result.resultHead && result.resultHead !== headOf(result.workspace)) return { ok: false, code: "APPLY_STALE" };
+      applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
+        expectedPatch, expectedRef: result.projectRef });
+    }
     catch (error) { return { ok: false, code: /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code || "") ? error.code : "APPLY_FAILED" }; }
-    finish(projectPath, result, "applied");
+    finish(projectPath, result, history, "applied");
     return { ok: true };
   }
   if (action === "discard") {
-    finish(projectPath, result, "discarded");
+    finish(projectPath, result, history, "discarded");
     return { ok: false, code: "APPLY_DECLINED" };
   }
   return { ok: false, code: "APPLY_PENDING", action, task: result.task };
@@ -56,9 +69,14 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) 
 
 // Returns the release function. A lock left by a process that no longer exists is taken over.
 function lockProject(projectPath) {
+  assertLocalGit();
+  const file = sessionFile(projectPath, "session.lock");
   excludeMaestroState(projectPath);
-  const file = path.join(projectPath, ".orquestrador", "runtime", "session.lock");
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  return lockFile(file);
+}
+
+function lockFile(file) {
   for (let attempt = 0; ; attempt++) {
     try {
       fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
@@ -73,4 +91,4 @@ function lockProject(projectPath) {
   }
 }
 
-module.exports = { ownSessions, sessionsOf, dropRun, recordPending, settleResult, lockProject };
+module.exports = { ownSessions, sessionsOf, dropRun, recordPending, settleResult, lockProject, lockFile };

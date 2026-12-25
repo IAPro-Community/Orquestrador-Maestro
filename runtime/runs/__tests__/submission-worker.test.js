@@ -204,6 +204,38 @@ test("dependent DAG tasks execute in order and failures block only descendants",
   assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "COMPLETED");
 });
 
+test("a restarted store cannot dispatch a DAG task twice while its Run is still pending", async t => {
+  const f = await fixture(t);
+  const params = dagParams("submit-dag-restart-01");
+  params.artifact.sha256 = sha(params.artifact.content);
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const attempts = [];
+  const mark = f.store.markRunSubmissionDispatched.bind(f.store);
+  f.store.markRunSubmissionDispatched = async (id, input) => {
+    const dispatched = await mark(id, input);
+    // The ledger was committed but the provider has not started. Simulate
+    // a lost acknowledgment at both the first and the later DAG step.
+    const reopened = new JsonFileRunStore({ filePath: f.store.filePath });
+    for (const operation of ["markRunSubmissionDispatched", "bindPreparedRunSubmission"]) {
+      attempts.push(await reopened[operation](id, input).then(() => "accepted", error => error.code));
+    }
+    return dispatched;
+  };
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-dag-restart-01", pollIntervalMs: 50
+  });
+  assert.equal((await worker.step()).outcomes[0].submissionStatus, "COMPLETED");
+  assert.equal(f.provider.calls, 2);
+  assert.deepEqual(attempts, [
+    "SUBMISSION_NOT_CLAIMABLE", "RUN_PROVENANCE_MISMATCH",
+    "SUBMISSION_NOT_CLAIMABLE", "RUN_PROVENANCE_MISMATCH"
+  ]);
+});
+
 test("a failed task invalidates only its descendants and keeps the ledger consistent", async (t) => {
   const f = await fixture(t);
   f.provider.execute = async () => {

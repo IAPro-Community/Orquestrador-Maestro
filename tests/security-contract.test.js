@@ -8,6 +8,8 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 
 const SURFACE = [
+  "runtime/interaction/orchestration-settings.js", "cli/orchestration-menu.mjs",
+  "runtime/interaction/orchestrator-discovery.js", "cli/commands/orchestrate.js", "cli/extensions/omp/profile-roles.cjs",
   "runtime/accounts/nexus.js", "runtime/interaction/task-session.js", "runtime/interaction/session-modes.js", "runtime/interaction/profiles.js",
   "runtime/interaction/model-catalog.js", "runtime/interaction/session-scope.js", "runtime/telemetry/session-usage.js",
   "runtime/providers/claude-adapter.js", "runtime/providers/codex-adapter.js", "runtime/providers/codex-session-record.js",

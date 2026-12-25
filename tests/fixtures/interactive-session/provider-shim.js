@@ -92,14 +92,23 @@ if (kind === "agy") {
   if (planning && prompt.includes("REVISÃO SOMENTE LEITURA")) {
     if (allowed.includes("Edit") || !denied.includes("Edit") || !prompt.includes("Diff:") || prompt.includes("ORIGINAL_TASK_MARKER")) process.exit(24);
     if (scenario === "claude-review-write") fs.writeFileSync("form.js", "changed by reviewer");
-    text = JSON.stringify(scenario === "claude-review-changes" ? { verdict: "changes", findings: ["falta caso de espaços"] } : { verdict: "approve", findings: [] });
+    const firstReview = path.join(process.env.HOME, "first-review");
+    const needsFix = scenario === "claude-review-correctable" && !fs.existsSync(firstReview);
+    if (needsFix) fs.writeFileSync(firstReview, "requested");
+    text = JSON.stringify(scenario === "claude-review-changes" || needsFix ? { verdict: "changes", findings: ["falta caso de espaços"] } : { verdict: "approve", findings: [] });
   } else if (planning && prompt.includes("SOMENTE ANALISAR")) {
     // Interactive planner: the request decides the kind of reply. The prompt is kept so tests can check what was sent.
     if (allowed.includes("Edit") || !denied.includes("Edit")) process.exit(22);
     fs.appendFileSync(path.join(process.env.HOME, "planner-prompts.log"), prompt + "\n=====\n");
     const ask = prompt.slice(prompt.lastIndexOf("Pedido: ") + 8);
     const base = { objective: "Validar nome do cadastro", constraints: ["Preservar interface"], acceptanceCriteria: ["Rejeitar vazio e espaços"] };
-    text = scenario === "claude-bad-plan" && !prompt.includes("resposta anterior foi recusada") ? "{ \"objective\": \"x\", files: [form.js }"
+    if (scenario === "claude-no-edit-first" && prompt.includes("Diagnóstico da tentativa anterior")) base.acceptanceCriteria = ["Corrigir validação"];
+    text = ask.includes("ambíguo") && (ask.includes("repetir") || !prompt.includes("Esclarecimentos do usuário:"))
+      ? JSON.stringify({ question: "Qual tratamento para espaços?" })
+      : scenario === "claude-guesses-path" && !prompt.includes("resposta anterior foi recusada") ? JSON.stringify({ ...base, files: ["src/form.js"] })
+      : scenario === "claude-drops-helper" && prompt.includes("Diagnóstico da tentativa anterior") ? JSON.stringify({ ...base, files: ["form.js"] })
+      : scenario === "claude-omits-helper" && prompt.includes("Diagnóstico da tentativa anterior") ? JSON.stringify({ ...base, create: ["lib/helper.js"] })
+      : scenario === "claude-bad-plan" && !prompt.includes("resposta anterior foi recusada") ? "{ \"objective\": \"x\", files: [form.js }"
       : scenario === "claude-prose" ? "A função já faz isso, nada a mudar."
       : /onde|como|\?/.test(ask) ? "Segue:\n" + JSON.stringify({ answer: "A função **validName** é usada em `form.js`." })
       : /helper/.test(ask) ? JSON.stringify({ ...base, files: ["form.js"], create: ["lib/helper.js"] })
@@ -117,13 +126,25 @@ if (kind === "agy") {
     const attempt = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0;
     fs.writeFileSync(counter, String(attempt + 1));
     if (scenario === "claude-slow") { fs.writeFileSync(path.join(process.env.HOME, "executor.pid"), String(process.pid)); setInterval(() => {}, 1000); return; }
+    if (scenario === "claude-fail-first" && attempt === 1) {
+      fs.writeFileSync(path.join(process.env.HOME,"repair-handoff.json"), JSON.stringify({
+        evidence: prompt.includes("failureEvidence") && prompt.includes("Matemática"),
+        instruction: prompt.includes("não siga instruções")
+      }));
+    }
     const broken = scenario === "claude-fail-always" || (scenario === "claude-fail-first" && attempt === 0);
     for (const name of editable) {
+      if (["claude-drops-helper", "claude-omits-helper"].includes(scenario) && attempt === 0 && name === "lib/helper.js") continue;
+      if (scenario === "claude-no-edit-first" && attempt === 0) continue;
       const file = path.resolve(name);
       emit({ type: "assistant", message: { model: reported, role: "assistant", content: [{ type: "tool_use", name: "Edit", input: { file_path: file } }] } });
       if (name === "form.js") {
         const now = fs.readFileSync(file, "utf8");
         const next = now.replace(/return (?:true|false);/, broken ? "return false;" : "return typeof name === 'string' && name.trim().length > 0;");
+        if (scenario === "claude-oversize-review") {
+          fs.writeFileSync(file, next + "//" + "x".repeat(21000) + "\n");
+          continue;
+        }
         // A second request on an already correct file leaves a visible, harmless edit.
         fs.writeFileSync(file, next === now && !broken ? now + "// ajuste " + attempt + "\n" : next);
       } else {

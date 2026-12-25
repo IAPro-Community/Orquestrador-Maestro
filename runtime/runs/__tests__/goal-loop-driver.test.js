@@ -387,6 +387,20 @@ test("unpriced tokens never become a number, and prior spend is added once", asy
   assert.equal(incomplete.reason, "USAGE_INCOMPLETE");
 });
 
+test("a dispatch with no usage record cannot turn partial spend into a complete total", async () => {
+  const { collectSubmissionCost } = require("../goal-loop-driver");
+  const known = { metadata: { usage: { costUSD: 1, costSource: "provider-reported" } } };
+  const submission = { taskRuns: { first: "run-first", second: "run-second" } };
+  for (const records of [[], [{ metadata: { reason: "interrupted" } }], [{ metadata: { usage: null } }]]) {
+    const store = { listExecutions: async ({ runId }) => runId === "run-first" ? [known] : records };
+    const cost = await collectSubmissionCost({ store, submission });
+    assert.equal(cost.currentUSD, null);
+    assert.equal(cost.totalCostUSD, null);
+    assert.equal(cost.reason, "USAGE_UNRECORDED");
+    assert.equal(cost.invocations, 2);
+  }
+});
+
 test("a per-iteration cost can never exceed the recorded cumulative total", () => {
   const record = {
     id: "goal-cost-coherence", schemaVersion: 1, submissionId: "sub-cost-01",

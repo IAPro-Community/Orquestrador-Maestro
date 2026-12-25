@@ -115,6 +115,7 @@ test("failed tests offer a fix that continues the edit with the test output", O,
   const s = await openUi(t, { scenario: "claude-fail-first" });
   await s.say("corrigir cadastro", "Sim", "Tentar corrigir", "Aplicar");
   assert.match(s.dialogs[1].title, /os testes falharam/);
+  assert.ok(!s.dialogs[1].options.some(label => /Aplicar/.test(label)));
   assert.match(s.prompts(), /os testes falharam\. Corrija a causa no código; os testes estão certos[^\n]*\n[\s\S]*Matemática[\s\S]*Pedido: corrigir cadastro\n/);
   assert.match(s.read("form.js"), /trim\(\)/);
   assert.match(s.last(), /testes passaram/);

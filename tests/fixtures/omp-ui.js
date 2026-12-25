@@ -14,6 +14,11 @@ async function openUi(t, { scenario = "success", answers = [], profile = "haiku-
   const root = path.join(f.home, ".orquestrador");
   fs.mkdirSync(path.join(root, "profiles"), { recursive: true });
   if (typeof profile === "object") fs.writeFileSync(path.join(root, "profiles", profile.id + ".json"), JSON.stringify(profile));
+  if (mode === "orchestrate") {
+    const { conversationKey, saveSettings } = require("../../runtime/interaction/orchestration-settings");
+    saveSettings(conversationKey(f.root, "omp", "fixture-chat"), { preference: "balanced" }, root);
+    mode = "maestro";
+  }
   fs.writeFileSync(path.join(root, "interaction-state.json"), JSON.stringify({ profile: profile.id || profile, mode, ...(accounts ? { accounts } : {}) }));
   const { createExtension } = await import("../../cli/extensions/omp/maestro.mjs");
   const commands = new Map(), hooks = new Map(), messages = [], widgets = [], dialogs = [], notes = [], status = [], children = [];
@@ -30,7 +35,7 @@ async function openUi(t, { scenario = "success", answers = [], profile = "haiku-
   });
   const modes = Object.fromEntries(["plan", "vibe", "precise", "goal", "loop"].map(key => [key, { status: "inactive" }]));
   let onKey;
-  const ctx = { cwd: f.root, hasUI: true, mode: "tui", agent: { kind: "main" }, isIdle: () => true, hasPendingMessages: () => false, sessionModes: { getState: () => modes },
+  const ctx = { cwd: f.root, sessionManager: { getSessionId: () => "fixture-chat" }, hasUI: true, mode: "tui", agent: { kind: "main" }, isIdle: () => true, hasPendingMessages: () => false, sessionModes: { getState: () => modes },
     ui: {
       select: async (title, options) => {
         dialogs.push({ title, options });

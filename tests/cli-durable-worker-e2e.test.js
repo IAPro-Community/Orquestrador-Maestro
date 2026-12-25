@@ -282,3 +282,69 @@ test("expired worker lease is quarantined by the real CLI reconciler, never redi
   await new Promise((resolve) => worker.on("exit", resolve));
   assert.equal((await app.store.getRunSubmission(submissionId)).status, "RECONCILIATION_REQUIRED");
 });
+
+test("a killed POSIX worker stops its provider group without signalling a neighbour in the same directory", {
+  skip: process.platform === "win32" && "POSIX process groups", timeout: 30000
+}, async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-worker-death-"));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-death-shim-"));
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const pulse = `
+    const fs = require("node:fs");
+    const file = process.argv.at(-1);
+    setInterval(() => {
+      if (fs.existsSync("stop.marker") || !fs.existsSync("README.md")) process.exit(0);
+      fs.appendFileSync(file, ".");
+    }, 40);
+    setTimeout(() => process.exit(0), 15000);
+  `;
+  fs.writeFileSync(path.join(root, "README.md"), "test\n");
+  git(root, "init", "-q");
+  git(root, "config", "user.name", "E2E");
+  git(root, "config", "user.email", "e2e@example.invalid");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "base");
+  fs.writeFileSync(path.join(bin, "opencode"), `#!/usr/bin/env node
+    if (process.argv.includes("--version")) { console.log("1.2.3"); process.exit(0); }
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(pulse)}, "child.marker"], { stdio: "ignore" });
+    process.argv.push("provider.marker");
+    ${pulse}
+  `, { mode: 0o700 });
+  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH };
+  const bridge = startBridge(root, env);
+  let worker, neighbour;
+  t.after(async () => {
+    if (worker && worker.exitCode === null && !worker.signalCode) worker.kill("SIGKILL");
+    fs.writeFileSync(path.join(root, "stop.marker"), "");
+    if (neighbour && neighbour.exitCode === null && !neighbour.signalCode) neighbour.kill();
+    await bridge.close();
+    await sleep(100);
+    for (const dir of [root, bin]) fs.rmSync(dir, { force: true, recursive: true });
+  });
+  const app = new MaestroApplication({ projectRoot: root });
+  await app.registerProject({ projectPath: root });
+  const submitted = await bridge.rpc("runs.submit", submitParams("client-death-001", "death fixture"));
+  assert.equal(submitted.error, undefined);
+  worker = spawn(process.execPath, [cli, "runs", "worker", "--project-path", root, "--once"], {
+    cwd: root, env, stdio: "ignore"
+  });
+  const exited = new Promise(resolve => worker.once("exit", (_, signal) => resolve(signal)));
+  const count = file => fs.statSync(path.join(root, file + ".marker"), { throwIfNoEntry: false })?.size || 0;
+  const ready = async (...names) => {
+    const until = Date.now() + 10000;
+    while (names.some(name => count(name) < 2) && Date.now() < until) await sleep(50);
+    for (const name of names) assert.ok(count(name) >= 2, name + " did not start");
+  };
+  await ready("provider", "child");
+  neighbour = spawn(process.execPath, ["-e", pulse, "neighbour.marker"], { cwd: root, stdio: "ignore" });
+  await ready("neighbour");
+  assert.equal(worker.kill("SIGKILL"), true);
+  assert.equal(await exited, "SIGKILL");
+  await sleep(600);
+  const initial = ["provider", "child", "neighbour"].map(count);
+  await sleep(500);
+  assert.ok(count("neighbour") > initial[2], "unrelated process was stopped");
+  assert.deepEqual(["provider", "child"].map(count), initial.slice(0, 2), "orphan continued writing");
+  const row = await app.store.getRunSubmission(submitted.result.submissionId);
+  assert.equal(row.status, "DISPATCHED", "loss of worker is not a terminal outcome");
+});

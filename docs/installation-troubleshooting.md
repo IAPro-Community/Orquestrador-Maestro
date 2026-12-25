@@ -168,6 +168,12 @@ Avisos como `MCP server is not logged in` pertencem à autenticação do servido
 
 Já `windows sandbox: helper_unknown_error` é uma falha do runtime/sandbox do Codex ou do terminal que o está hospedando. Ela não é corrigida por skills, agentes ou prompts do Orquestrador. Reinicie o terminal e o Codex; se persistir, execute `orquestrador-maestro doctor` e reporte o erro completo ao mantenedor do runtime.
 
+## Avisos de conclusão do comando `go`
+
+O resultado no terminal é a confirmação da missão. Em um terminal interativo, o Maestro também tenta exibir um aviso local. Linux com sessão gráfica usa `notify-send`. macOS usa `osascript`. Windows e WSL usam `powershell.exe` com a área de notificação do Windows. A exibição e o som dependem das preferências do sistema.
+
+Em CI, SSH e saídas redirecionadas, o Maestro dispensa o aviso. Se o utilitário estiver ausente ou o desktop bloquear notificações, o resultado da missão continua disponível no terminal.
+
 ## Terminal gerenciado
 
 A linha 1.0 não depende de `node-pty`, Bun, tmux ou OpenTUI. O terminal suportado é o comando gerenciado `terminal list|start|stop`, que usa processos locais explícitos sem oferecer sessão PTY persistente.

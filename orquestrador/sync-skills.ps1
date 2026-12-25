@@ -24,7 +24,11 @@ function Test-ShouldSyncTarget {
   param([string]$Program)
   if ($OnlyPrograms.Count -eq 0) { return $true }
   $normalized = $Program.ToLowerInvariant()
-  if ($normalized -eq "agents" -and $OnlyPrograms -contains "freebuff") { return $true }
+  if ($normalized -eq "agents") {
+    foreach ($shared in @("freebuff", "mimo", "kimi", "grok")) {
+      if ($OnlyPrograms -contains $shared) { return $true }
+    }
+  }
   return $OnlyPrograms -contains $normalized
 }
 
@@ -87,11 +91,11 @@ function Read-InstallPolicy {
 }
 
 function Resolve-HomeRelativePath {
-  param([string]$HomePath, [string]$RelativePath)
+  param([string]$HomePath, [string]$RelativePath, [string]$CoreRoot = $script:MaestroRoot)
   $clean = $RelativePath -replace "/", "\"
   if ($clean.StartsWith(".orquestrador\", [StringComparison]::OrdinalIgnoreCase)) {
     $clean = $clean.Substring(".orquestrador\".Length)
-    return Join-Path $script:MaestroRoot $clean
+    return Join-Path $CoreRoot $clean
   }
   return Join-Path $HomePath $clean
 }
@@ -232,11 +236,21 @@ $script:MaestroRoot = if ($hasCanonicalSyncCore) {
   # targets add may create .orquestrador state before the core has been installed.
   $PSScriptRoot
 }
+# The bundle is a source only. Keep quarantined skills under the selected home.
+$userCore = if ($hasLegacySyncCore -and -not $hasCanonicalSyncCore) { $legacyMaestroRoot } else { $canonicalMaestroRoot }
 $policy = Read-InstallPolicy -HomePath $HomePath
 $libraryRoots = [pscustomobject]@{
   Community = Resolve-HomeRelativePath -HomePath $HomePath -RelativePath $policy.libraryRoots.community
   Codex = Resolve-HomeRelativePath -HomePath $HomePath -RelativePath $policy.libraryRoots.codex
-  DisabledNative = Resolve-HomeRelativePath -HomePath $HomePath -RelativePath $policy.libraryRoots.disabledNative
+  DisabledNative = Resolve-HomeRelativePath -HomePath $HomePath -RelativePath $policy.libraryRoots.disabledNative -CoreRoot $userCore
+}
+
+# npm ships codex/skills once, without the installed library mirror.
+$packageRoot = Split-Path -Parent $PSScriptRoot
+if (-not (Test-Path -LiteralPath $libraryRoots.Codex -PathType Container) -and
+    (Test-Path -LiteralPath (Join-Path $packageRoot "skill-library/PUBLIC_SKILLS_MANIFEST.json") -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $packageRoot "codex/skills/orquestrador-maestro/SKILL.md") -PathType Leaf)) {
+  $libraryRoots.Codex = Join-Path $packageRoot "codex/skills"
 }
 
 $canonicalSourceRoots = @(

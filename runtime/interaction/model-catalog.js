@@ -4,7 +4,8 @@
 // own entries. Nothing here asserts that an account may use a model: the model lock is what proves a run.
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFile } = require("node:child_process");
+const { runProbe } = require("../providers/process-execution");
+const { stripVTControlCharacters } = require("node:util");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
 
 const CONFIGURED = Object.freeze({
@@ -13,14 +14,13 @@ const CONFIGURED = Object.freeze({
 });
 const HOMOLOGATED = Object.freeze({ "claude-haiku-5-5": "real", "gpt-6-luna": "real", "gemini-4-neon-medium": "simulated", "opencode/deepseek-v4.1-flash": "simulated" });
 
-const defaultRun = (bin, args) => new Promise(resolve => execFile(bin, args, { timeout: 30000, maxBuffer: 8 * 1024 * 1024, shell: false },
-  (error, stdout) => resolve({ ok: !error, stdout: String(stdout || "") })));
+const defaultRun = (bin, args) => runProbe(bin, args, {timeoutMs:30000, maxBytes:8*1024*1024});
 
 function userConfigured(root) {
   try { const file = JSON.parse(fs.readFileSync(path.join(root, "models.json"), "utf8")); return file && typeof file === "object" ? file : {}; } catch { return {}; }
 }
 
-async function discoverModels(provider, { run = defaultRun, root = resolveMaestroRoot(), prefix = [] } = {}) {
+async function discoverModels(provider, { run = defaultRun, root = resolveMaestroRoot(), prefix = [], major } = {}) {
   const entry = (id, source) => Object.freeze({ provider, id, source, homologation: HOMOLOGATED[id] || "none" });
   const extra = userConfigured(root)[provider];
   const configured = () => [...new Set([...(CONFIGURED[provider] || []), ...(Array.isArray(extra) ? extra.filter(id => typeof id === "string") : [])])].map(id => entry(id, "configured"));
@@ -32,8 +32,15 @@ async function discoverModels(provider, { run = defaultRun, root = resolveMaestr
     } catch { /* listing unavailable */ }
     return configured();
   }
+  if (provider === "agy") {
+    const result = await run(prefix[0] || "agy", [...prefix.slice(1), "models"]);
+    // The CLI prints a progress message followed by tab-separated ID and label.
+    const ids = stripVTControlCharacters(result.stdout || "").split("\n")
+      .map(line => /^(gemini-[a-zA-Z0-9._-]+)\t\S/.exec(line.trim())?.[1]).filter(Boolean);
+    return result.ok && ids.length ? [...new Set(ids)].map(id => entry(id, "discovered")) : configured();
+  }
   if (provider === "opencode") {
-    const result = await run(prefix[0] || "opencode", [...prefix.slice(1), "models"]);
+    const result = await run(prefix[0] || "opencode", [...prefix.slice(1), "models", ...(major === 2 ? ["--standalone"] : [])]);
     const ids = result.stdout.split("\n").map(line => line.trim()).filter(line => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:+-]+$/.test(line));
     return result.ok && ids.length ? ids.map(id => entry(id, "discovered")) : configured();
   }

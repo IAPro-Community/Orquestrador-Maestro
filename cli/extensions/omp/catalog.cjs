@@ -1,7 +1,8 @@
 "use strict";
 // Read/write helper for the OMP selectors. One JSON line on stdout, never provider output or credentials.
-//   node catalog.cjs state | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo | last-apply | installed | account <provider:perfil> | doctor | save-profile (JSON on stdin)
+//   node catalog.cjs state [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo | last-apply | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
 const profiles = require("../../../runtime/interaction/profiles");
+const { readSettings, saveSettings } = require("../../../runtime/interaction/orchestration-settings");
 const { USER_MODES } = require("../../../runtime/interaction/session-modes");
 const { discoverModels } = require("../../../runtime/interaction/model-catalog");
 const { createNexusAccounts } = require("../../../runtime/accounts/nexus");
@@ -15,8 +16,13 @@ async function main() {
     // First launch: pick a working profile from what is installed, before anything is shown.
     const firstRun = await require("../../../runtime/interaction/first-run").ensureFirstRun().catch(() => ({ created: false }));
     const active = profiles.getActive();
-    const pending = require("../../../runtime/interaction/conversation").getPending(process.cwd());
-    return out({ active, firstRun, pending: pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(),
+    let settings = null, settingsError;
+    if (a) {
+      try { settings = readSettings(a); }
+      catch (error) { settingsError = error.message; }
+    }
+    const pending = require("../../../runtime/interaction/conversation").forConversation(settings || settingsError ? a : null).getPending(process.cwd());
+    return out({ active, firstRun, settings, settingsError, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), pending: pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(),
       current: profiles.describe(profiles.getProfile(active.profile)) });
   }
   if (command === "set") {
@@ -33,7 +39,15 @@ async function main() {
     return out({ providers: found.filter(Boolean) });
   }
   if (command === "last-apply") return out({ files: require("../../../runtime/interaction/apply-result").lastApplied(process.cwd()) });
-  if (command === "models") return out({ models: await discoverModels(a) });
+  if (command === "models") {
+    let major;
+    if (a === "opencode") {
+      const { detectExecutable } = require("../../../runtime/providers/process-execution");
+      const { toolMajor } = require("../../../runtime/providers/model-lock");
+      major = toolMajor((await detectExecutable({ executable: a, providerId: a })).version);
+    }
+    return out({ models: await discoverModels(a, { major }) });
+  }
   if (command === "accounts") {
     const nexus = createNexusAccounts();
     const detected = await nexus.detect();
@@ -52,13 +66,34 @@ async function main() {
   if (command === "undo") {
     const { undoLastApply } = require("../../../runtime/interaction/apply-result");
     const undone = undoLastApply(process.cwd());
-    require("../../../runtime/interaction/conversation").setLastOutcome(process.cwd(), "undone");
+    require("../../../runtime/interaction/conversation").forConversation(undone.conversationKey).setLastOutcome(process.cwd(), "undone");
     return out({ files: undone.files });
   }
-  if (command === "save-profile") {
+  if (["save-profile", "orchestrate", "configure-chat"].includes(command)) {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     const raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (command === "configure-chat") return out({ settings: saveSettings(a, raw) });
+    if (command === "orchestrate") {
+      const { discoverOrchestration, assertOrchestrationRoles } = require("../../../runtime/interaction/orchestrator-discovery");
+      const { loadProfileV2 } = require("../../../runtime/interaction/task-session");
+      const { withAccounts } = require("./profile-roles.cjs");
+      const active = profiles.getActive();
+      let current = null, unavailable;
+      try {
+        const saved = profiles.getProfile(active.profile);
+        const pinned = withAccounts({ ...saved, version: 2, validation: { strategy: "deterministic" } }, raw.accounts, active.accounts);
+        assertOrchestrationRoles(loadProfileV2(pinned));
+        current = pinned;
+      } catch (error) { unavailable = error.message; }
+      // Discovery is optional. An unavailable catalog never silently selects a paid fallback.
+      const suggestion = await discoverOrchestration({ task: raw.task, settings: raw.settings, preference: raw.preference,
+        preferredAccounts: { ...active.accounts, ...raw.accounts } })
+        .catch(() => ({ reason: "Descoberta indisponível." }));
+      const { inspectProject, describeProject } = require("../../../runtime/interaction/project-brief");
+      const project = describeProject(inspectProject(process.cwd(), raw.task));
+      return out({ current, project, unavailable, providers: suggestion.providers || [], routing: suggestion.routing, suggestion: suggestion.profile, reason: suggestion.reason, summary: suggestion.summary });
+    }
     return out({ saved: profiles.describe(profiles.saveProfile(raw)) });
   }
   throw Object.assign(new Error("comando desconhecido"), { code: "CATALOG_USAGE" });

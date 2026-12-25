@@ -43,7 +43,7 @@ const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 const { samePhysicalPath } = require("../runs/workspace-authority");
 const { supportsModelLock, toolMajor } = require("../providers/model-lock");
-const { checkSessionScope } = require("../interaction/session-scope");
+const { checkSessionScope, editedInputs } = require("../interaction/session-scope");
 
 // A run may execute in any live, attached Git worktree of the registered
 // project's repository (worktree isolation is the point); unrelated
@@ -1035,7 +1035,7 @@ class MaestroApplication {
     }
     const scopeBlock = request.interactiveScope
       ? checkSessionScope(workspacePath, request.interactiveScope) : null;
-    const stageBlock = result.sessionPolicyChanged ? "OPENCODE_POLICY_CHANGED" : modelLock && !modelLock.verified ? modelLock.code : scopeBlock;
+    let stageBlock = result.sessionPolicyChanged ? "OPENCODE_POLICY_CHANGED" : modelLock && !modelLock.verified ? modelLock.code : scopeBlock;
     const executionStatus = result.cancelled ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === 0 && !stageBlock ? "completed" : "failed";
     if (modelLock) await this.record(run.id, "provider.model_observed", modelLock);
     // Only "<provider>:<profile>" is persisted: never an e-mail, account id or credential.
@@ -1080,9 +1080,14 @@ class MaestroApplication {
     if (request.interactiveScope?.stage === "implement" && !stageBlock && !verifierConfigDrift && executionStatus === "completed") {
       await this.record(run.id, "verification.started", { commands: commands.map(item => item.name) });
     }
+    const interactive = request.interactiveScope?.stage === "implement";
+    const guardEdits = interactive && !stageBlock && !verifierConfigDrift && executionStatus === "completed" && commands.length;
+    const editDigest = guardEdits && editedInputs(workspacePath, request.interactiveScope);
+    if (guardEdits && !editDigest) stageBlock = "SESSION_VERIFIED_EDIT_CHANGED";
     let verification = await this.verification.verify({
       id: id("verification"),
       runId: run.id,
+      interactive,
       // Never execute a verifier whose inputs were changed by the provider.
       commands: verifierConfigDrift || (request.interactiveScope && (stageBlock || executionStatus !== "completed")) ? [] : commands,
       cwd: workspacePath,
@@ -1091,6 +1096,10 @@ class MaestroApplication {
       notApplicable: !verifierConfigDrift && !stageBlock && verificationApplicability,
       notApplicableReason: verificationReason
     });
+    if (guardEdits && (!editDigest || editDigest !== editedInputs(workspacePath, request.interactiveScope))) {
+      stageBlock = "SESSION_VERIFIED_EDIT_CHANGED";
+      if (verification.checks?.length) verification = Object.freeze({ ...verification, status: "failed" });
+    }
     if (verifierBaseline) {
       const finalInputs = verifierConfigSnapshot(workspacePath, verifierScope);
       verifierConfigDrift = verifierConfigDrift || finalInputs.unsafe || finalInputs.digest !== verifierBaseline.digest ||

@@ -20,7 +20,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 class FakeOpenCode {
   constructor() { this.id = "opencode"; this.calls = 0; }
   async detect() { return { id: this.id, installed: true, executable: "fake-opencode" }; }
-  async capabilities() { return capabilities({ headless: true, streaming: true }); }
+  async capabilities() { return capabilities({ headless: true, streaming: true, sandboxControl: this.id === "agy" }); }
   async execute(request) {
     this.calls++;
     this.lastRequest = request;
@@ -95,11 +95,29 @@ test("trusted MaestroApplication executes manifest-bound Run exactly once throug
   assert.equal(result.dispatched, true);
   assert.equal((await f.store.getRun(result.runId)).status, "completed");
   assert.equal(f.provider.calls, 1);
+  assert.equal(f.provider.lastRequest.mode, undefined, "non-AGY providers must keep their existing mode selection");
   await assert.rejects(superviseSubmissionOnce({
     store: f.store, submissionId: f.submission.id,
     workerId: "worker-executable-002", ...ports
   }), { code: "SUBMISSION_NOT_CLAIMABLE" });
   assert.equal(f.provider.calls, 1);
+});
+test("approved durable AGY execution pins accept-edits for the isolated worktree", async (t) => {
+  const f = await fixture(t, { providerId: "agy", sandbox: "enabled" });
+  const ports = createApplicationSubmissionPorts({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workspacePath: f.projectRoot, verifyApproval: f.approved,
+    resolveApprovedTask: async () => ({
+      description: f.description, acceptanceText: f.acceptanceText
+    })
+  });
+  const result = await superviseSubmissionOnce({
+    store: f.store, submissionId: f.submission.id,
+    workerId: "worker-executable-agy-001", ...ports
+  });
+  assert.equal(result.submission.status, "COMPLETED");
+  assert.equal(f.provider.lastRequest.mode, "accept-edits");
+  assert.equal(f.provider.lastRequest.sandbox, "enabled");
 });
 test("forged artifact content never calls provider or records dispatch", async (t) => {
   const f = await fixture(t);

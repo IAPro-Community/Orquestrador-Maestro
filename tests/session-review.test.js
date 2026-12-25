@@ -63,3 +63,11 @@ test("reviewer requesting changes blocks the result with its findings; reviewer 
   const writes = await attempt(t, "claude-review-write", { reviewer: role, review: "always" });
   assert.equal(writes.error.code, "REVIEWER_WRITE_DETECTED");
 });
+
+test("a required review cannot silently accept a prefix of the implementation", SKIP, async t => {
+  const r = await attempt(t, "claude-oversize-review", { reviewer:role, review:"always" });
+  assert.equal(r.state.implement.verification.status,"passed");
+  assert.deepEqual(r.calls, ["plan","implement"]);
+  assert.equal(r.error?.code,"REVIEW_INCOMPLETE_DIFF");
+  assert.equal(r.state.review,undefined);
+});

@@ -25,6 +25,23 @@ function trackedEditableFile(workspacePath, file, { allowTests = false } = {}) {
       git(root, "ls-files", "--error-unmatch", "--", file).trim() === file;
   } catch { return false; }
 }
+// On a path error, give the planner a few real alternatives without reading
+// file contents. Never guess a replacement or make the suggestions editable.
+function similarTrackedPaths(workspacePath, file, allowTests) {
+  if (!allowedShape(file, allowTests)) return [];
+  const name = path.basename(file).toLowerCase();
+  try {
+    const matches = [];
+    for (const record of git(workspacePath, "ls-files", "--stage", "-z").split("\0")) {
+      if (!/^100(?:644|755) /.test(record)) continue;
+      const candidate = record.slice(record.indexOf("\t") + 1);
+      if (path.basename(candidate).toLowerCase() === name && allowedShape(candidate, allowTests)) matches.push(candidate);
+      if (matches.length === 4) break;
+    }
+    return matches;
+  } catch { return []; } // Large listings and Git errors never grant write access.
+}
+
 // A file the plan may create: does not exist yet, stays inside the repository and would be visible to Git.
 function creatableFile(workspacePath, file, { allowTests = false } = {}) {
   if (!allowedShape(file, allowTests) || file.endsWith("/")) return false;
@@ -51,6 +68,28 @@ function excludeMaestroState(repositoryPath) {
   } catch { return false; } // best effort: never blocks a task
 }
 
+// A test can rewrite the implementation it just checked. Include unstaged
+// creations, the index and branch as well as the approved source bytes.
+function editedInputs(workspacePath, scope) {
+  const hash = require("node:crypto").createHash("sha256");
+  try {
+    const root = fs.realpathSync(workspacePath);
+    hash.update(git(root, "rev-parse", "HEAD"));
+    hash.update(git(root, "branch", "--show-current"));
+    hash.update(git(root, "diff", "--cached", "--raw", "-z", "--no-ext-diff"));
+    hash.update(git(root, "status", "--porcelain=v1", "-z", "--untracked-files=no"));
+    for (const file of scope.allowedPaths || []) {
+      const full = path.resolve(root, file);
+      if (!full.startsWith(root + path.sep)) return null;
+      const info = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!info) { hash.update(JSON.stringify([file, null])); continue; }
+      if (!info.isFile() || info.nlink !== 1 || fs.realpathSync(full) !== full) return null;
+      hash.update(JSON.stringify([file, info.mode, info.size])).update(fs.readFileSync(full));
+    }
+    return hash.digest("hex");
+  } catch { return null; }
+}
+
 function checkSessionScope(workspacePath, scope) {
   try {
     if (git(workspacePath, "rev-parse", "HEAD").trim() !== scope.head ||
@@ -72,7 +111,10 @@ function checkSessionScope(workspacePath, scope) {
       ? scope.allowedPaths.includes(file.path) && !created.includes(file.path) && trackedEditableFile(workspacePath, file.path, { allowTests: tests.includes(file.path) })
       : file.status === "??" && created.includes(file.path) && fs.realpathSync(path.join(root, file.path)) === path.join(root, file.path) && fs.lstatSync(path.join(root, file.path)).isFile();
     if (!entries.every(accepted)) return "SESSION_SCOPE_VIOLATION";
-    return entries.length ? null : "SESSION_NO_CHANGES";
+    if (!entries.length) return "SESSION_NO_CHANGES";
+    if (scope.requireCreates && created.some(file => !entries.some(entry => entry.path === file)))
+      return "SESSION_INCOMPLETE";
+    return null;
   } catch { return "SESSION_SCOPE_UNVERIFIED"; }
 }
-module.exports = { git, trackedEditableFile, creatableFile, checkSessionScope, excludeMaestroState };
+module.exports = { git, editedInputs, allowedShape, trackedEditableFile, similarTrackedPaths, creatableFile, checkSessionScope, excludeMaestroState };

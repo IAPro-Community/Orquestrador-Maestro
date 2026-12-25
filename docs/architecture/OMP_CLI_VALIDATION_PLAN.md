@@ -103,7 +103,7 @@ Regra: nenhum item que dependa de comportamento de provedor/host fecha só com n
 
 | ID | Caso | Nível | Aceite |
 | --- | --- | --- | --- |
-| F7.1 | Feedback imediato (<1 s) ao enviar tarefa; papel ativo sempre visível | T | captura |
+| F7.1 | Feedback em menos de 1 s ao enviar a tarefa e papel ativo sempre visível | T | captura |
 | F8.1 | `maestro-cli omp install/update/uninstall` isolado e reversível | T | uninstall remove só o que instalou |
 | F8.2 | `maestro-cli doctor` cobre OMP, Bun, harnesses, Nexus, versões | O+T | cada falha com ação sugerida |
 | F8.3 | Docs: primeiros passos, perfis exemplo, arquitetura, novo harness, mantenedores | revisão | `scripts/validate-public.ps1` passa |
