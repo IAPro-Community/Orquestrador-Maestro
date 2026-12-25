@@ -5,6 +5,7 @@ const path = require("node:path");
 const { git } = require("./session-scope");
 const { isSensitivePath } = require("../git/monitor");
 const { inferCommands } = require("../verification/engine");
+const { sameRealPath } = require("../path-identity");
 
 const sources = [
   ["TypeScript", /\.(?:[mc]?ts|tsx)$/i], ["JavaScript", /\.(?:[mc]?js|jsx)$/i],
@@ -15,7 +16,7 @@ const ignore = file => isSensitivePath(file) || /^(?:\.orquestrador|DEV|node_mod
 
 function inspectProject(root, task = "") {
   try {
-    if (fs.realpathSync(root) !== fs.realpathSync(git(root, "rev-parse", "--show-toplevel").trim())) return null;
+    if (!sameRealPath(root, git(root, "rev-parse", "--show-toplevel").trim())) return null;
     const names = new Set(git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
       .split("\0").filter(file => file && !ignore(file)));
     const languages = sources.filter(([, pattern]) => [...names].some(file => pattern.test(file))).map(([language]) => language);

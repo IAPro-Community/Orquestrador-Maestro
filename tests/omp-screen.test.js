@@ -1,6 +1,9 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { activityOf, createActivityTracker } = require("../runtime/interaction/activity");
 
 test("keys: legacy and kitty encodings, releases ignored", async () => {
@@ -58,6 +61,21 @@ test("activity: tool and project path only, for every harness", () => {
   tracker.push(JSON.stringify(claude("Edit", { file_path: "/w/a.js" })) + "\n"); now = 600;
   tracker.push(JSON.stringify(claude("Edit", { file_path: "/w/a.js" })) + "\n");
   assert.deepEqual(seen, ["lendo a.js", "editando a.js"], "split chunks joined, repeats and bursts dropped");
+});
+
+test("activity resolves workspace aliases and hides paths that resolve outside", { skip: process.platform === "win32" }, t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-activity-path-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const workspace = path.join(tmp, "workspace");
+  const alias = path.join(tmp, "workspace-alias");
+  const outside = path.join(tmp, "outside");
+  fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(workspace, "src", "form.js"), "");
+  fs.symlinkSync(workspace, alias, "dir");
+  const edit = file_path => ({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path } }] } });
+  assert.equal(activityOf(edit(path.join(workspace, "src", "form.js")), alias), "editando src/form.js");
+  assert.equal(activityOf(edit(path.join(outside, "secret.js")), alias), "editando arquivos");
 });
 
 test("a short terminal can read routing details without accepting a hidden selection", async () => {

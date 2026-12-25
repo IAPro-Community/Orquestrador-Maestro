@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { sameRealPath } = require("../path-identity");
 const { git, allowedShape } = require("./session-scope");
 const { headOf, projectRef, assertLocalGit } = require("./session-base");
 const { summarizeChange, readPatch, applyChange } = require("./apply-result");
@@ -21,7 +22,7 @@ const inside = (dir, file) => dir === file || file.startsWith(dir + path.sep);
 function locate(projectPath, name = "default", home = resolveMaestroRoot()) {
   const project = fs.realpathSync(projectPath);
   assertLocalGit();
-  if (fs.realpathSync(git(project, "rev-parse", "--show-toplevel").trim()) !== project) {
+  if (!sameRealPath(git(project, "rev-parse", "--show-toplevel").trim(), project)) {
     throw fault("PROJECT_ROOT_REQUIRED", "Abra a raiz Git do projeto.");
   }
   const key = digest(JSON.stringify([project, name]));

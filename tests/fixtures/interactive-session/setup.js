@@ -23,7 +23,7 @@ test("somente espaços", () => assert.equal(validName("   "), false));
 test("Matemática", () => assert.equal(validName("Matemática"), true));
 test("interface preservada", () => assert.ok(require("node:fs").readFileSync("view.html", "utf8").startsWith("<label>Nome</label><input name='nome'>\\n")));
 `);
-  git("init", "-q"); git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "Fixture");
+  git("init", "-q"); git("config", "core.autocrlf", "false"); git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "Fixture");
   git("add", "."); git("commit", "-qm", "fixture");
   // Preserve a real local modification as an isolation regression.
   fs.appendFileSync(path.join(root, "view.html"), "<!-- local uncommitted -->\n");

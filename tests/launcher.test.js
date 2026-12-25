@@ -20,7 +20,7 @@ const makeIsolated = (dir, { marker = true } = {}) => {
 };
 // exec stub keyed by "<binary basename> <args without cli.ts>"
 const fakeExec = table => (command, args) => {
-  const key = [path.basename(command), ...args.filter(arg => !arg.endsWith("cli.ts"))].join(" ");
+  const key = [path.basename(command).replace(/\.(?:cmd|exe)$/i, ""), ...args.filter(arg => !arg.endsWith("cli.ts"))].join(" ");
   return key in table ? { ok: true, status: 0, stdout: table[key], stderr: "" } : { ok: false, status: 127, stdout: "", stderr: "" };
 };
 

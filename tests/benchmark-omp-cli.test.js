@@ -113,7 +113,9 @@ for (const e of events) console.log(JSON.stringify(e));
     cwd: root, encoding: "utf8", timeout: 60000,
     env: { HOME: root, TMPDIR: tmp, PATH: bin + path.delimiter + process.env.PATH, MAESTRO_NEXUS_BIN: path.join(bin, "nexus") }
   });
-  assert.deepEqual(fs.readdirSync(tmp), []);
+  // Newer Node runners may leave their own compile cache beside the explicit
+  // TMPDIR. It is not a Maestro temporary home and is removed with this fixture.
+  assert.deepEqual(fs.readdirSync(tmp).filter(name => name !== "node-compile-cache"), []);
   assert.equal(result.stdout.includes(root), false);
   assert.doesNotMatch(result.stdout + result.stderr, /private-example|private-output/);
   const report = JSON.parse(result.stdout);

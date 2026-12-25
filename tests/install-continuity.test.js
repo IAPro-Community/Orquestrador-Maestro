@@ -41,7 +41,7 @@ test("legacy migration brings the selected profile and local models into the act
   for (const [rel, value] of Object.entries(inputs)) fs.writeFileSync(path.join(past, rel), JSON.stringify(value));
   fs.writeFileSync(path.join(past, "maestro-config.json"), JSON.stringify({ myPreference: "ação" }));
   const result = spawnSync(process.execPath, [cli, "install", "--core-only", "--non-interactive", "--skip-skill-sync", "--skip-desktop-plugin",
-    "--home-path", home], { cwd: home, encoding: "utf8", timeout: 170000, env: { ...process.env, HOME: home, USERPROFILE: home, MAESTRO_HOME: home } });
+    "--home-path", home], { cwd: home, encoding: "utf8", timeout: 170000, env: { ...process.env, HOME: home, USERPROFILE: home, MAESTRO_HOME: home, ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(now, "config.json"))), { schemaVersion: 1, myPreference: "ação" });
   for (const [rel, value] of Object.entries(inputs)) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(now, rel))), value);

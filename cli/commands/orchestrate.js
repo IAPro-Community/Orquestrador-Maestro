@@ -11,6 +11,7 @@ const { discoverOrchestration, assertOrchestrationRoles } = require("../../runti
 const { inspectProject, describeProject } = require("../../runtime/interaction/project-brief");
 const { runMode } = require("../../runtime/interaction/session-modes");
 const { git } = require("../../runtime/interaction/session-scope");
+const { sameRealPath } = require("../../runtime/path-identity");
 const { lockProject, dropRun, recordPending, settleResult } = require("../../runtime/interaction/result-lifecycle");
 const { forConversation } = require("../../runtime/interaction/conversation");
 const { conversationKey, readSettings, saveSettings } = require("../../runtime/interaction/orchestration-settings");
@@ -153,7 +154,7 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
   let recorded = false;
   try {
     try {
-      if (fs.realpathSync(git(projectPath, "rev-parse", "--show-toplevel").trim()) !== fs.realpathSync(projectPath)) throw new Error();
+      if (!sameRealPath(git(projectPath, "rev-parse", "--show-toplevel").trim(), projectPath)) throw new Error();
     } catch { log("Abra a raiz Git do projeto ou use --project-path."); return 1; }
     if (opt.conversation) log("Conversa · " + opt.conversation);
     if (opt.configure) { await configure(key, settings, discover, ask, log); return 0; }

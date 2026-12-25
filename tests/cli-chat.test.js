@@ -18,7 +18,7 @@ function project(t) {
   t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
   const run = (...args) => git(root, ...args);
   const write = (file, value) => fs.writeFileSync(path.join(root, file), value);
-  run("init", "-q"); write("a.js", "base\n"); write(".env", "SYNTHETIC=omitted");
+  run("init", "-q"); run("config", "core.autocrlf", "false"); write("a.js", "base\n"); write(".env", "SYNTHETIC=omitted");
   write("package.json", JSON.stringify({scripts:{test:"node check.js"}}));
   write("check.js", "require('node:fs').writeFileSync('a.js', 'check-only');process.exit(0)");
   run("add", "-A"); run("-c", "user.name=QA", "-c", "user.email=test@localhost", "commit", "-qm", "initial");

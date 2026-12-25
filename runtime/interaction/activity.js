@@ -2,16 +2,30 @@
 // Turns a harness's own event stream into one short line about what it is doing now ("editando form.js").
 // Only the kind of tool and a project path are used: never model text, commands, output or paths outside the task.
 const path = require("node:path");
+const fs = require("node:fs");
+
+function canonicalPath(value) {
+  let current = path.resolve(value);
+  const suffix = [];
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(value);
+    suffix.unshift(path.basename(current));
+    current = parent;
+  }
+  try { return path.join(fs.realpathSync(current), ...suffix); }
+  catch { return path.resolve(value); }
+}
 
 const VERBS = [[/^(?:read|view|cat|open|notebookread|read_file|view_file)$/i, "lendo"], [/^(?:edit|write|multiedit|patch|apply_patch|write_file|replace|str_replace.*|file_change|create_file)$/i, "editando"],
   [/^(?:glob|grep|ls|list|search|find.*|codebase_search|grep_search|list_dir)$/i, "procurando no projeto"], [/^(?:bash|shell|command_execution|run_command)$/i, "executando um comando"]];
 
 function relative(value, workspace) {
   if (typeof value !== "string" || !value || value.length > 1000) return "";
-  const full = path.resolve(workspace, value);
-  const rel = path.relative(workspace, full);
+  const full = canonicalPath(path.resolve(workspace, value));
+  const rel = path.relative(canonicalPath(workspace), full);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || !/^[^\x00-\x1f\x7f]{1,240}$/.test(rel)) return "";
-  return rel;
+  return rel.split(path.sep).join("/");
 }
 function describe(tool, file, workspace) {
   const verb = VERBS.find(([pattern]) => pattern.test(String(tool || "")))?.[1];

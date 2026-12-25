@@ -18,6 +18,7 @@ function repo(t) {
   fs.mkdirSync(root);
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   git(root, "init", "-q");
+  git(root, "config", "core.autocrlf", "false");
   git(root, "config", "user.email", "t@localhost");
   git(root, "config", "user.name", "t");
   fs.writeFileSync(path.join(root, ".gitignore"), ".orquestrador/\n");

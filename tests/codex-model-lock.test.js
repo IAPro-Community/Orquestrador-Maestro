@@ -45,7 +45,7 @@ test("missing/foreign/mis-bound records and bad stdout are unverified, errors ar
   assert.equal((await lock("gpt-6-luna", codexHome(t, { models: [] }))).code, "MODEL_LOCK_UNVERIFIED");
 });
 test("reader opens only the run's rollout: never auth.json, config or siblings", async t => {
-  const home = codexHome(t);
+  const home = fs.realpathSync(codexHome(t));
   const opened = [];
   for (const name of ["readFileSync", "openSync", "createReadStream"]) {
     const original = fs[name];

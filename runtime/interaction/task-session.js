@@ -8,6 +8,7 @@ const { inspectProject, describeProject } = require("./project-brief");
 const { git, trackedEditableFile, similarTrackedPaths, creatableFile, excludeMaestroState } = require("./session-scope");
 const { commitBase, commitResult, projectRef, headOf, ownsSession, assertLocalGit } = require("./session-base");
 const { isVerifierPath, isTestPath } = require("../verification/input-integrity");
+const { sameRealPath } = require("../path-identity");
 const { supportsModelLock, jsonEvents } = require("../providers/model-lock");
 const { isValidatedRunSuccess } = require("../resolution/resolution-state");
 const { verifierConfigSnapshot } = require("../verification/input-integrity");
@@ -291,7 +292,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
   if (typeof task !== "string" || !task.trim() || task.length > 4000) throw blocked("INVALID_TASK");
   const tools = await preflight(app, profile, { accounts, roles: [...(presetPlan ? [] : ["plan"]), ...(stopAfterPlan ? [] : ["implement"]), ...(!stopAfterPlan && profile.reviewer && profile.review !== "never" ? ["review"] : [])] });
   const repo = git(projectPath, "rev-parse", "--show-toplevel").trim();
-  if (fs.realpathSync(repo) !== fs.realpathSync(projectPath)) throw blocked("PROJECT_ROOT_REQUIRED", "Abra a raiz Git do projeto.");
+  if (!sameRealPath(repo, projectPath)) throw blocked("PROJECT_ROOT_REQUIRED", "Abra a raiz Git do projeto.");
   excludeMaestroState(repo);
   state.projectRef = previous?.projectRef || projectRef(repo);
   const head = state.projectRef.split(":")[0];

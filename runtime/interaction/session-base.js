@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { sameRealPath } = require("../path-identity");
 
 // Git environment variables take precedence over cwd and can silently stage
 // session edits into an unrelated repository or index.
@@ -53,7 +54,7 @@ function ownsSession(repositoryPath, { workspace, branch }) {
     const list = run(repositoryPath, ["worktree", "list", "--porcelain", "-z"]).split("\0\0");
     return list.slice(1).some(record => {
       const [entry, , ref] = record.split("\0");
-      return ref === "branch refs/heads/" + branch && fs.realpathSync(entry.slice(9)) === real;
+      return ref === "branch refs/heads/" + branch && sameRealPath(entry.slice(9), real);
     });
   } catch { return false; }
 }
