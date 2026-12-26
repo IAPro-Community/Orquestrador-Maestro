@@ -179,13 +179,14 @@ function hasHostData(dir) {
 }
 
 // Removes only a directory this launcher created (marker file); never the global OMP nor Maestro's own state.
-function uninstall({ env = process.env } = {}) {
+function uninstall({ env = process.env, dryRun = false } = {}) {
   const dir = dataDir(env);
   if (!fs.existsSync(dir)) return { ok: true, removed: false, dir };
   if (!ownsHost(dir)) {
     if (ownsHost(dir, RETAINED)) return { ok: true, removed: false, retained: true, dir };
     return { ok: false, code: "UNINSTALL_NOT_OURS", message: "Recusado: " + dir + " não foi instalado por este launcher." };
   }
+  if (dryRun) return { ok: true, dryRun: true, removed: false, retained: hasHostData(dir), dir };
   if (hasHostData(dir)) {
     fs.rmSync(path.join(dir, "node_modules"), { recursive: true, force: true });
     fs.renameSync(path.join(dir, MARKER), path.join(dir, RETAINED));

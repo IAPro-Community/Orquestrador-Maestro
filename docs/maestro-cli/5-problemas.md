@@ -9,7 +9,7 @@ A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico compl
 | A tela completa não abre | `maestro-cli install` |
 | O texto que digitei voltou para a caixa | Uma tarefa está rodando. Espere ou tecle Esc |
 
-Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado apenas em Linux.
+Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Com `--dry-run`, o comando só mostra o que faria. Homologado apenas em Linux.
 
 ## Códigos
 

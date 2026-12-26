@@ -44,7 +44,10 @@
   - atualizar a partir de `~/.orquestrador-maestro` preserva resultados pendentes e cópias do `chat`;
   - pedidos como "corrija sem quebrar a API e adicione testes" autorizam os testes; proibir a edição de testes continua valendo;
   - com `independentReview` ativo, sessões interativas usam o próprio revisor em mudanças de alto risco, em vez de bloquear sempre;
-  - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta;
+  - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta; quando o cliente não informa a conta, o Maestro pergunta antes de guardar;
+  - aplicar ou descartar um resultado não apaga mais edições feitas depois na cópia da tarefa; o caminho dela é informado;
+  - `maestro-cli uninstall --dry-run` só mostra o que faria;
+  - um teste citado pelo script de teste do `package.json` é protegido mesmo com nome sem separador, como `src/integrationtest.js`;
   - um registro pendente cuja cópia foi removida pode ser retirado em `/maestro` ou com `orchestrate --review`, sem apagar arquivos;
   - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark; o mesmo vale para credenciais nos diagnósticos;
   - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.

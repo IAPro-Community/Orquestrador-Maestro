@@ -140,6 +140,10 @@ test("maestro-cli help for install, update and uninstall never performs the acti
     assert.match(result.stdout, /maestro-cli — ambiente de desenvolvimento/);
     assert.equal(fs.existsSync(path.join(iso, launcher.MARKER)), true, `uninstall ${flag} must preserve the isolated runtime`);
   }
+  const dry = spawnSync(process.execPath, [bin, "uninstall", "--dry-run"], { env, encoding: "utf8", timeout: 15000 });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /nada foi executado/);
+  assert.equal(fs.existsSync(path.join(iso, launcher.MARKER)), true, "uninstall --dry-run must preserve the isolated runtime");
 });
 
 test("without a compatible OMP the launcher falls back to the classic session", async t => {

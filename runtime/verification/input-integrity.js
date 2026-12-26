@@ -28,6 +28,7 @@ const TEST_CLASS = /Tests?\.[^/]+$/;
 const isTestName = relative => TEST_NAME.test(relative) || TEST_CLASS.test(relative);
 // scripts/ and tools/ hold verifier code at the root of the project or of a package, not inside its source folder.
 const SCRIPT_DIR = /^(?:(?!(?:src|lib|source)\/)[^/]+\/)*(?:scripts|tools)(?:\/|$)/;
+const CHECK_SCRIPT = /test|check|verif/i, NAMED_CHECK = /(?:tests?|specs?|checks?|verify)\.[^.]+$/i;
 function collectInputs(workspacePath, paths) {
   let count = 0;
   const visit = relative => {
@@ -108,8 +109,14 @@ function verifierConfigSnapshot(workspacePath, { exclude = [] } = {}) {
       unsafe = true;
     } else {
       const pkg = JSON.parse(readBounded(workspacePath, "package.json", MAX_VERIFIER_INPUT_BYTES).toString("utf8"));
-      for (const script of Object.values(pkg?.scripts || {})) {
+      for (const [name, script] of Object.entries(pkg?.scripts || {})) {
         if (typeof script !== "string") continue;
+        // A test named directly by a test script is protected wherever it is and however it is named
+        // (src/integrationtest.js). Other names there, such as src/index.js, may be the product itself.
+        if (CHECK_SCRIPT.test(name)) for (const token of script.split(/[\s"'=;&|()]+/)) {
+          const file = path.posix.normalize(token.replaceAll("\\", "/"));
+          if (NAMED_CHECK.test(path.posix.basename(file)) && FILE.test(file) && !/^(?:\.\.?(?:\/|$)|\/|[a-z]:)/i.test(file) && !/[*?{}$<>]/.test(file)) paths.add(file);
+        }
         // Only local paths inside fixed script directories. This is deliberately
         // not a shell parser; ambiguous/unrecognized indirection must not be
         // advertised as fully protected by this guard.

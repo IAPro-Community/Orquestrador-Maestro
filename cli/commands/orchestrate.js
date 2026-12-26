@@ -56,6 +56,7 @@ async function review(projectPath, pending, ask, log, history, resume) {
     if (action === "descartar") return "discard";
     return !view.failed && !view.patchTruncated && action === "aplicar" ? "apply" : "later";
   }, history);
+  if (result.kept) log("Cópia editada depois do resultado. As edições extras não foram aplicadas e continuam em " + result.kept.join(", "));
   if (result.ok) log("Aplicado ao projeto.");
   else if (result.code === "APPLY_DECLINED") log("Resultado descartado.");
   else if (result.code === "APPLY_NOTHING") log("Sem alterações para aplicar.");
