@@ -46,7 +46,7 @@
   - com `independentReview` ativo, sessões interativas usam o próprio revisor em mudanças de alto risco, em vez de bloquear sempre;
   - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta;
   - um registro pendente cuja cópia foi removida pode ser retirado em `/maestro` ou com `orchestrate --review`, sem apagar arquivos;
-  - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark;
+  - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark; o mesmo vale para credenciais nos diagnósticos;
   - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
 

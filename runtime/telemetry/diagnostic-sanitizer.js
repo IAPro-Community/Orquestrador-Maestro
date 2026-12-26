@@ -1,5 +1,7 @@
 "use strict";
 
+const { redactEmails } = require("../../orquestrador/lib/linear-redaction");
+
 /**
  * Shared sanitizer for DURABLE provider diagnostics.
  *
@@ -18,6 +20,14 @@
 
 const MAX_DIAGNOSTIC_CHARS = 2000;
 
+// The whole text is redacted before it is cut, and check output can reach 512 KB. These expressions therefore start
+// at the rare part ("://", the secret name, "@") and look backwards, instead of trying every position of a long run.
+const CONNECTION_CREDENTIALS = /(?<=[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/giu;
+const SECRET_NAME = "(?:token|secret|passwd|password|api[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret)";
+const SECRET_FLAG = new RegExp(`(?=${SECRET_NAME}[=\\s])(?<=-[a-z0-9-]*)` +
+  `(${SECRET_NAME}(?:\\s*=\\s*["']?(?=[^"'\\s;,}])|\\s+["']?(?=[^"'\\s;,}])))[^"'\\s;,}]+`, "giu");
+const redactDiagnosticEmails = (text, replacement) => redactEmails(text, replacement, /@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g);
+
 const PATTERNS = [
   // Bearer / basic auth values (headers, JSON, CLI output).
   [/(bearer\s+)[^\s"'`;,}]+/giu, "$1[redacted]"],
@@ -35,14 +45,14 @@ const PATTERNS = [
   // header value is redacted up to the end of the line (bounded).
   [/((?:cookie|set-cookie)\s*[:=]\s*["']?)[^"'`\n}]{1,1024}/giu, "$1[redacted]"],
   // Connection strings: redact credentials, keep host for debuggability.
-  [/([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+@)/giu, "$1[credentials-redacted]@"],
+  [CONNECTION_CREDENTIALS, "[credentials-redacted]@"],
   // Generic secret assignments (password/passwd/secret/token/api_key keys).
   [/((?:["']?(?:password|passwd|secret|token|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token)["']?)\s*[:=]\s*["']?)[^"'\s,}]+/giu, "$1[redacted]"],
   // CLI flags with secret values (--token SECRET, --api-key=ABC). Names only:
   // innocuous flags (--color, --model) never match.
-  [/(--?[a-z0-9-]*(?:token|secret|passwd|password|api[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret)\s*[=\s]\s*["']?)[^"'\s;,}]+/giu, "$1[redacted]"],
+  [SECRET_FLAG, "$1[redacted]"],
   // Emails / identifiers.
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email redacted]"],
+  [redactDiagnosticEmails, "[email redacted]"],
   // Absolute home/root paths (POSIX + Windows). The drive-letter branch
   // requires no preceding letter so URL schemes (postgres://...) never match.
   // Relative paths survive.
@@ -53,6 +63,7 @@ function sanitizeDiagnostic(value, { maxChars = MAX_DIAGNOSTIC_CHARS } = {}) {
   try {
     let text = typeof value === "string" ? value : String(value ?? "");
     for (const [pattern, replacement] of PATTERNS) {
+      if (typeof pattern === "function") { text = pattern(text, replacement); continue; }
       pattern.lastIndex = 0;
       text = text.replace(pattern, replacement);
     }
@@ -64,4 +75,4 @@ function sanitizeDiagnostic(value, { maxChars = MAX_DIAGNOSTIC_CHARS } = {}) {
   }
 }
 
-module.exports = { sanitizeDiagnostic, MAX_DIAGNOSTIC_CHARS };
+module.exports = { sanitizeDiagnostic, MAX_DIAGNOSTIC_CHARS, CONNECTION_CREDENTIALS, SECRET_FLAG, redactDiagnosticEmails };

@@ -21,9 +21,10 @@ const LOCAL = /[A-Za-z0-9._%+-]/, WORD = /\w/;
 
 // Equivalent to replacing /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g, which takes quadratic time on long
 // text such as "a-a-a-" without any address. The search starts at each "@" and reads the local part backwards.
-function redactEmails(content, replacement) {
+// `domain` may narrow the part from "@" on; it must be global and start with "@".
+function redactEmails(content, replacement, domain = /@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g) {
   let out = "", last = 0;
-  for (const match of content.matchAll(/@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g)) {
+  for (const match of content.matchAll(domain)) {
     let start = match.index;
     while (start > last && LOCAL.test(content[start - 1])) start -= 1;
     const word = index => index >= 0 && WORD.test(content[index]);
