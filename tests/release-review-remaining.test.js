@@ -118,7 +118,7 @@ test("cancelling the Nexus query stops its process", POSIX, async t => {
 test("without isolation, project scripts run only after the plan is confirmed", POSIX, async t => {
   const dir = temp(t), stub = path.join(dir, "no-isolation.js");
   write(stub, "require(" + JSON.stringify(path.join(root, "runtime/verification/session-command.js")) + ").isolationTool = () => null;\n");
-  const s = await openUi(t, { env: { NODE_OPTIONS: "--require " + stub } });
+  const s = await openUi(t, { confirmPlans: false, env: { NODE_OPTIONS: "--require " + stub } });
   await s.say("corrigir cadastro", "Sim", "Cancelar");
   assert.ok(s.calls().every(call => call !== "implement"), "refusing the plan runs nothing else");
 });

@@ -8,7 +8,7 @@ const { isolationTool } = require("../../runtime/verification/session-command");
 const dir = path.resolve(__dirname, "../../cli/extensions/omp");
 
 // answers: strings or functions; each decision consumes the next one and must match an offered label.
-async function openUi(t, { scenario = "success", answers = [], profile = "haiku-haiku", mode = "maestro", accounts, env: extra = {} } = {}) {
+async function openUi(t, { scenario = "success", answers = [], profile = "haiku-haiku", mode = "maestro", accounts, env: extra = {}, confirmPlans = mode !== "orchestrate" && !isolationTool() } = {}) {
   const f = fixture(scenario);
   t.after(f.cleanup);
   const env = { ...f.env, ...extra };
@@ -40,9 +40,9 @@ async function openUi(t, { scenario = "success", answers = [], profile = "haiku-
     ui: {
       select: async (title, options) => {
         // Without bubblewrap (Windows, macOS, some CI hosts) every plan is confirmed first. Flows that are not about that
-        // confirmation answer it here, so they read the same on every system.
+        // confirmation answer it here, so they read the same on every system. Orchestration asks for every plan everywhere.
         const run = /Revise o plano/.test(title) && options.find(option => option.startsWith("Executar"));
-        if (run && !isolationTool() && !String(answers[0]).startsWith("Executar")) return run;
+        if (run && confirmPlans && !String(answers[0]).startsWith("Executar")) return run;
         dialogs.push({ title, options });
         let want = answers.shift();
         if (typeof want === "function") want = await want({ title, options, f });
