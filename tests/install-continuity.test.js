@@ -252,25 +252,31 @@ test("retire-mirror preserves an unverified mirror without failing uninstall", t
   assert.equal(fs.existsSync(path.join(mirror, ".orquestrador-managed-skills.json")), true);
 });
 
-test("retire-mirror reports an error when archiving the metadata fails", t => {
-  const home = homeOf(t);
+test("retire-mirror keeps the index of a skill still in place and reports an archive failure", t => {
   const { STATE_FILE, treeHash } = require("../orquestrador/bin/sync-managed-skill");
-  const mirror = path.join(home, ".agents/skills");
-  const skill = path.join(mirror, "orquestrador-maestro");
-  const backup = path.join(home, "backup");
-  const backed = path.join(backup, ".agents__skills__orquestrador-maestro");
-  fs.mkdirSync(skill, { recursive: true });
-  fs.mkdirSync(backed, { recursive: true });
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "fixture");
-  fs.writeFileSync(path.join(backed, "SKILL.md"), "fixture");
-  const hash = treeHash(skill);
-  fs.writeFileSync(path.join(mirror, STATE_FILE), JSON.stringify({ version: 1, skills: { "orquestrador-maestro": {
-    sourceTreeSha256: hash, installedTreeSha256: hash, customized: false, updatedAt: new Date().toISOString()
-  } } }, null, 2) + "\n");
-  const result = spawnSync(process.execPath, [path.resolve(__dirname, "../scripts/install-profile-state.js"),
-    "retire-mirror", mirror, backup, ".agents__skills"], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(fs.existsSync(path.join(backup, ".agents__skills__state.json")), true);
+  for (const scenario of ["retired", "still-installed", "archive-fails"]) {
+    // The temporary directory is a symbolic link on macOS; retire-mirror only accepts real paths.
+    const home = fs.realpathSync(homeOf(t));
+    const mirror = path.join(home, ".agents/skills");
+    const skill = path.join(mirror, "orquestrador-maestro");
+    const backup = path.join(home, "backup");
+    const backed = path.join(backup, ".agents__skills__orquestrador-maestro");
+    const archive = path.join(backup, ".agents__skills__state.json");
+    for (const dir of scenario === "still-installed" ? [skill, backed] : [mirror, backed]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(backed, "SKILL.md"), "fixture");
+    if (scenario === "still-installed") fs.writeFileSync(path.join(skill, "SKILL.md"), "fixture");
+    if (scenario === "archive-fails") fs.writeFileSync(archive, "earlier archive");
+    const hash = treeHash(backed);
+    fs.writeFileSync(path.join(mirror, STATE_FILE), JSON.stringify({ version: 1, skills: { "orquestrador-maestro": {
+      sourceTreeSha256: hash, installedTreeSha256: hash, customized: false, updatedAt: new Date().toISOString()
+    } } }, null, 2) + "\n");
+    const result = spawnSync(process.execPath, [path.resolve(__dirname, "../scripts/install-profile-state.js"),
+      "retire-mirror", mirror, backup, ".agents__skills"], { encoding: "utf8" });
+    assert.equal(result.status, scenario === "archive-fails" ? 1 : 0, scenario + ": " + result.stderr);
+    assert.equal(fs.existsSync(path.join(mirror, STATE_FILE)), scenario !== "retired", scenario);
+    assert.equal(fs.existsSync(archive), scenario !== "still-installed", scenario);
+    if (scenario === "archive-fails") assert.equal(fs.readFileSync(archive, "utf8"), "earlier archive");
+  }
 });
 
 test("uninstall retires only a fully backed-up skill index and keeps customized metadata", t => {

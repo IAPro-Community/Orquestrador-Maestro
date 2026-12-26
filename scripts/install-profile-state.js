@@ -59,6 +59,8 @@ function retireMirror(root, backup, prefix) {
     // skill, so it cannot safely retire the index. That is a deliberate preservation, not an I/O failure.
     for (const [name, entry] of entries) {
       if (entry.customized || Object.keys(entry).length !== 4 || !Number.isFinite(Date.parse(entry.updatedAt))) return "preserved";
+      // A skill still in place keeps its index, even when an identical copy was backed up.
+      if (fs.lstatSync(path.join(root, name), { throwIfNoEntry: false })) return "preserved";
       const backed = path.join(backup, prefix + "__" + name);
       if (!fs.existsSync(backed)) return "preserved";
       let backedHash;

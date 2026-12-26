@@ -66,11 +66,12 @@ test("install: dry-run changes nothing, refuses a foreign non-empty directory; u
   assert.equal(fs.readFileSync(path.join(env.MAESTRO_OMP_DIR, "precious.txt"), "utf8"), "mine");
   fs.rmSync(path.join(env.MAESTRO_OMP_DIR, "precious.txt"));
   const calls = [];
-  const done = launcher.install({ env, exec: (command, args) => { calls.push(path.basename(command) + " " + args[0]); return { ok: true, stdout: "", stderr: "" }; } });
+  const done = launcher.install({ env, exec: (command, args) => { calls.push(path.basename(command) + " " + args.join(" ")); return { ok: true, stdout: "", stderr: "" }; } });
   assert.equal(done.ok, true);
   assert.ok(fs.existsSync(path.join(env.MAESTRO_OMP_DIR, launcher.MARKER)));
   assert.match(fs.readFileSync(path.join(env.MAESTRO_OMP_DIR, "agent", "config.yml"), "utf8"), /^setupVersion: 3\nstartup:\n[\s\S]*\ncomposer:\n[\s\S]*\nstatusLine:\n/);
-  assert.match(calls[0], /^npm\S* install/);
+  // Windows cannot start npm.cmd directly: it goes through cmd.exe.
+  assert.match(calls[0], process.platform === "win32" ? /^cmd\.exe \/d \/s \/c npm\.cmd install /i : /^npm install /);
   assert.deepEqual(launcher.uninstall({ env }), { ok: true, removed: true, dir: env.MAESTRO_OMP_DIR });
   assert.equal(fs.existsSync(env.MAESTRO_OMP_DIR), false);
   assert.equal(launcher.uninstall({ env }).removed, false);

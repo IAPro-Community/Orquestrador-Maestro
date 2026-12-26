@@ -9,13 +9,13 @@ const { spawnSync } = require("node:child_process");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-classic-default-"));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-test("classic orquestrador-maestro without arguments prints help in a TTY", t => {
-  if (process.platform === "win32") return t.skip("pty test is POSIX-only");
-  const input = path.join(root, "input");
-  fs.writeFileSync(input, "");
-  const child = spawnSync("script", ["-q", "-c", `node ${JSON.stringify(path.resolve(__dirname, "../bin/orquestrador-maestro.js"))}`, "/dev/null"], {
-    cwd: root, input, encoding: "utf8", timeout: 15000,
-    env: { ...process.env, HOME: root, MAESTRO_HOME: root, ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE: "1" }
+test("classic orquestrador-maestro without arguments prints help in a TTY", () => {
+  // script(1) takes different arguments on Linux and macOS and does not exist on Windows: report a TTY instead.
+  const tty = path.join(root, "tty.cjs");
+  fs.writeFileSync(tty, "for (const s of [process.stdin, process.stdout]) Object.defineProperty(s, 'isTTY', { value: true });\n");
+  const child = spawnSync(process.execPath, ["--require", tty, path.resolve(__dirname, "../bin/orquestrador-maestro.js")], {
+    cwd: root, input: "", encoding: "utf8", timeout: 15000,
+    env: { ...process.env, HOME: root, USERPROFILE: root, MAESTRO_HOME: root, ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE: "1" }
   });
   assert.equal(child.status, 0, child.stderr);
   assert.match(child.stdout, /Uso:/);
