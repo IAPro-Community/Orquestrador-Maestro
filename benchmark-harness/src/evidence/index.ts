@@ -79,9 +79,32 @@ const SECRET_PATTERNS: RegExp[] = [
   /(?:token|secret|password|passwd|pwd)\s*[:=]\s*["']?[^\s"']{8,}["']?/gi,
   // AWS keys
   /AKIA[0-9A-Z]{16}/g,
-  // JWT-like
-  /eyJ[A-Za-z0-9\-_]+\.eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/g,
 ];
+
+/**
+ * Redacts JWT-like values (`eyJ….eyJ….signature`). A single regular expression for the whole
+ * token takes quadratic time or worse on text such as a long repetition of "eyJ", so each
+ * dotted run is visited once and its segments are compared directly.
+ */
+function redactJwt(content: string): string {
+  return content.replace(/[A-Za-z0-9_.-]+/g, (run) => {
+    if (!run.includes('.eyJ')) return run;
+    const parts = run.split('.');
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i] ?? '';
+      const payload = parts[i + 1] ?? '';
+      const start = part.indexOf('eyJ');
+      if (start >= 0 && part.length > start + 3 && payload.startsWith('eyJ') && payload.length > 3 && parts[i + 2]) {
+        out.push(part.slice(0, start) + '[REDACTED]');
+        i += 2;
+      } else {
+        out.push(part);
+      }
+    }
+    return out.join('.');
+  });
+}
 
 /**
  * Removes API keys, tokens, passwords, and other secrets from content.
@@ -93,7 +116,7 @@ export function sanitizeSecrets(content: string): string {
   for (const pattern of SECRET_PATTERNS) {
     result = result.replace(pattern, '[REDACTED]');
   }
-  return result;
+  return redactJwt(result);
 }
 
 /**

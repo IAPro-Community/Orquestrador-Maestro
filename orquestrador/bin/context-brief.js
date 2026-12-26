@@ -7,6 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { classifyTask } = require("../lib/task-classifier.js");
 const { resolveGitContext, shouldUseMemory } = require("../lib/git-context.js");
 const slices = require("../lib/context-slices.js");
+const { redactEmails, redactJwt } = require("../lib/linear-redaction.js");
 
 const DEFAULT_MAX_CHARS = 16000;
 const MAX_MAX_CHARS = 64000;
@@ -121,11 +122,10 @@ function parseArgs(argv) {
 }
 
 function sanitizeContent(content) {
-  return content
+  const text = content
     .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)\s*[:=]\s*[^\s`"']+/giu, "$1=[redigido]")
-    .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[caminho local redigido]")
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g, "[email redigido]")
-    .replace(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT redigido]")
+    .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[caminho local redigido]");
+  return redactJwt(redactEmails(text, "[email redigido]"), "[JWT redigido]")
     .replace(/-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g, "[chave privada redigida]")
     .replace(/(?:sk-|pk-|rk-|sk-ant-|sk-proj-)[A-Za-z0-9_-]{20,}/g, "[chave de API redigida]")
     .replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[token GitHub redigido]")

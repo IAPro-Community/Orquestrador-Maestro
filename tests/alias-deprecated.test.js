@@ -19,7 +19,7 @@ test("1.1.0: deprecated open-code aliases exist as shims with redirect", () => {
     assert.ok(fs.existsSync(p), `${skill} shim must exist`);
     const body = fs.readFileSync(p, "utf8");
     assert.match(body, /deprecated/i);
-    assert.match(body, new RegExp(redirect.replace(/-/g, "-")));
+    assert.match(body, new RegExp(redirect));
   }
 });
 
