@@ -31,7 +31,7 @@ for (const [name, [original, replacement, redact, pieces]] of Object.entries(CAS
 }
 
 test("diagnostics keep hiding connection credentials, flags and addresses", () => {
-  assert.equal(sanitizeDiagnostic("falha em postgres://ana:x1@db.local/app"), "falha em postgres://[credentials-redacted]@db.local/app");
+  assert.equal(sanitizeDiagnostic("falha em amqp://ana:x1@fila.local/app"), "falha em amqp://[credentials-redacted]@fila.local/app");
   assert.equal(sanitizeDiagnostic("run --api-key 'k1' --token=k2 --color auto"), "run --api-key '[redacted]' --token=[redacted] --color auto");
   assert.equal(sanitizeDiagnostic("aviso para ana@exemplo.com"), "aviso para [email redacted]");
 });
