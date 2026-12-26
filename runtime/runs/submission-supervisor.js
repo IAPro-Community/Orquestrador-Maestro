@@ -2,6 +2,7 @@
 
 const { validateID, bad } = require("./submission-admission");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
+const { goalUsage } = require("./goal-loop-driver");
 
 const TERMINAL_BY_RUN_STATUS = Object.freeze({
   completed: "COMPLETED",
@@ -220,8 +221,26 @@ async function superviseSubmissionOnce({
         continue;
       }
 
+      // The approved Goal limits cover the first attempt too, not only its corrections.
+      let remainingMs;
+      if (manifest.goalPolicy) {
+        const usage = await goalUsage(store, latest);
+        remainingMs = manifest.goalPolicy.maxDurationMs - usage.elapsedMs;
+        if (remainingMs <= 0 || usage.providerCalls >= manifest.goalPolicy.maxProviderCalls) {
+          if (!dispatchedAny) {
+            // Nothing ran: a correction that waited past the deadline is cancelled, which ends the chain.
+            await store.requestRunSubmissionCancellation(submissionId);
+            return await cancelBeforeDispatch();
+          }
+          outcomes.set(task.taskId, "blocked");
+          continue;
+        }
+      }
+
       const prepared = await prepareRun({
-        submission: Object.freeze({ ...claimed }), task, signal: controller.signal
+        submission: Object.freeze({ ...claimed }), task, signal: controller.signal,
+        completedTaskIds: Object.freeze([...outcomes].filter(([, status]) => status === "completed").map(([id]) => id)),
+        ...(remainingMs === undefined ? {} : { remainingMs })
       });
       if (typeof prepared?.runId !== "string") {
         throw bad("prepareRun must return a persisted Maestro Run ID", "RUN_PROVENANCE_MISMATCH");

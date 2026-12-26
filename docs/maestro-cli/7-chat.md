@@ -1,5 +1,7 @@
 # 7. Usar o terminal do seu assistente
 
+> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e troque `maestro-cli` por `node "$CLI"` nos exemplos.
+
 O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenCode em uma cópia separada. Você conversa, usa os atalhos e escolhe o modelo na interface que já conhece. Ao sair, o Maestro mostra as alterações e pede uma decisão. Você pode continuar abrindo `codex` diretamente como antes. Instalar o pacote por si só não redireciona suas conversas.
 
 ## Qual entrada usar

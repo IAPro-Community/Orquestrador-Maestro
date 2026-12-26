@@ -116,6 +116,9 @@ test("native sandbox hides checkout, protects Git and user settings, and discard
   assert.equal(fs.existsSync(path.join(home,"ephemeral")),false);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"local\n");
   assert.equal(verifyCopy(loc,record).verified,true);
+  // A script that rewrites a proposed file cannot pass: that version is not the one that would be applied.
+  assert.equal(verifyCopy(loc,record,[{path:"a.js"}]).ok,false);
+  assert.equal(verifyCopy(loc,record,[{path:"new.js"}]).verified,true);
   // A check sees installed packages, but no host socket directory and no terminal to type into.
   fs.mkdirSync(path.join(root,"node_modules/dep"),{recursive:true});
   fs.writeFileSync(path.join(root,"node_modules/dep/index.js"),"module.exports='installed'");

@@ -128,7 +128,15 @@ function assessGoalCorrection({
   // a cost the provider does report still has to fit the USD budget.
   if (usage.totalCostUSD !== null && usage.totalCostUSD >= limits.maxTotalCostUSD &&
       (!limits.bounded || usage.totalCostUSD > 0)) return blocked("COST_BUDGET_EXHAUSTED");
+  // One call without telemetry leaves the total unknown, but what the others reported is already spent.
+  if (limits.bounded?.knownCostUSD > 0 && limits.bounded.knownCostUSD >= limits.maxTotalCostUSD) {
+    return blocked("COST_BUDGET_EXHAUSTED");
+  }
   if (usage.elapsedMs >= limits.maxDurationMs) return blocked("DURATION_BUDGET_EXHAUSTED");
+
+  if (limits.bounded && limits.bounded.providerCalls >= limits.bounded.maxProviderCalls) {
+    return blocked("PROVIDER_CALL_BUDGET_EXHAUSTED");
+  }
 
   if (!failureFingerprints || typeof failureFingerprints !== "object" ||
       Array.isArray(failureFingerprints)) return blocked("FAILURE_PROVENANCE_REQUIRED");

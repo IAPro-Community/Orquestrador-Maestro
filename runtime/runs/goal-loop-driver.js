@@ -269,6 +269,9 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
     else for (const execution of executions) usages.push(execution?.metadata?.usage);
   }
   const current = estimateCost({ usages, pricing });
+  // What was certainly spent, even when another call reported nothing. Never shown as the total.
+  const knownUSD = usages.map((usage) => estimateCost({ usages: [usage], pricing }).usd)
+    .filter((usd) => usd !== null).reduce((sum, usd) => addCosts([sum, usd]), 0);
   // The stored `totalCostUSD` is cumulative, so only the highest iteration is
   // added to; summing every record would count previous spend twice.
   const latest = history.reduce((best, row) =>
@@ -277,6 +280,7 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
   const total = current.usd === null ? null : addCosts([priorTotal, current.usd]);
   return Object.freeze({
     currentUSD: current.usd,
+    knownUSD,
     totalCostUSD: total,
     basis: current.basis,
     reason: current.usd === null ? (current.unknown[0]?.reason || "COST_UNAVAILABLE") : null,
@@ -302,6 +306,12 @@ async function goalChain(store, submission) {
     chain.unshift(parent);
   }
   return chain;
+}
+
+// Calls and time already used by an approved Goal, from the first submission on.
+async function goalUsage(store, submission, now = Date.now()) {
+  const chain = await goalChain(store, submission);
+  return { providerCalls: await providerCalls(store, chain), elapsedMs: Math.max(0, now - Date.parse(chain[0].createdAt)) };
 }
 
 async function providerCalls(store, chain) {
@@ -374,12 +384,17 @@ async function assessSubmissionGoal({
   }
 
   const elapsedMs = Math.max(0, now.getTime() - Date.parse((chain?.[0] || submission).createdAt));
-  let cost;
+  let cost, knownCostUSD = 0;
+  const prices = pricing === undefined ? safeLoadPricing() : pricing;
   try {
     cost = await collectSubmissionCost({
       store, submission, history,
-      pricing: pricing === undefined ? safeLoadPricing() : pricing
+      pricing: prices
     });
+    for (const link of chain || []) {
+      const { knownUSD } = await collectSubmissionCost({ store, submission: link, pricing: prices });
+      knownCostUSD = addCosts([knownCostUSD, knownUSD || 0]);
+    }
   } catch (error) {
     cost = Object.freeze({
       currentUSD: null, totalCostUSD: null, basis: "unavailable",
@@ -399,6 +414,7 @@ async function assessSubmissionGoal({
       maxDurationMs: manifest.goalPolicy?.maxDurationMs || submission.maxDurationMs,
       ...(chain ? { bounded: {
         maxProviderCalls: manifest.goalPolicy.maxProviderCalls,
+        knownCostUSD,
         providerCalls: await providerCalls(store, chain)
       } } : {})
     },
@@ -449,4 +465,4 @@ async function assessSubmissionGoal({
   return Object.freeze({ decision: decisionFromRecord(record), record });
 }
 
-module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost, goalChain };
+module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost, goalChain, goalUsage };

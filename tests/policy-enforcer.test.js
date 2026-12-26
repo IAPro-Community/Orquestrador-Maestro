@@ -81,3 +81,12 @@ test("POLICY_DENY.json and policy-enforcer.js stay in sync", () => {
     }
   }
 });
+
+test("argv policy treats text searched by a read-only git command as data", () => {
+  const { isDeniedArgv } = require("../runtime/governance/policy-enforcer");
+  for (const args of [["log", "--grep=manual git commit"], ["grep", "git push"], ["show", "--format=git push"]]) assert.equal(isDeniedArgv("git", args), null, args.join(" "));
+  for (const [command, args] of [["git", ["push"]], ["git", ["commit", "-m", "x"]], ["sh", ["-c", "git push"]],
+    ["git", ["grep", "-O git push", "x"]], ["env", ["git", "push"]], ["git", ["log", "--grep=sk-" + "a".repeat(24)]]]) {
+    assert.ok(isDeniedArgv(command, args), command + " " + args.join(" "));
+  }
+});

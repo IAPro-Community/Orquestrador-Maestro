@@ -142,3 +142,19 @@ test("the model picker describes a user override instead of advertising the ship
   assert.ok(choices.some(label => label.startsWith("haiku-haiku — claude/claude-sonnet-5-5")));
   assert.equal(choices.some(label => label.startsWith("Econômico")), false);
 });
+
+test("the diff shows every changed line, even when it looks like a header", async () => {
+  const { colorDiff } = await import("../cli/extensions/omp/screen.mjs");
+  const file = name => "diff --git a/" + name + " b/" + name + "\nindex 1..2 100644\n--- a/" + name + "\n+++ b/" + name + "\n";
+  const rows = colorDiff(file("x.js") + "@@ -1,2 +1,2 @@ fn\n same\n--- total;\n+++ total;\n\\ No newline at end of file\n" + file("y.js") + "@@ -0,0 +1 @@\n+index 5\n").join("\n");
+  assert.match(rows, /\x1b\[31m--- total;/);
+  assert.match(rows, /\x1b\[32m\+\+\+ total;/);
+  assert.match(rows, /\+index 5/);
+  assert.doesNotMatch(rows, /a\/x\.js|b\/y\.js|index 1\.\.2/);
+});
+test("a chosen account also applies to the built-in profile", () => {
+  const { withAccounts } = require("../cli/extensions/omp/profile-roles.cjs");
+  const profile = withAccounts(require("../runtime/interaction/task-session").loadTaskProfile(), { agy: "agy:work" });
+  assert.equal(profile.planner.account, "agy:work");
+  assert.equal(profile.executor.account, undefined);
+});

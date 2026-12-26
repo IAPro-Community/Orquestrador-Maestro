@@ -21,11 +21,22 @@ export function parseKey(data) {
 }
 
 export function colorDiff(patch) {
-  return clean(patch).split("\n").filter(line => !/^(?:index |similarity |old mode|new mode)/.test(line)).map(line => {
+  // Lines still owed by the current hunk. Inside it everything is content, even an added "++ x" that looks like a header.
+  let before = 0, after = 0;
+  return clean(patch).split("\n").map(line => {
     const text = line.replace(/\t/g, "  ");
+    if (before > 0 || after > 0) {
+      if (line.startsWith("+")) { after--; return paint.green(text); }
+      if (line.startsWith("-")) { before--; return paint.red(text); }
+      if (!line.startsWith("\\")) { before--; after--; }
+      return text;
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) { before = Number(hunk[1] ?? 1); after = Number(hunk[2] ?? 1); return paint.cyan(text); }
+    if (/^(?:index |similarity |old mode|new mode)/.test(line)) return null;
     if (line.startsWith("diff --git ")) return "\n" + paint.bold(text.replace(/^diff --git a\/(.*) b\/\1$/, "$1"));
     if (/^(?:\+\+\+|---) /.test(line)) return null;
-    return line.startsWith("@@") ? paint.cyan(text) : line.startsWith("+") ? paint.green(text) : line.startsWith("-") ? paint.red(text) : text;
+    return line.startsWith("+") ? paint.green(text) : line.startsWith("-") ? paint.red(text) : text;
   }).filter(line => line !== null).flatMap(line => line.split("\n"));
 }
 

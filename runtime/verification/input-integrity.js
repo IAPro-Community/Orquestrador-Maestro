@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
+const { parseShellCommand } = require("./command-line");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 // Bounded drift guard, not a sandbox or a transitive dependency resolver.
 const VERIFIER_CONFIG_FILES = Object.freeze([
@@ -174,9 +175,10 @@ function isTestPath(relative) {
 function checkInputsDigest(workspacePath, checks = []) {
   const root = path.resolve(workspacePath);
   const hash = crypto.createHash("sha256");
-  const names = checks.flatMap((check) => check.command.split(/\s+/))
-    .map((token) => token.replace(/^["']+|["']+$/g, ""))
-    .filter((token) => token && !token.startsWith("-") && /[./\\]/.test(token));
+  // Same parser that runs the command, so a quoted path with spaces is the file that is really executed.
+  const names = checks.flatMap((check) => parseShellCommand(check.command))
+    .map((token) => token.startsWith("-") ? token.split("=").slice(1).join("=") : token)
+    .filter((token) => token && /[./\\]/.test(token));
   for (const name of [...new Set(names)].sort()) {
     const file = path.resolve(root, name);
     if (!file.startsWith(root + path.sep)) continue;

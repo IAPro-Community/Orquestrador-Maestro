@@ -10,6 +10,7 @@ const HINTS = {
   PROJECT_ROOT_REQUIRED: ["O Maestro precisa ser aberto na pasta principal do projeto Git.", "Saia, entre na raiz do repositório (onde fica a pasta .git) e rode `maestro-cli` de novo."],
   PROVIDER_NOT_INSTALLED: ["O programa {provider} usado pelo perfil não está instalado.", "Instale o {provider} ou escolha outro perfil com /maestro → Modelos."],
   PROFILE_NOT_FOUND: ["O perfil escolhido não existe mais.", "Escolha outro com /maestro → Modelos."],
+  PROFILE_CHANGED: ["Os modelos do perfil mudaram depois da sua confirmação; nada foi executado.", "Envie o pedido de novo e confirme os modelos atuais."],
   PROFILE_INVALID: ["O arquivo do perfil tem um erro.", "Escolha outro com /maestro → Modelos ou corrija o arquivo em ~/.orquestrador/profiles."],
   PROFILE_INCOMPATIBLE: ["Este perfil não é aceito nesta versão.", "Escolha outro com /maestro → Modelos."],
   PROFILE_EXISTS: ["Já existe um perfil com esse nome.", "Use outro nome."],

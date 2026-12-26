@@ -157,7 +157,10 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           authorized = key;
         }
       }
-      const request = { ...start, ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}), settings: cached.settings };
+      // The worker runs exactly what the screen shows, even if another window changes the active profile meanwhile.
+      const shown = !orchestrating && cached.current ? { profile: cached.current, accounts: cached.active.accounts || {} } : null;
+      if (shown && !start.mode) start = { ...start, mode: cached.active.mode };
+      const request = { ...start, ...(shown ? { shown } : {}), ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}), settings: cached.settings };
       for (;;) {
         const run = await runRequest({ ctx, pi, launch, control, details, start: { ...request, ...(!orchestrating && Object.keys(accounts).length ? { accounts } : {}) } });
         if (run.needsAccount) {

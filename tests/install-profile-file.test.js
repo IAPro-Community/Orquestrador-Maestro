@@ -232,3 +232,19 @@ test("first managed OpenCode install preserves an existing unmarked JSON config"
   assert.deepEqual(config.instructions, ["~/AGENTS.md", "~/custom.md"]);
   assert.ok(fs.existsSync(path.join(configDir, ".maestro-managed")));
 });
+
+test("an unedited Antigravity file from 1.3.1 is updated; an edited one keeps every user choice", (t) => {
+  const f = fixture(t);
+  const source = path.join(ROOT, "tool-profiles", "antigravity", "settings.json");
+  const shipped = JSON.parse(fs.readFileSync(source, "utf8"));
+  const destination = path.join(f.root, "settings.json");
+  const previous = { ...shipped, "security.workspace.trust.enabled": false };
+  fs.writeFileSync(destination, JSON.stringify(previous, null, 2));
+  assert.equal(run(["install", source, destination, f.backup]).status, 0);
+  assert.equal(fs.readFileSync(destination, "utf8"), fs.readFileSync(source, "utf8"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.backup, "settings.json"), "utf8")), previous);
+  const edited = { ...previous, "editor.fontSize": 18 };
+  fs.writeFileSync(destination, JSON.stringify(edited, null, 2));
+  assert.equal(run(["install", source, destination, f.backup]).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(destination, "utf8")), edited);
+});

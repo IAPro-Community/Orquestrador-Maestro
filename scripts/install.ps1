@@ -275,10 +275,11 @@ function Remove-QuarantineLinks {
   $pending.Push($quarantine)
   while ($pending.Count -gt 0) {
     foreach ($child in @(Get-ChildItem -LiteralPath $pending.Pop() -Force)) {
-      if (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+      # Other reparse points (a OneDrive placeholder, for example) are the user's files, not links.
+      if ($child.LinkType -in @("Junction", "SymbolicLink")) {
         Add-Content -LiteralPath (Join-Path $quarantine "removed-links.txt") -Value "$($child.FullName) -> $($child.Target)" -Encoding UTF8
         $child.Delete()
-      } elseif ($child.PSIsContainer) {
+      } elseif ($child.PSIsContainer -and ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
         $pending.Push($child.FullName)
       }
     }
