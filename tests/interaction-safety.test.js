@@ -241,6 +241,28 @@ test("an approval authorizes exactly the displayed diff even if the workspace is
   assert.ok(fs.existsSync(last.workspace));
 });
 
+test("applying or discarding keeps a worktree the user edited after the result was recorded", async t => {
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const edits = { tracked: "a.txt", created: "note.txt" };
+  for (const action of ["apply", "discard"]) for (const edited of [null, "tracked", "created", "legacy"]) {
+    const r = repo(t), label = action + "/" + edited;
+    const last = { ...r.worktree("12"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+    fs.writeFileSync(path.join(last.workspace, "a.txt"), "result\n");
+    fs.writeFileSync(path.join(last.workspace, "coverage.out"), "left by the tests\n");
+    const pending = recordPending(r.root, { last, state: last, task: "a" });
+    // Records written before 1.5.0 final carry no content id.
+    if (edited === "legacy") for (const session of pending.sessions) delete session.content;
+    const file = path.join(last.workspace, edits[edited] || "a.txt");
+    if (edited) fs.writeFileSync(file, "mine\n");
+    const result = await settleResult(r.root, pending, () => action);
+    assert.equal(result.ok, action === "apply", label);
+    assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), action === "apply" ? "result\n" : "um\n", label);
+    assert.equal(fs.existsSync(last.workspace), Boolean(edited), label);
+    assert.deepEqual(result.kept, edited ? [last.workspace] : undefined, label);
+    if (edited) assert.equal(fs.readFileSync(file, "utf8"), "mine\n", label);
+  }
+});
+
 test("resuming a pending proposal after a branch switch does not write to a different branch", async t => {
   const r = repo(t);
   const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
@@ -477,6 +499,22 @@ test("a checker inside src that package.json runs is still guarded against chang
   assert.equal(before.unsafe, false);
   fs.writeFileSync(path.join(r.root, "src/tools/check.js"), "process.exit(0)");
   assert.notEqual(verifierConfigSnapshot(r.root).digest, before.digest);
+});
+
+test("a test named by the test script is guarded without a separator in its name; product files there are not", t => {
+  const { verifierConfigSnapshot } = require("../runtime/verification/input-integrity");
+  for (const [file, script, guarded] of [["src/integrationtest.js", "node ./src/integrationtest.js", true],
+    ["src/checkout.js", "node src/checkout.js", false], ["src/inspector.js", "node src/inspector.js", false], ["src/latest.js", "node --test", false]]) {
+    const r = repo(t);
+    fs.mkdirSync(path.join(r.root, "src"));
+    fs.writeFileSync(path.join(r.root, "package.json"), JSON.stringify({ scripts: { test: script } }));
+    fs.writeFileSync(path.join(r.root, file), "process.exit(1)");
+    r.git(r.root, "add", "-A"); r.git(r.root, "commit", "-qm", "x");
+    const before = verifierConfigSnapshot(r.root);
+    assert.equal(before.unsafe, false, file);
+    fs.writeFileSync(path.join(r.root, file), "process.exit(0)");
+    assert.equal(verifierConfigSnapshot(r.root).digest !== before.digest, guarded, file);
+  }
 });
 
 const isolated = require("../runtime/verification/session-command").isolationTool();

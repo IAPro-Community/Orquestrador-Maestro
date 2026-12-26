@@ -8,7 +8,7 @@ const conversation = require("./conversation");
 const { isTestPath } = require("../verification/input-integrity");
 const { blocked } = require("./task-session");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
-const { commitResult, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
+const { commitResult, contentId, editedSince, ownsSession, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
 const { excludeMaestroState } = require("./session-scope");
 const { summarizeChange, readPatch, applyChange } = require("./apply-result");
 
@@ -24,22 +24,28 @@ const dropRun = (projectPath, state) => removeSessions(projectPath, ownSessions(
 function recordPending(projectPath, { last, pending, state, task, extra, history = conversation }) {
   const resultHead = commitResult(last.workspace, last.paths);
   const value = { resultHead, projectRef: pending?.projectRef || last.projectRef || projectRef(projectPath),
-    workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths, sessions: sessionsOf(pending, state),
+    workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths,
+    // What each worktree held when the result was ready: later edits by the user are recognised and never deleted.
+    sessions: sessionsOf(pending, state).map(session => session.content ? session : { ...session, content: contentId(session.workspace) }),
     task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)), ...extra };
   history.setPending(projectPath, value);
   return value;
 }
 
+// Returns the worktrees left in place because they were edited after the result was recorded.
 function finish(projectPath, result, history, outcome) {
-  removeSessions(projectPath, result.sessions);
+  const sessions = result.sessions || [];
+  const kept = sessions.filter(session => ownsSession(projectPath, session) && editedSince(session, result.paths));
+  removeSessions(projectPath, sessions.filter(session => !kept.includes(session)));
   history.setPending(projectPath, null);
   if (outcome) history.setLastOutcome(projectPath, outcome);
+  return kept.length ? { kept: kept.map(session => session.workspace) } : {};
 }
 
 // Offers a finished result through `ask`. Until the user decides, it stays recorded as pending and the next request continues it.
 async function settleResult(projectPath, result, ask, history = conversation) {
   const files = summarizeChange(result.workspace, { origin: result.origin });
-  if (!files.length) { finish(projectPath, result, history); return { ok: false, code: "APPLY_NOTHING" }; }
+  if (!files.length) return { ok: false, code: "APPLY_NOTHING", ...finish(projectPath, result, history) };
   const expectedPatch = readPatch(result.workspace, { origin: result.origin });
   const patch = expectedPatch.toString("utf8");
   const patchTruncated = expectedPatch.length > MAX_PATCH || files.some(file => file.added === null) ||
@@ -55,12 +61,10 @@ async function settleResult(projectPath, result, ask, history = conversation) {
         expectedPatch, expectedRef: result.projectRef });
     }
     catch (error) { return { ok: false, code: /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code || "") ? error.code : "APPLY_FAILED" }; }
-    finish(projectPath, result, history, "applied");
-    return { ok: true };
+    return { ok: true, ...finish(projectPath, result, history, "applied") };
   }
   if (action === "discard") {
-    finish(projectPath, result, history, "discarded");
-    return { ok: false, code: "APPLY_DECLINED" };
+    return { ok: false, code: "APPLY_DECLINED", ...finish(projectPath, result, history, "discarded") };
   }
   return { ok: false, code: "APPLY_PENDING", action, task: result.task };
 }

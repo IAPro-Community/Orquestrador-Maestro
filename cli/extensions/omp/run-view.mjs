@@ -198,6 +198,7 @@ export async function runRequest({ ctx, pi, launch, start, control, details }) {
   const applied = result?.applied;
   const seconds = Math.round((Date.now() - started) / 1000) + "s";
   const say = (code, icon = "✖") => { const h = hint(code, { provider: result?.provider }); return icon + " " + h.what + "\n  " + h.action; };
+  if (applied?.kept) post("Cópia editada depois do resultado. As edições extras não foram aplicadas e continuam em " + clean(applied.kept.join(", ")));
   if (applied?.ok) post("✔ Aplicado no projeto: " + (details.files || []).join(", ") + (result.verification === "passed" ? " · testes passaram" : result.verification === "unverified" ? " · sem testes" : "") + " · " + seconds);
   else if (applied && applied.code !== "APPLY_PENDING") post(say(applied.code, applied.code === "APPLY_DECLINED" ? "–" : "✖"));
   else if (failure && !applied && !(RETRY_ACCOUNT.has(failure))) post(say(failure) + (failure === "SESSION_CANCELLED" ? "" : " (" + clean(failure) + ")"));

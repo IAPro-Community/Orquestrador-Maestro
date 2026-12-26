@@ -2,6 +2,7 @@
 // Where a task starts from and how its result is identified. Everything here writes only to the session's own
 // worktree and branch (maestro-session-*): the user's branch, index and files are never touched.
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { sameRealPath } = require("../path-identity");
@@ -43,6 +44,28 @@ function commitResult(workspace, paths) {
   return headOf(workspace);
 }
 
+// Identifies everything Git would see in the worktree right now, without touching its index. Files ignored by Git are
+// not covered. null when it cannot be read.
+function contentId(workspace) {
+  let dir;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-index-"));
+    const index = path.join(dir, "index");
+    fs.copyFileSync(path.resolve(workspace, run(workspace, ["rev-parse", "--git-path", "index"]).trim()), index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const options = { cwd: workspace, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000, maxBuffer: 32 * 1024 * 1024 };
+    execFileSync("git", ["add", "-A"], options);
+    return execFileSync("git", ["write-tree"], options).trim();
+  } catch { return null; } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+// Did someone edit this worktree after its result was recorded? Records made before `content` existed are compared
+// with the recorded commit, on the files of the result only. When in doubt the answer is yes: the work is kept.
+function editedSince({ workspace, content }, paths = []) {
+  if (content) return contentId(workspace) !== content;
+  try { return paths.length > 0 && Boolean(run(workspace, ["status", "--porcelain", "--", ...paths]).trim()); } catch { return true; }
+}
+
 // Removes finished sessions. Refuses anything that is not a Maestro session branch of this repository.
 function ownsSession(repositoryPath, { workspace, branch }) {
   if (typeof branch !== "string" || !/^maestro-session-[0-9a-f-]{36}$/.test(branch) ||
@@ -69,4 +92,4 @@ function removeSessions(repositoryPath, sessions) {
   return removed;
 }
 
-module.exports = { assertLocalGit, ownsSession, projectRef, commitBase, commitResult, headOf, removeSessions };
+module.exports = { assertLocalGit, ownsSession, projectRef, commitBase, commitResult, contentId, editedSince, headOf, removeSessions };

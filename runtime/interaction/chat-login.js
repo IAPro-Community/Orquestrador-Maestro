@@ -10,6 +10,8 @@ const { createNexusAccounts } = require("../accounts/nexus");
 
 const TOKEN = /^(?:(?:id|access|refresh)_?token(?:_?expires_?at)?|access|refresh|expires(?:_?at)?|last_refresh)$/i;
 const IDENTITY = /^(?:account_?(?:id|uuid)|organization_?(?:id|uuid)|login_owner_id)$/i;
+const SECRET = /^(?:(?:id|access|refresh)_?token|access|refresh)$/i;
+const REFRESH = /^refresh(?:_?token)?$/i;
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -38,25 +40,42 @@ function mountLogin(loc, file) {
   return ["--overlay-src", dir, "--overlay", path.join(root, "upper"), path.join(root, "work"), dir];
 }
 
-// The host's own content with only its token values renewed. null when the chat signed in to another account.
-function renew(before, after) {
+// Same account for sure: every account identifier is there and equal, or the refresh token itself did not change.
+// Some clients (older Claude Code logins, for example) store no identifier, so new tokens alone prove nothing.
+function sameAccount(before, after) {
+  const ids = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => IDENTITY.test(key));
+  if (ids.length && ids.every(key => before[key] && before[key] === after[key])) return true;
+  return !ids.length && Object.keys(before).some(key => REFRESH.test(key) && before[key] && before[key] === after[key]);
+}
+
+// The host's own content with only its token values renewed. null when the chat signed in to another account;
+// doubt.unproven is set when nothing shows whose tokens they are.
+function renew(before, after, doubt) {
   const result = { ...before };
+  let secret = false;
   for (const [key, value] of Object.entries(before)) {
     const next = Object.hasOwn(after, key) ? after[key] : undefined;
     if (record(value) && record(next)) {
-      result[key] = renew(value, next);
+      result[key] = renew(value, next, doubt);
       if (!result[key]) return null;
     } else if (IDENTITY.test(key) && next !== undefined && next !== value) return null;
-    else if (TOKEN.test(key) && next && typeof next === typeof value && ["string", "number"].includes(typeof next)) result[key] = next;
+    else if (TOKEN.test(key) && next && typeof next === typeof value && ["string", "number"].includes(typeof next)) {
+      result[key] = next;
+      if (SECRET.test(key) && next !== value) secret = true;
+    }
   }
+  if (secret && !sameAccount(before, after)) doubt.unproven = true;
   return result;
 }
 
-// "saved", "unchanged" or "refused". Also recovers the tokens of a chat whose Maestro process was killed.
-function collectLogin(loc) {
+const dropLogin = loc => fs.rmSync(place(loc), { recursive: true, force: true });
+
+// "saved", "unchanged", "refused" or "unproven". Also recovers the tokens of a chat whose Maestro process was killed.
+// "unproven" changes nothing and keeps the tokens: call again with accept once the user confirms the account, or dropLogin.
+function collectLogin(loc, { accept = false } = {}) {
   const root = place(loc);
   if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return "unchanged";
-  let temporary;
+  let temporary, keep = false;
   try {
     const state = JSON.parse(fs.readFileSync(path.join(root, "state.json"), "utf8"));
     const changed = path.join(root, "upper", path.basename(state.file));
@@ -67,17 +86,19 @@ function collectLogin(loc) {
     if (digest(current) !== state.digest) return "unchanged";
     const before = JSON.parse(current.toString("utf8")), after = JSON.parse(fs.readFileSync(changed, "utf8"));
     if (!record(before) || !record(after)) return "refused";
-    const next = renew(before, after);
+    const doubt = {};
+    const next = renew(before, after, doubt);
     if (!next) return "refused";
     if (JSON.stringify(next) === JSON.stringify(before)) return "unchanged";
+    if (doubt.unproven && !accept) { keep = true; return "unproven"; }
     temporary = state.file + "." + randomUUID() + ".tmp";
     fs.writeFileSync(temporary, JSON.stringify(next, null, 2) + "\n", { flag: "wx", mode: fs.statSync(state.file).mode & 0o777 });
     fs.renameSync(temporary, state.file);
     return "saved";
   } catch { return "refused"; } finally {
     if (temporary) fs.rmSync(temporary, { force: true });
-    fs.rmSync(root, { recursive: true, force: true });
+    if (!keep) dropLogin(loc);
   }
 }
 
-module.exports = { findLogin, mountLogin, collectLogin };
+module.exports = { findLogin, mountLogin, collectLogin, dropLogin };
