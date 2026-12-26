@@ -12,6 +12,7 @@ const { CapturePolicy, POLICIES } = require("../lib/capture-policy.js");
 const { resolveGitContext, resolveProjectRoot, resolveRepositoryId } = require("../lib/git-context.js");
 const { isTrulyVerified, isValidScope, isObservationVisible, resolveObservationScope, rankObservations } = require("../lib/visibility.js");
 const { withLock, getLockPath } = require("../lib/lock.js");
+const { redactEmails, redactJwt } = require("../lib/linear-redaction.js");
 
 const SAFE_DESTINATIONS = [
   "DEV/CONTEXT.md",
@@ -138,14 +139,14 @@ class Memory {
 
   redactContent(content) {
     if (typeof content !== "string") return content;
-    return content
+    const text = content
       .replace(/(?:mysql|postgres|postgresql|mongodb):\/\/[^\s`"']+/gi, "[CONNECTION_STRING_REDACTED]")
       .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization|bearer)\s*[:=]\s*[^\s`"']+/giu, "$1=[REDACTED]")
-      .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]")
-      .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g, "[EMAIL_REDACTED]")
+      .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]");
+    const withoutContacts = redactEmails(text, "[EMAIL_REDACTED]")
       .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[PHONE_REDACTED]")
-      .replace(/\b\d{3}[-]?\d{2}[-]?\d{4}\b/g, "[SSN_REDACTED]")
-      .replace(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT_REDACTED]")
+      .replace(/\b\d{3}[-]?\d{2}[-]?\d{4}\b/g, "[SSN_REDACTED]");
+    return redactJwt(withoutContacts, "[JWT_REDACTED]")
       .replace(/-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g, "[PRIVATE_KEY_REDACTED]")
       .replace(/(?:sk-|pk-|rk-|sk-ant-|sk-proj-)[A-Za-z0-9_-]{20,}/g, "[API_KEY_REDACTED]")
       .replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[GITHUB_TOKEN_REDACTED]")

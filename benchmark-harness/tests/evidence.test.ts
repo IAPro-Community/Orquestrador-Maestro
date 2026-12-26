@@ -66,6 +66,20 @@ describe('sanitizeSecrets', () => {
     assert.ok(!result.includes('eyJ'));
   });
 
+  it('keeps the text around JWT tokens and leaves incomplete ones alone', () => {
+    assert.equal(sanitizeSecrets('x_eyJa.eyJb.c.end eyJd.eyJe.f;'), 'x_[REDACTED].end [REDACTED];');
+    assert.equal(sanitizeSecrets('eyJa.b.c eyJ.eyJb.c eyJa.eyJb. a.b.c'), 'eyJa.b.c eyJ.eyJb.c eyJa.eyJb. a.b.c');
+  });
+
+  it('handles long JWT-like repetitions without stalling', () => {
+    for (const unit of ['eyJ', '-eyJ', 'eyJa.b.']) {
+      const input = unit.repeat(80_000);
+      const startedAt = Date.now();
+      assert.equal(sanitizeSecrets(input), input);
+      assert.ok(Date.now() - startedAt < 3000, `${unit} took ${Date.now() - startedAt} ms`);
+    }
+  });
+
   it('removes AWS keys', () => {
     const input = `AWS_ACCESS_KEY_ID=${String.fromCharCode(65,75,73,65)}IOSFODNN7EXAMPLE`;
     const result = sanitizeSecrets(input);
