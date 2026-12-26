@@ -40,7 +40,7 @@ test("memory and the context brief redact tokens and addresses and do not stall 
   assert.equal(redact("v " + token + " fim"), "v [JWT_REDACTED] fim");
   assert.ok(!brief("corrigir " + token + " agora").includes("eyJ"));
   assert.equal(redact("para ana.b@exemplo.com.br."), "para [EMAIL_REDACTED].");
-  assert.ok(!brief("avisar ana.b@exemplo.com.br hoje").includes("exemplo.com"));
+  assert.match(brief("avisar ana.b@exemplo.com.br hoje"), /avisar \[email redigido\] hoje/);
   for (const unit of ["eyJ", "a-", "a."]) {
     const hostile = unit.repeat(240000 / unit.length);
     for (const [name, run] of [["memory", redact], ["brief", brief]]) {
