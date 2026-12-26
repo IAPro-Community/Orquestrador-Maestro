@@ -1,6 +1,7 @@
 "use strict";
 // Moves a finished session's change from its isolated worktree into the user's checkout, only on request, and can
 // take the last one back. Never commits, never stages, never overwrites an edit the user made meanwhile.
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { sessionFile, stageRecord } = require("./session-files");
@@ -69,11 +70,19 @@ function applyChange({ workspacePath, projectPath, origin, conversationKey, expe
   return Object.freeze({ files });
 }
 
+// The record on disk and an id for exactly that application.
+function readLast(projectPath) {
+  const bytes = fs.readFileSync(undoFile(projectPath));
+  return { ...JSON.parse(bytes.toString("utf8")), id: createHash("sha256").update(bytes).digest("hex") };
+}
+
 // Reverts the last applied result. Later edits elsewhere in the same files survive; overlapping ones block the undo.
-function undoLastApply(projectPath, conversationKey) {
+// id: the application the user was shown. Another session may have applied something else in the meantime.
+function undoLastApply(projectPath, conversationKey, id) {
   let last;
-  try { last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8")); } catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
+  try { last = readLast(projectPath); } catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
   if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw blocked("UNDO_CONFLICT", "A última aplicação é de outra conversa.");
+  if (id !== undefined && id !== last.id) throw blocked("UNDO_CONFLICT", "Outra alteração foi aplicada depois. Nada foi desfeito. Abra o desfazer de novo para ver a atual.");
   if (last.ref && last.ref !== projectRef(projectPath)) throw blocked("UNDO_CONFLICT", "A branch ou o commit mudou desde a aplicação.");
   const patch = Buffer.from(last.patch, last.encoding === "base64" ? "base64" : "utf8");
   try { git(projectPath, ["apply", "-R", "--check", "--whitespace=nowarn", "-"], patch); }
@@ -83,12 +92,12 @@ function undoLastApply(projectPath, conversationKey) {
   return Object.freeze({ files: Object.freeze([...last.files]), conversationKey: last.conversationKey });
 }
 
-// Files of the change that "undo" would take back.
+// The change that "undo" would take back: its id and files.
 function lastApplied(projectPath, conversationKey) {
   try {
-    const last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8"));
+    const last = readLast(projectPath);
     if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw Error();
-    return last.files;
+    return { id: last.id, files: last.files };
   }
   catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
 }

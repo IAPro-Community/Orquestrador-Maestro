@@ -1,5 +1,7 @@
 # 6. Orquestrar
 
+> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e troque `maestro-cli` por `node "$CLI"` nos exemplos.
+
 **Orquestrar é opcional e vale por conversa.** Quem trabalha no Codex comum continua usando o Codex como antes. A tela descrita aqui pertence ao Maestro CLI com OMP. Os modos Automático, Só planejar e OMP puro mantêm a preferência anterior. A instalação por si só não ativa o fluxo.
 
 ## Experimente sem gastar cota de modelo

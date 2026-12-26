@@ -18,6 +18,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
@@ -161,6 +162,13 @@ function main(argv) {
   // Editor preferences and workspace trust belong to the user. An existing
   // Antigravity installation receives only the missing Maestro keys.
   const editorSettings = path.basename(destination) === "settings.json" && overlay["orquestradorMaestro.enabled"] === true;
+  // Up to 1.3.1 the shipped file also turned workspace trust off. A copy the user never edited is still the shipped
+  // file: it is updated as such, so that setting goes away and uninstall recognises it.
+  const { "security.workspace.trust.enabled": trust, ...rest } = existing;
+  if (editorSettings && trust === false && isDeepStrictEqual(rest, overlay)) {
+    atomicWriteFile(destination, template);
+    return;
+  }
   const merged = editorSettings
     ? { ...Object.fromEntries(Object.entries(overlay).filter(([key]) => key.startsWith("orquestradorMaestro."))), ...existing }
     : overlay.name === "antigravity-maestro-integration" ? mergeDeep(overlay, existing) : mergeDeep(existing, overlay);

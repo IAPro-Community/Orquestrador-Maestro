@@ -147,11 +147,11 @@ export async function openMenu({ ctx, catalog, key, state, details, actions }) {
     actions.notify("Modo: " + MODES[mode]);
   } else if (choice === "undo") {
     const conversation = key || s.key;
-    const last = (await catalog(["last-apply", ...(conversation ? [conversation] : [])], { cwd: ctx.cwd })).files;
-    const yes = await ask(ctx, { title: "Desfazer a última alteração aplicada?", lines: last.map(f => "  " + clean(f)),
+    const last = (await catalog(["last-apply", ...(conversation ? [conversation] : [])], { cwd: ctx.cwd }));
+    const yes = await ask(ctx, { title: "Desfazer a última alteração aplicada?", lines: last.files.map(f => "  " + clean(f)),
       options: [{ key: "yes", label: "Desfazer" }, { key: "no", label: "Manter" }] });
     if (yes !== "yes") return;
-    const { files } = await catalog(["undo", ...(conversation ? [conversation] : [])], { cwd: ctx.cwd });
+    const { files } = await catalog(["undo", conversation || "", last.id], { cwd: ctx.cwd });
     actions.notify("Desfeito: " + files.map(clean).join(", "));
   } else if (choice === "runs") {
     const { runs } = await catalog(["runs"], { cwd: ctx.cwd });

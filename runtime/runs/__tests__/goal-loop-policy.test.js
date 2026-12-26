@@ -146,3 +146,15 @@ test("an already verified Goal may PASS with unknown USD but cannot spend again"
   assert.equal(blocked.decision, "BLOCKED_NEEDS_USER");
   assert.equal(blocked.reason, "COST_USAGE_UNAVAILABLE");
 });
+
+test("reported spend over the budget blocks even when another call reported no cost", () => {
+  const results = verified();
+  results.set("frontend", { status: "failed", error: "failed" });
+  results.set("integration", { status: "failed", error: "blocked by failed dependency: frontend" });
+  const base = params({ results });
+  const decide = (knownCostUSD) => assessGoalCorrection({ ...base,
+    limits: { ...base.limits, maxTotalCostUSD: 1, bounded: { maxProviderCalls: 10, providerCalls: 2, knownCostUSD } },
+    usage: { ...base.usage, totalCostUSD: null } });
+  assert.equal(decide(2).reason, "COST_BUDGET_EXHAUSTED");
+  assert.equal(decide(0.5).decision, "CORRECTIVE_REVIEW");
+});

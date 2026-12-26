@@ -47,7 +47,7 @@ function environment(check) {
   return env;
 }
 
-function sandbox(loc, spec, { check = false, capture = false, login = null } = {}) {
+function sandbox(loc, spec, { check = false, capture = false, login = null, readOnly = [] } = {}) {
   if (process.platform !== "linux") return { ok:false, unavailable:true };
   const home = fs.realpathSync(os.homedir());
   const owner = fs.realpathSync(process.env.NEXUS_REAL_HOME || home);
@@ -65,6 +65,8 @@ function sandbox(loc, spec, { check = false, capture = false, login = null } = {
   args.push("--tmpfs", loc.project, "--remount-ro", loc.project, "--tmpfs", loc.dir);
   if (check) args.push("--overlay-src", loc.tree, "--tmp-overlay", loc.tree, ...dependencyMounts(loc.project, loc.tree, { writable: true }));
   else args.push("--bind", loc.tree, loc.tree);
+  // The files that would be applied cannot be rewritten by a script: what passes the tests is what the user gets.
+  for (const file of readOnly) args.push("--ro-bind", path.join(loc.tree, file), path.join(loc.tree, file));
   const git = path.join(loc.tree, ".git");
   args.push("--ro-bind", git, git, "--chdir", loc.tree, "--setenv", "TMPDIR", "/tmp",
     "--setenv", "PWD", loc.tree, "--", spec.executable, ...spec.args);
@@ -81,10 +83,11 @@ function checkIsolation(loc) {
   if (!result.ok) throw fault("CHAT_SANDBOX", "Isolamento indisponível. Este piloto requer Linux com bubblewrap e suporte a overlay. Use maestro-cli orchestrate ou maestro-cli.");
 }
 
-function verifyCopy(loc, record) {
+function verifyCopy(loc, record, files = []) {
+  const readOnly = files.map(file => file.path);
   for (const command of record.checks) {
     if (!/^npm run (?:test|tests|lint|build|typecheck)$/.test(command)) throw fault("CHAT_CHECK", "Verificação desconhecida.");
-    const result = sandbox(loc, { executable: "npm", args: ["run", command.slice(8)] }, { check: true });
+    const result = sandbox(loc, { executable: "npm", args: ["run", command.slice(8)] }, { check: true, readOnly });
     if (!result.ok) return { ok:false, command, diagnostic: result.diagnostic };
   }
   return { ok:true, verified:record.checks.length > 0 };

@@ -28,3 +28,17 @@ test("verifier input integrity binds tests and scripts to worktree and revision"
     assert.equal(verifierConfigSnapshot(root).unsafe,true);
   }
 });
+
+test("a script named by an approved check is watched when its path has spaces or comes in an option", t => {
+  const {checkInputsDigest} = require("../input-integrity");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"maestro-check-inputs-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(root,"quality checks"));
+  const file=path.join(root,"quality checks","verify.js");
+  for (const command of ['node "quality checks/verify.js"', "node --require='quality checks/verify.js' -e 0"]) {
+    fs.writeFileSync(file,"process.exit(1)");
+    const before=checkInputsDigest(root,[{command}]);
+    fs.writeFileSync(file,"process.exit(0)");
+    assert.notEqual(checkInputsDigest(root,[{command}]),before,command);
+  }
+});

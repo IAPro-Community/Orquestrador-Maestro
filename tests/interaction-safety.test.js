@@ -136,12 +136,21 @@ test("apply/undo are bound to the conversation that created the last result", t 
   const a = r.worktree("1");
   fs.writeFileSync(path.join(a.workspace, "a.txt"), "conversa-a\n");
   applyChange({ workspacePath: a.workspace, projectPath: r.root, conversationKey: "conv-a" });
-  assert.deepEqual(lastApplied(r.root, "conv-a"), ["a.txt"]);
+  const shown = lastApplied(r.root, "conv-a");
+  assert.deepEqual(shown.files, ["a.txt"]);
   assert.throws(() => lastApplied(r.root, "conv-b"), { code: "UNDO_NOTHING" });
   assert.throws(() => undoLastApply(r.root, "conv-b"), { code: "UNDO_CONFLICT" });
   assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
-  assert.deepEqual(undoLastApply(r.root, "conv-a").files, ["a.txt"]);
-  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+  // Another session applies something else while the confirmation is open: nothing is undone.
+  const b = r.worktree("2");
+  fs.writeFileSync(path.join(b.workspace, "b.txt"), "outra\n");
+  r.git(b.workspace, "add", "-N", "b.txt");
+  applyChange({ workspacePath: b.workspace, projectPath: r.root, conversationKey: "conv-a" });
+  assert.throws(() => undoLastApply(r.root, "conv-a", shown.id), { code: "UNDO_CONFLICT" });
+  assert.equal(fs.readFileSync(path.join(r.root, "b.txt"), "utf8"), "outra\n");
+  assert.deepEqual(undoLastApply(r.root, "conv-a", lastApplied(r.root, "conv-a").id).files, ["b.txt"]);
+  assert.equal(fs.existsSync(path.join(r.root, "b.txt")), false);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
 });
 
 test("if the undo record cannot be written, undo never reverts an older change instead", t => {

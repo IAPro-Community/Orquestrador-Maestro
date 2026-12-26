@@ -101,7 +101,7 @@ async function review(loc, record) {
     "descartar para excluir a cópia ou Enter para decidir depois.");
   if (action === "descartar") { discardCopy(loc, record); show("Cópia descartada."); return 0; }
   if (proposal?.files.length && action === (record.checks.length ? "verificar" : "revisar")) {
-    const result = verifyCopy(loc, record);
+    const result = verifyCopy(loc, record, proposal.files);
     if (!result.ok) {
       show("Falha em " + result.command + ". Aplicação bloqueada.\n" + result.diagnostic);
       return 1;
@@ -141,8 +141,9 @@ async function handleChatCommand(args) {
     if (opt.undo) {
       const release = lockProject(loc.project);
       try {
-        show("Desfazer alterações em " + lastApplied(loc.project, loc.key).join(", "));
-        if (await ask("Digite desfazer para confirmar.") === "desfazer") { undoLastApply(loc.project, loc.key); show("Alteração desfeita."); }
+        const last = lastApplied(loc.project, loc.key);
+        show("Desfazer alterações em " + last.files.join(", "));
+        if (await ask("Digite desfazer para confirmar.") === "desfazer") { undoLastApply(loc.project, loc.key, last.id); show("Alteração desfeita."); }
       } finally { release(); }
       return 0;
     }

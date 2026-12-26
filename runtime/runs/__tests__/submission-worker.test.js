@@ -598,16 +598,18 @@ test("checks are bound to declared criteria and obey the deny policy", async (t)
 });
 
 // Provider shim: writes result.txt with the content chosen for each attempt.
-async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5, dag = false }) {
+async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true, steps = 5, dag = false, secondCheck, onExecute }) {
   const f = await fixture(t);
   fs.writeFileSync(path.join(f.projectRoot, "check.js"),
     "const v=require('fs').readFileSync('result.txt','utf8');console.log('got '+v);process.exit(v==='ok'?0:1)");
-  git(f.projectRoot, "add", "check.js");
+  if (secondCheck) fs.writeFileSync(path.join(f.projectRoot, "second.js"), secondCheck);
+  git(f.projectRoot, "add", "-A");
   git(f.projectRoot, "commit", "-qm", "check");
   const prompts = [];
   const execute = f.provider.execute.bind(f.provider);
   f.provider.execute = async (request) => {
     prompts.push(JSON.stringify(request));
+    onExecute?.(request, f.store);
     fs.writeFileSync(path.join(f.projectRoot, "result.txt"),
       outputs[Math.min(prompts.length, outputs.length) - 1]);
     return execute(request);
@@ -617,7 +619,8 @@ async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true
   params.plan.tasks[0].checks = [{ criterion: "README inspected without changes", command: "node check.js" }];
   if (dag) {
     const [first] = params.plan.tasks;
-    params.plan.tasks = [{ ...first, id: "first" }, { ...first, id: "second", dependsOn: ["first"] }];
+    params.plan.tasks = [{ ...first, id: "first" }, { ...first, id: "second", dependsOn: ["first"],
+      ...(secondCheck ? { checks: [{ ...first.checks[0], command: "node second.js" }] } : {}) }];
     params.assignments = ["first", "second"].map((taskId) => ({ ...params.assignments[0], taskId }));
   }
   if (goalPolicy) params.goalPolicy = goalPolicy;
@@ -686,4 +689,35 @@ test("a corrected DAG keeps the validated task and re-runs only the failed one",
   assert.deepEqual(Object.keys(run.rows[1].correction.preserved), ["first"]);
   assert.deepEqual(Object.keys(run.rows[1].taskRuns), ["second"]);
   assert.equal(run.prompts.length, 3);
+});
+
+test("a correction that breaks what an earlier task proved cannot PASS on the old proof", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-stale-01", goalPolicy: { ...POLICY, maxCorrections: 1 }, dag: true,
+    outputs: ["ok", "bad", "second"], secondCheck: "process.exit(require('fs').readFileSync('result.txt','utf8')==='second'?0:1)" });
+  assert.equal(run.prompts.length, 3);
+  assert.notEqual(run.decision, "PASS");
+});
+
+test("call and time limits hold from the first attempt", async (t) => {
+  const run = await goalChainRun(t, { key: "submit-goal-first-01", outputs: ["ok"], dag: true,
+    goalPolicy: { ...POLICY, maxProviderCalls: 1 } });
+  assert.equal(run.prompts.length, 1);
+  assert.equal(run.rows[0].status, "BLOCKED");
+  assert.equal(run.reason, "PROVIDER_CALL_BUDGET_EXHAUSTED");
+});
+
+test("no task starts after the approved deadline, and a task never gets more time than what is left", async (t) => {
+  let timeout;
+  const run = await goalChainRun(t, { key: "submit-goal-late-01", outputs: ["ok"], dag: true, goalPolicy: { ...POLICY, maxDurationMs: 60000 },
+    onExecute: (request, store) => {
+      timeout = request.timeoutMs ?? request.executionTimeoutMs;
+      const read = store.getRunSubmission.bind(store); // as if the first call had taken the whole approved time
+      store.getRunSubmission = async (id) => {
+        const row = await read(id);
+        return { ...row, createdAt: new Date(Date.parse(row.createdAt) - 60000).toISOString() };
+      };
+    } });
+  assert.equal(run.prompts.length, 1);
+  assert.equal(run.rows[0].status, "BLOCKED");
+  assert.ok(timeout <= 60000, String(timeout));
 });

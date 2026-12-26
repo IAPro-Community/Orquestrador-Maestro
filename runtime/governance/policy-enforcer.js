@@ -51,4 +51,19 @@ function isDeniedCommand(command) {
   return null;
 }
 
-module.exports = { DENY_RULES, isDeniedCommand };
+const GIT_READ = new Set(["log", "show", "shortlog", "blame", "rev-list", "diff", "grep"]);
+
+// Same policy for a program started directly with separate arguments. `git log --grep="manual git commit"` only
+// searches for that text; nothing after a read-only subcommand is a command. Options that make Git run another
+// program, or anything before the subcommand, keep the full rule set. Credentials are refused in every case.
+function isDeniedArgv(command, args = []) {
+  const text = [command, ...args].join(" ");
+  const denial = isDeniedCommand(text);
+  const read = /^git(?:\.exe)?$/i.test(command) && GIT_READ.has(args[0]) &&
+    !args.some((arg) => /^(?:-O|--open|--ext|--textconv)/.test(arg));
+  if (!denial || !read) return denial;
+  const secret = DENY_RULES.find((rule) => rule.id === "deny:secret-in-command");
+  return secret.pattern.test(text) ? Object.freeze({ denied: true, rule: secret.id, description: secret.description }) : null;
+}
+
+module.exports = { DENY_RULES, isDeniedCommand, isDeniedArgv };

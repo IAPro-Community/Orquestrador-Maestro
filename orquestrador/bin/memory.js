@@ -953,6 +953,11 @@ class Memory {
           for (const field of IMPORTABLE_FIELDS) {
             if (raw[field] !== undefined) known[field] = raw[field];
           }
+          // Ids of the observations merged into this one: kept as history, never as free text.
+          if (Array.isArray(raw.consolidatedFrom) && raw.consolidatedFrom.length <= 1000 &&
+              raw.consolidatedFrom.every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(id))) {
+            known.consolidatedFrom = [...raw.consolidatedFrom];
+          }
           if (known.scope && typeof known.scope === "object") {
             const { promoted, ...scope } = known.scope;
             known.scope = scope;

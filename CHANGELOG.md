@@ -6,7 +6,7 @@
 
 ### Maestro CLI (OMP como host opcional)
 
-- Novo executável `maestro-cli` (o `orquestrador-maestro` e seus comandos seguem iguais): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
+- Novo executável `maestro-cli` (o `orquestrador-maestro` continua sendo o comando principal; as mudanças nele estão em "O que muda nos comandos existentes"): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
 - Modos `native`, `maestro` e `plan`. *Tentar corrigir* reutiliza a política do Goal Loop do Maestro com limites de tentativas, chamadas e falha repetida.
 - Perfil v2 com planejador, implementador e revisor independentes (harness, modelo real e conta), limites e orçamento; seletores e assistente na TUI; catálogo de modelos descobertos/configurados.
 - Contas do Nexus por papel (`provider:perfil`, `:balance`), sem leitura de credenciais, sem troca automática e sem identidade no RunStore.
@@ -51,7 +51,25 @@
   - um registro pendente cuja cópia foi removida pode ser retirado em `/maestro` ou com `orchestrate --review`, sem apagar arquivos;
   - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark; o mesmo vale para credenciais nos diagnósticos;
   - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.
+- Mais correções de revisão:
+  - desfazer reverte só a alteração mostrada na confirmação, mesmo com outra janela aberta no projeto;
+  - o modo automático executa os modelos e as contas confirmados na tela; se o perfil mudar no meio, nada roda (`PROFILE_CHANGED`), e a conta escolhida vale também no perfil integrado;
+  - o diff da tela mostra linhas que começam com `++ ` ou `-- `;
+  - no `chat`, os testes não podem reescrever os arquivos da proposta: o que passa é o que é aplicado;
+  - Goal Loop: os limites de chamadas e tempo valem desde a primeira execução, o custo já informado conta mesmo quando falta o de outra chamada, e cada tarefa repete as verificações das anteriores na mesma worktree;
+  - uma verificação com espaço no caminho do script também protege esse script.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
+
+### O que muda nos comandos existentes
+
+- `go --auto` termina com código 1 quando falta uma decisão humana; cancelar a entrevista encerra o comando.
+- No Windows, `update` mostra o comando para atualizar a CLI em vez de substituí-la em execução.
+- O terminal gerenciado recusa comandos da deny-policy. Consultas do Git, como `git log --grep`, continuam permitidas.
+- A revisão independente não recebe `.npmrc`, que pode conter credenciais, e para com `REVIEW_CONTEXT_INCOMPLETE`; arquivos só com opções comuns, como `engine-strict=true`, continuam revisáveis.
+- `memory import` descarta campos fora do schema e preserva `consolidatedFrom`.
+- No Antigravity, um `settings.json` da 1.3.1 nunca editado deixa de manter a confiança do workspace desligada; arquivos editados não mudam.
+- As notificações usam as ferramentas do sistema e não aparecem em CI ou SSH.
+- O OpenCode 2 roda com `--standalone`.
 
 ### Correções e execução durável já preparadas para a linha 1.5.0
 

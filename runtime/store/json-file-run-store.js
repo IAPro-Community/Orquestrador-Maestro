@@ -449,8 +449,10 @@ class JsonFileRunStore extends RunStore {
                 run.status !== "completed") throw invalid();
             value = "completed";
           } else if (!bound) {
-            // Only a genuinely blocked descendant may lack a Run.
-            if (!dependencyFailed) throw invalid();
+            // Only a genuinely blocked descendant may lack a Run, or a task that
+            // no longer fits the approved Goal limits. Either way it is blocked,
+            // so the submission can never be recorded as completed.
+            if (!dependencyFailed && !manifest.goalPolicy) throw invalid();
             value = "blocked";
           } else {
             const run = this._state.runs.find((item) => item.id === bound);

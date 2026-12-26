@@ -1,6 +1,6 @@
 "use strict";
 // Read/write helper for the OMP selectors. One JSON line on stdout, never provider output or credentials.
-//   node catalog.cjs state [key] | set-aside-pending [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo | last-apply | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
+//   node catalog.cjs state [key] | set-aside-pending [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo <key> <id> | last-apply [key] | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
 const profiles = require("../../../runtime/interaction/profiles");
 const { readSettings, saveSettings } = require("../../../runtime/interaction/orchestration-settings");
 const { USER_MODES } = require("../../../runtime/interaction/session-modes");
@@ -45,7 +45,7 @@ async function main() {
     const found = await Promise.all(["claude", "codex", "opencode", "agy"].map(async id => (await detectExecutable({ executable: id, providerId: id })).installed ? id : null));
     return out({ providers: found.filter(Boolean) });
   }
-  if (command === "last-apply") return out({ files: require("../../../runtime/interaction/apply-result").lastApplied(process.cwd(), a) });
+  if (command === "last-apply") return out(require("../../../runtime/interaction/apply-result").lastApplied(process.cwd(), a || undefined));
   if (command === "models") {
     let major;
     if (a === "opencode") {
@@ -72,8 +72,11 @@ async function main() {
   }
   if (command === "undo") {
     const { undoLastApply } = require("../../../runtime/interaction/apply-result");
-    const undone = undoLastApply(process.cwd(), a);
-    const conversation = undone.conversationKey === "legacy" ? a : undone.conversationKey;
+    if (!/^[0-9a-f]{64}$/.test(b || "")) throw Object.assign(new Error("Abra o desfazer pelo menu para confirmar qual alteração será desfeita."), { code: "UNDO_CONFLICT" });
+    const release = require("../../../runtime/interaction/result-lifecycle").lockProject(process.cwd());
+    let undone;
+    try { undone = undoLastApply(process.cwd(), a || undefined, b); } finally { release(); }
+    const conversation = undone.conversationKey === "legacy" ? a || null : undone.conversationKey;
     require("../../../runtime/interaction/conversation").forConversation(conversation).setLastOutcome(process.cwd(), "undone");
     return out({ files: undone.files });
   }

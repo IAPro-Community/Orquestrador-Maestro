@@ -1196,7 +1196,8 @@ class MaestroApplication {
       provenance: "DETERMINISTIC_VERIFIED",
       evidence: criterionChecks
         .filter((check, index) => verification.checks?.some(
-          (result) => result.name === `criterion-${index + 1}` && result.exitCode === 0))
+          // A check repeated for an earlier task can fail this Run, never prove its criteria.
+          (result) => !check.regression && result.name === `criterion-${index + 1}` && result.exitCode === 0))
         .map((check) => ({ type: "verification-check", acceptanceCriterion: check.criterion,
           content: `approved check exited 0: ${check.command}` }))
     });
