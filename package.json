@@ -51,7 +51,6 @@
     "README.md",
     "plugins/maestro-openai/",
     "!runtime/**/__tests__/**",
-    "!benchmark-harness/tests/**",
     "!docs/architecture/OMP_BENCHMARK.md",
     "!docs/architecture/OMP_CLI_GO_NO_GO.md",
     "!docs/architecture/OMP_CLI_VALIDATION_PLAN.md",

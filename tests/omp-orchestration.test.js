@@ -8,7 +8,7 @@ const options = { skip: process.platform === "win32", timeout: 90000 };
 
 describe("OMP orchestration", { concurrency: 3 }, () => {
   it("discovers roles for one task only and cancels without launching a worker", options, async t => {
-    const s = await openUi(t);
+    const s = await openUi(t, { confirmPlans: false });
     // This fixture has an unmanaged CLI login, so the automatic suggestion may include Claude.
     fs.writeFileSync(path.join(s.f.tmp, "bin", "nexus"), "#!/usr/bin/env node\nconsole.log(process.argv[2] === 'version' ? 'IAPro Nexus 1.4.0' : '[]');\n");
     await s.say("", "Modo", "Orquestrar", "Ativar nesta conversa");

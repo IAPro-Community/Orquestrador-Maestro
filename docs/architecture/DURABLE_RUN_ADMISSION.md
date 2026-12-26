@@ -86,7 +86,7 @@ Cada tarefa do plano pode declarar `checks`, um comando por critério de aceite:
 "budget": { "maxCostUSD": 5 }
 ```
 
-A correção só é admitida por um worker iniciado com `MAESTRO_GOAL_LOOP=bounded` (desligado por padrão). Cada tentativa é uma nova submissão ligada à anterior, com o mesmo manifesto e recibo; repete apenas as tarefas afetadas e envia ao provider a saída redigida dos checks que falharam.
+A correção só é admitida por um worker iniciado com `MAESTRO_GOAL_LOOP=bounded` (desligado por padrão). Um worker sem essa variável também não executa correções que já estavam na fila: elas continuam `PENDING_WORKER`, aparecem em `diagnostics.pausedCorrections` e podem ser canceladas. Cada tentativa é uma nova submissão ligada à anterior, com o mesmo manifesto e recibo; repete apenas as tarefas afetadas e envia ao provider a saída redigida dos checks que falharam.
 
 A cadeia para quando: passa; a mesma falha se repete; acaba um limite (correções, chamadas, duração ou custo); o verificador ou seus insumos mudaram; a falha não veio de um check; o resultado é incerto (`RECONCILIATION_REQUIRED`); ou a submissão em curso é cancelada. Custo não informado pelo provider fica `desconhecido` e é limitado só por correções, chamadas e duração; custo informado precisa caber em `budget.maxCostUSD` (o padrão 0 bloqueia qualquer custo maior que zero). `maestro run report RUN_ID` mostra tentativas, veredito, motivo de parada e custo.
 

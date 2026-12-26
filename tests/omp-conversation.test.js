@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { openUi } = require("./fixtures/omp-ui");
+const { isolationTool } = require("../runtime/verification/session-command");
 const O = { skip: process.platform === "win32", timeout: 90000 };
 
 // Each case has its own project, home and processes, so they can run side by side.
@@ -22,7 +23,8 @@ test("first task: authorise once, decide once; the plan does not stop the flow",
   assert.equal(s.f.git("diff", "--cached", "--name-only"), "", "nothing is staged");
   assert.equal(s.branches(), "", "finished sessions leave no branch behind");
   assert.ok(s.widgets.some(rows => rows?.[0]?.includes("editando form.js")), "live activity");
-  assert.ok(s.widgets.some(rows => /Plano: Validar nome/.test(rows?.[1] || "")), "plan visible without stopping");
+  // Without isolation the plan is shown in a confirmation instead.
+  if (isolationTool()) assert.ok(s.widgets.some(rows => /Plano: Validar nome/.test(rows?.[1] || "")), "plan visible without stopping");
 });
 test("a second task on the same file continues from the applied, uncommitted result", O, async t => {
   const s = await openUi(t);

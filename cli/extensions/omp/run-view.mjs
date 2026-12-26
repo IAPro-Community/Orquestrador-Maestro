@@ -157,13 +157,13 @@ export async function runRequest({ ctx, pi, launch, start, control, details }) {
         progress.stop();
         const files = fileList(msg.files);
         details.files = files;
-        const verdict = msg.patchTruncated ? "Diff grande, binário ou fora de UTF-8. Aplicação bloqueada." : msg.failed ? "✖ Os testes do projeto falharam." : msg.verified ? "✔ Os testes do projeto passaram." : "! Sem testes: confira o diff antes de aplicar.";
+        const verdict = msg.reviewMissing ? "✖ Este projeto exige revisão independente e este resultado não foi revisado. Aplicação bloqueada." : msg.patchTruncated ? "Diff grande, binário ou fora de UTF-8. Aplicação bloqueada." : msg.failed ? "✖ Os testes do projeto falharam." : msg.verified ? "✔ Os testes do projeto passaram." : "! Sem testes: confira o diff antes de aplicar.";
         const action = await show({
           title: msg.failed ? "A alteração foi feita, mas os testes falharam" : "Pronto",
           lines: [verdict, ...(msg.testsChanged ? ["! Testes foram alterados nesta tarefa: eles não são prova independente."] : []), "", ...files.slice(0, 20).map(f => "  " + f), ...(files.length > 20 ? ["  … e mais " + (files.length - 20)] : []),
             "", "Seu projeto só muda se você aplicar. Nada é commitado."],
-          options: msg.patchTruncated
-            ? [{ key: "view", label: "Ver diff parcial" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }]
+          options: msg.patchTruncated || (msg.reviewMissing && !msg.failed)
+            ? [{ key: "view", label: msg.patchTruncated ? "Ver diff parcial" : "Ver diff" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }]
             : msg.failed
             ? [{ key: "fix", label: "Tentar corrigir (até " + FIX_LIMITS.maxIterations + " tentativas, " + FIX_LIMITS.maxCalls + " chamadas)" }, { key: "view", label: "Ver diff" }, { key: "discard", label: "Descartar" }]
             : [{ key: "apply", label: "Aplicar no projeto" }, { key: "view", label: "Ver diff" }, { key: "adjust", label: "Pedir ajuste" }, { key: "discard", label: "Descartar" }],
@@ -202,5 +202,5 @@ export async function runRequest({ ctx, pi, launch, start, control, details }) {
   if (applied?.ok) post("✔ Aplicado no projeto: " + (details.files || []).join(", ") + (result.verification === "passed" ? " · testes passaram" : result.verification === "unverified" ? " · sem testes" : "") + " · " + seconds);
   else if (applied && applied.code !== "APPLY_PENDING") post(say(applied.code, applied.code === "APPLY_DECLINED" ? "–" : "✖"));
   else if (failure && !applied && !(RETRY_ACCOUNT.has(failure))) post(say(failure) + (failure === "SESSION_CANCELLED" ? "" : " (" + clean(failure) + ")"));
-  return { result, code: failure, needsAccount: !applied && RETRY_ACCOUNT.has(failure), explain: () => post(say(failure) + " (" + clean(failure) + ")"), action: applied?.action, task: applied?.task, pending: applied?.code === "APPLY_PENDING" || ["APPLY_STALE", "APPLY_INCOMPLETE_DIFF", "APPLY_VERIFICATION_FAILED", "APPLY_LOCAL_CHANGES", "APPLY_CONFLICT", "APPLY_FAILED"].includes(applied?.code) };
+  return { result, code: failure, needsAccount: !applied && RETRY_ACCOUNT.has(failure), explain: () => post(say(failure) + " (" + clean(failure) + ")"), action: applied?.action, task: applied?.task, pending: applied?.code === "APPLY_PENDING" || ["APPLY_STALE", "APPLY_INCOMPLETE_DIFF", "APPLY_VERIFICATION_FAILED", "APPLY_REVIEW_REQUIRED", "APPLY_LOCAL_CHANGES", "APPLY_CONFLICT", "APPLY_FAILED"].includes(applied?.code) };
 }

@@ -82,7 +82,8 @@ async function main(argv) {
     return launcher.fallback(argv);
   }
   if (omp.agentDir) launcher.seedHost(omp.agentDir);
-  const child = spawn(omp.command, launcher.launchArgs(omp, argv), {
+  const native = launcher.resolveCommand(omp.command);
+  const child = spawn(native.command, [...native.prefix, ...launcher.launchArgs(omp, argv)], {
     stdio: "inherit", shell: false, env: { ...process.env, ...(omp.agentDir ? { PI_CODING_AGENT_DIR: omp.agentDir } : {}) }
   });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

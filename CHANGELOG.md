@@ -58,6 +58,14 @@
   - no `chat`, os testes não podem reescrever os arquivos da proposta: o que passa é o que é aplicado;
   - Goal Loop: os limites de chamadas e tempo valem desde a primeira execução, o custo já informado conta mesmo quando falta o de outra chamada, e cada tarefa repete as verificações das anteriores na mesma worktree;
   - uma verificação com espaço no caminho do script também protege esse script.
+- Últimos achados da revisão:
+  - um resultado pendente não é aplicado sem revisão se o projeto passou a exigir revisão independente (`APPLY_REVIEW_REQUIRED`);
+  - sem isolamento (Windows, macOS ou Linux sem bubblewrap), o plano é sempre confirmado antes de rodar scripts do projeto; com bubblewrap, os scripts não veem as pastas de credenciais;
+  - o OpenCode é recusado como planejador ou revisor antes de qualquer chamada (`PROVIDER_ROLE_UNSUPPORTED`);
+  - se o perfil ativo foi apagado, o menu abre e permite escolher outro;
+  - Esc durante a consulta de contas encerra a tarefa na hora;
+  - links versionados que apontam para arquivos versionados do próprio projeto continuam na cópia da tarefa;
+  - no Windows, programas instalados pelo npm (`.cmd`) são iniciados sem shell; ainda não validado em uma máquina Windows real.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
 
 ### O que muda nos comandos existentes
@@ -70,6 +78,12 @@
 - No Antigravity, um `settings.json` da 1.3.1 nunca editado deixa de manter a confiança do workspace desligada; arquivos editados não mudam.
 - As notificações usam as ferramentas do sistema e não aparecem em CI ou SSH.
 - O OpenCode 2 roda com `--standalone`.
+- Ao planejar `go` e `orchestrate`, o OpenCode só pode ler o projeto; uma versão não reconhecida é recusada.
+- `uninstall` mantém skills editadas, personalizadas ou que o Maestro não instalou. Antes, eram movidas para o backup.
+- `install` acrescenta os caminhos de skills ao Grok e ao Kimi mesmo quando o arquivo só cita `skills` em um comentário.
+- Atualizar a partir de `~/.orquestrador-maestro` mantém as integrações ativadas.
+- O instalador de uma linha confirma que a versão existe no npm antes de alterar qualquer coisa.
+- `memory import` e o briefing ocultam credenciais.
 
 ### Correções e execução durável já preparadas para a linha 1.5.0
 
@@ -83,6 +97,8 @@
 
 - Cada critério de aceite pode declarar um comando de verificação aprovado; só ele prova o critério (#67).
 - Correção automática limitada por `goalPolicy`, opt-in via `MAESTRO_GOAL_LOOP=bounded` (#67).
+- Um worker sem o opt-in não executa correções deixadas na fila por outro que o tinha.
+- Se o worker morre, processos do provider que saíram do grupo também são encerrados no Linux.
 - Corrigidos: id curto de tarefa corrompia o ledger; OpenCode 2.x travava headless; processos descendentes sobreviviam ao cancelamento (#48).
 
 ## 1.3.1 - 2026-12-16

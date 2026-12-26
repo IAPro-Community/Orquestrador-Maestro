@@ -52,9 +52,11 @@ async function review(projectPath, pending, ask, log, history, resume) {
     if (view.testsChanged) log("O resultado também altera testes.");
     log(view.patch);
     if (view.patchTruncated) log("Diff grande, binário ou fora de UTF-8. Aplicação bloqueada. Peça uma alteração menor.");
-    const action = await ask(view.failed || view.patchTruncated ? "Descartar? [descartar/Enter adia] " : "Decisão [aplicar/descartar/Enter adia] ");
+    if (view.reviewMissing) log("Este projeto passou a exigir revisão independente nesta mudança. Aplicação bloqueada. Descarte e refaça com um revisor, ou mude a regra do projeto.");
+    const stopped = view.failed || view.patchTruncated || view.reviewMissing;
+    const action = await ask(stopped ? "Descartar? [descartar/Enter adia] " : "Decisão [aplicar/descartar/Enter adia] ");
     if (action === "descartar") return "discard";
-    return !view.failed && !view.patchTruncated && action === "aplicar" ? "apply" : "later";
+    return !stopped && action === "aplicar" ? "apply" : "later";
   }, history);
   if (result.kept) log("Cópia editada depois do resultado. As edições extras não foram aplicadas e continuam em " + result.kept.join(", "));
   if (result.ok) log("Aplicado ao projeto.");

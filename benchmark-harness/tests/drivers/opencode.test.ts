@@ -176,6 +176,19 @@ describe('OpenCodeDriver', () => {
       } finally { await rm(workspace, { recursive: true, force: true }); }
     });
 
+    it('asks the binary itself for its major version when the caller does not say it', async () => {
+      const workspace = await mkdtemp(join(tmpdir(), 'opencode-major-'));
+      try {
+        const script = join(workspace, 'cli.cjs');
+        await writeFile(script, 'const a = process.argv.slice(2); console.log(a.includes("--version") ? "opencode v" + process.env.FAKE_VERSION : JSON.stringify(a));');
+        for (const [version, expected] of [['1.9.0', false], ['2.4.6', true]] as const) {
+          const driver = new OpenCodeDriver({ binaryPath: process.execPath, commandPrefixArgs: [script], baseEnvironment: { ...process.env, FAKE_VERSION: version } });
+          const result = await driver.execute('prompt', { workspace, fixture: '.', model: 'fixture/model', timeoutMs: 5000 });
+          assert.equal(JSON.parse(result.agentOutput).includes('--standalone'), expected, version);
+        }
+      } finally { await rm(workspace, { recursive: true, force: true }); }
+    });
+
     it('executes with a listed free OpenCode model and confirms the assistant identity', {
       skip: real ? false : 'set MAESTRO_REAL_PROVIDER_E2E=1 and MAESTRO_OPENCODE_TEST_MODEL to opt in',
     }, async t => {
@@ -263,7 +276,7 @@ describe('benchmark usage attribution', () => {
       await mkdir(join(workspace, 'sessions'));
       await writeFile(join(workspace, 'sessions', 'stale.json'), JSON.stringify({ totalTokens: 1 }));
       await writeFile(script, 'const fs = require("node:fs"); fs.appendFileSync("calls.txt", JSON.stringify(process.argv.slice(2)) + "\\n"); console.log("rate limit"); process.exitCode = 1;');
-      const fake = new OpenCodeDriver({ binaryPath: process.execPath, commandPrefixArgs: [script] });
+      const fake = new OpenCodeDriver({ binaryPath: process.execPath, commandPrefixArgs: [script], cliMajor: 1 });
       const result = await fake.execute('test', { workspace, fixture: '.', model: 'fake/model', timeoutMs: 5000 });
       const lines = (await readFile(calls, 'utf8')).trim().split('\n');
       assert.equal(lines.length, 1);

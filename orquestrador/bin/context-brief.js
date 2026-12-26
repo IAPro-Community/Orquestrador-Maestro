@@ -651,7 +651,7 @@ function buildBrief(options) {
         const selected = [];
 
         for (const obs of memResults) {
-          const entry = `- [${isTrulyVerified(obs) ? "verified" : "unverified"}] ${sanitizeMemoryEntry(obs.summary)}`;
+          const entry = `- [${isTrulyVerified(obs) ? "verified" : "unverified"}] ${sanitizeMemoryEntry(mem.redactContent(obs.summary))}`;
           if (usedMemory + entry.length > budget.memoryChars) break;
           selected.push(entry);
           usedMemory += entry.length;

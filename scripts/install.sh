@@ -609,6 +609,30 @@ get_managed_mirror_names() {
     "ultrawork" "web-clone" "worker"
 }
 
+# One line per managed skill found in a mirror: "remove|name" or "keep|name". A skill the user customized or Maestro did
+# not install stays where it is. Without an answer, nothing is removed.
+plan_synced_mirrors() {
+  local rel="$1" name kept
+  local present=()
+  while IFS= read -r name; do
+    if [ -n "$name" ] && [ -d "$HOME_PATH/$rel/$name" ]; then
+      present+=("$name")
+    fi
+  done < <(get_managed_mirror_names)
+  [ "${#present[@]}" -gt 0 ] || return 0
+  if ! kept="$(node "$REPO_ROOT/scripts/install-profile-state.js" keep-mirrors "$HOME_PATH/$rel" "$REPO_ROOT" "${present[@]}")"; then
+    echo "Warning: could not check the skills in ~/$rel; they were preserved." >&2
+    return 0
+  fi
+  for name in "${present[@]}"; do
+    if printf '%s\n' "$kept" | grep -Fqx -- "$name"; then
+      printf 'keep|%s\n' "$name"
+    else
+      printf 'remove|%s\n' "$name"
+    fi
+  done
+}
+
 uninstall_synced_mirror_dir() {
   local dest_dir="$1"
   local label="$2"
@@ -810,23 +834,23 @@ if [ "$LIST_TARGETS" = true ] || [ "$DRY_RUN" = true ]; then
     fi
   fi
   if [ "$DRY_RUN" = true ] && [ "$UNINSTALL" = true ]; then
-    while IFS= read -r managed_name; do
-      [ -n "$managed_name" ] || continue
-      for spec in "${SYNC_MIRROR_SPECS[@]}"; do
-        IFS='|' read -r program rel prefix <<< "$spec"
-        if ! sync_mirror_selected "$program"; then
-          continue
+    for spec in "${SYNC_MIRROR_SPECS[@]}"; do
+      IFS='|' read -r program rel prefix <<< "$spec"
+      if ! sync_mirror_selected "$program"; then
+        continue
+      fi
+      while IFS='|' read -r decision managed_name; do
+        display="${prefix}__${managed_name}"
+        if [ "$VERBOSE_PATHS" = true ]; then
+          display="$HOME_PATH/$rel/$managed_name"
         fi
-        candidate="$HOME_PATH/$rel/$managed_name"
-        if [ -d "$candidate" ]; then
-          if [ "$VERBOSE_PATHS" = true ]; then
-            echo "- Would remove synced mirror: $candidate"
-          else
-            echo "- Would remove synced mirror: ${prefix}__${managed_name}"
-          fi
+        if [ "$decision" = remove ]; then
+          echo "- Would remove synced mirror: $display"
+        else
+          echo "- Would keep skill not managed by Maestro or customized: $display"
         fi
-      done
-    done < <(get_managed_mirror_names)
+      done < <(plan_synced_mirrors "$rel")
+    done
   fi
   exit 0
 fi
@@ -898,19 +922,19 @@ EOF
     fi
   done
 
-  while IFS= read -r managed_name; do
-    [ -n "$managed_name" ] || continue
-    for spec in "${SYNC_MIRROR_SPECS[@]}"; do
-      IFS='|' read -r program rel prefix <<< "$spec"
-      if ! sync_mirror_selected "$program"; then
-        continue
+  for spec in "${SYNC_MIRROR_SPECS[@]}"; do
+    IFS='|' read -r program rel prefix <<< "$spec"
+    if ! sync_mirror_selected "$program"; then
+      continue
+    fi
+    while IFS='|' read -r decision managed_name; do
+      if [ "$decision" = remove ]; then
+        uninstall_synced_mirror_dir "$HOME_PATH/$rel/$managed_name" "${prefix}__${managed_name}"
+      else
+        echo "Preserved skill not managed by Maestro or customized: ~/$rel/$managed_name"
       fi
-      candidate="$HOME_PATH/$rel/$managed_name"
-      if [ -d "$candidate" ]; then
-        uninstall_synced_mirror_dir "$candidate" "${prefix}__${managed_name}"
-      fi
-    done
-  done < <(get_managed_mirror_names)
+    done < <(plan_synced_mirrors "$rel")
+  done
 
   for spec in "${SYNC_MIRROR_SPECS[@]}"; do
     IFS='|' read -r program rel prefix <<< "$spec"

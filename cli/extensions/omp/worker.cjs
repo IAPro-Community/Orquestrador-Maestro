@@ -117,8 +117,10 @@ async function main() {
       approvePlan: (plan, commands) => {
         const view = { objective: plan.objective, failureEvidence: plan.failureEvidence, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
           acceptanceCriteria: plan.acceptanceCriteria, steps: (plan.steps || []).length > 1 ? plan.steps.map(step => step.objective) : [] };
-        if (!orchestrating && !needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
-        return question("approval-required", { plan: view, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), checks: commands.map(c => c.command) }, "approval", bool, false)
+        const isolatedChecks = Boolean(require("../../../runtime/verification/session-command").isolationTool());
+        // Without isolation, the project's scripts run code nobody has read yet with the user's own permissions.
+        if (!orchestrating && !needsApproval(plan, level) && (isolatedChecks || !commands.length)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
+        return question("approval-required", { plan: view, isolatedChecks, checks: commands.map(c => c.command) }, "approval", bool, false)
           .then(value => value === CANCELLED ? false : value);
       },
       approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure, callsRemaining: info.callsRemaining, diagnostic: info.diagnostic }, "continue", bool, false)

@@ -96,6 +96,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
         ? "Maestro · Orquestrar · " + (settings.planner?.model || preferences[settings.preference]) + " → " +
           (settings.executor?.model || "econômico") + (settings.reviewer ? " · revisão " + settings.reviewer.model : "") + " · /orquestrar"
         : cached.active.mode === "native" ? "OMP puro · /maestro volta ao Maestro"
+          : cached.profileError ? "Maestro · perfil indisponível"
           : "Maestro · " + (cached.active.mode === "plan" ? "só planejar · " : "") + roles();
       ctx.ui?.setStatus?.("maestro", status + (cached.pending ? cached.pending.invalid ? " · registro pendente inválido" : " · resultado pendente" : "") + " · /maestro abre o menu");
     };
@@ -106,6 +107,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           const s = await state(ctx);
           if (activeKey !== s.key) return;
           if (s.settingsError) ctx.ui?.notify?.(s.settingsError, "warning");
+          else if (s.profileError && !s.settings && s.active.mode !== "native") ctx.ui?.notify?.(clean(s.profileError), "warning");
           else if (s.firstRun?.reason) ctx.ui?.notify?.("Maestro: " + clean(s.firstRun.reason), "warning");
           else if (s.settings || s.active.mode !== "native") ctx.ui?.notify?.(s.pending?.invalid ? "O registro de um resultado pendente não é mais válido. Abra /maestro para retirá-lo." : s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
         } catch (e) { ctx.ui?.notify?.(clean(e.message), "warning"); }
@@ -140,6 +142,10 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
         return ctx.ui.notify(cached.settingsError, "warning");
       }
       const orchestrating = Boolean(cached.settings);
+      if (cached.profileError && !orchestrating && !start.review) {
+        if (start.task) ctx.ui.setEditorText?.(start.task);
+        return ctx.ui.notify(clean(cached.profileError), "warning");
+      }
       const fixing = !orchestrating && start.mode === "goal"; // "Tentar corrigir": its limits are on the button the user just chose
       if (orchestrating) start = { ...start, mode: "orchestrate", conversationKey: cached.key };
       if (orchestrating && !start.review) {

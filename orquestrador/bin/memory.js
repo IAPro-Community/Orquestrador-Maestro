@@ -962,6 +962,12 @@ class Memory {
             const { promoted, ...scope } = known.scope;
             known.scope = scope;
           }
+          // Before redaction, which could break up the very text this looks for.
+          if (this.detectInjectionDeep(known)) throw new Error("Potential prompt injection detected in content");
+          // Same redaction as a local capture: an imported file is not trusted to be free of credentials.
+          known.summary = this.redactContent(known.summary);
+          if (known.details) known.details = this.truncateDetails(this.redactContent(known.details));
+          for (const field of ["files", "tags", "source"]) if (known[field] !== undefined) known[field] = this.redactValue(known[field]);
           const candidate = {
             ...known,
             project: projectId,
