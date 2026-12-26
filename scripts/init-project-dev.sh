@@ -83,11 +83,13 @@ write_template_file_if_missing() {
     return 1
   fi
 
-  template_path="$(find_blueprint_template "$template_relative_path")"
-  content="$(cat "$template_path")"
+  # Bash disables errexit inside functions used as an if condition.
+  # A missing template must not leave an empty settings file behind.
+  template_path="$(find_blueprint_template "$template_relative_path")" || exit 1
+  content="$(cat "$template_path")" || exit 1
   content="${content//\{\{PROJECT_NAME\}\}/$PROJECT_NAME}"
-  mkdir -p "$(dirname "$path")"
-  printf '%s\n' "$content" > "$path"
+  mkdir -p "$(dirname "$path")" || exit 1
+  printf '%s\n' "$content" > "$path" || exit 1
   return 0
 }
 

@@ -1,0 +1,4 @@
+{ "version": 2, "id": "claude-opencode",
+  "planner":  { "provider": "claude", "model": "claude-haiku-5-5" },
+  "executor": { "provider": "opencode", "model": "opencode/deepseek-v4.1-flash" },
+  "limits": { "planMaxTurns": 6, "implementMaxTurns": 12, "timeoutMs": 300000 } }

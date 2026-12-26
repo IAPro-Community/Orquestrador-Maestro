@@ -54,9 +54,18 @@ function treeHash(root) {
 
 function ensureDirectory(root) {
   const absolute = path.resolve(root);
-  const parsed = path.parse(absolute);
+  let walkPath = absolute;
+  // macOS exposes /var as the system alias /private/var. Treat only this
+  // documented OS alias as canonical; every other symlink ancestor stays refused.
+  if (process.platform === "darwin" && (absolute === "/var" || absolute.startsWith("/var/"))) {
+    try {
+      const canonicalVar = fs.realpathSync("/var");
+      if (canonicalVar === "/private/var") walkPath = path.join(canonicalVar, path.relative("/var", absolute));
+    } catch { /* the normal symlink check below fails closed */ }
+  }
+  const parsed = path.parse(walkPath);
   let current = parsed.root;
-  for (const part of absolute.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+  for (const part of walkPath.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
     const info = lstatOrNull(current);
     if (info && (info.isSymbolicLink() || !info.isDirectory())) {

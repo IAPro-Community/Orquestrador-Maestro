@@ -1,6 +1,6 @@
 # ADR 0067 — Goal Loop no Maestro: autoridade única e gates verificáveis
 
-**Status:** direção arquitetural registrada, execução overnight NÃO HOMOLOGADA.  
+**Status:** loop gerenciado pelo Maestro implementado e opt-in; Goal nativo não implementado.
 **Issue:** [#67](https://github.com/IAPro-Community/Orquestrador-Maestro/issues/67)  
 **Baseline auditado:** branch `v1`, commit `f9a93336167cc0449ac1672c6f00784494343dbb`; revalidar HEAD antes de cada fase.
 
@@ -9,8 +9,8 @@
 Este ADR conserva o inventário do baseline histórico indicado acima. Desde então,
 a inferência de verificadores voltou ao caminho durável, o Goal Loop foi ligado
 ao worker e o custo não medido é representado por `null`, não por zero.
-As decisões terminais são imutáveis; correção e Native Goal headless continuam
-bloqueados. A lista canônica de limites e a evidência atual estão em
+As decisões terminais são imutáveis; a correção limitada passou a existir sob opt-in e o Native Goal headless continua
+bloqueado. A lista canônica de limites e a evidência atual estão em
 [Execução durável de Runs](DURABLE_RUN_ADMISSION.md). Os testes novos de hardening
 não constituem homologação com providers reais.
 
@@ -21,12 +21,12 @@ não constituem homologação com providers reais.
 | DAG, worktree e aprovação imutável | implementado | `runtime/runs/executable-submission.js`, `executable-manifest.js` |
 | Worker com leases, fencing e cancelamento | implementado | `submission-supervisor.js`, `submission-worker.js` |
 | RunStore / verificação / resolução | implementados para Runs | `runtime/store/`, `verification/engine.js`, `resolution/` |
-| Goal Loop de decisão e histórico | parcial | `goal-loop-driver.js` e `goal-loop-policy.js` |
-| Re-admissão corretiva sob aprovação/budget | ausente | o driver só produz decisões `CORRECTIVE_REVIEW` |
-| Propagação de verificação no submit durável | defeito confirmado | `application-submission-ports.js` passa `verificationCommands: []` |
-| Uso USD real | ausente | driver usa literal `totalCostUSD: 0`; `cognitiveTelemetry` tem métricas de tokens |
+| Goal Loop de decisão e histórico | implementado | `goal-loop-driver.js` e `goal-loop-policy.js` |
+| Prova por critério | implementado | checks aprovados em `executable-submission.js` / `maestro-application.js` |
+| Re-admissão corretiva sob aprovação/limites | implementado, opt-in | `goal-correction.js`, `MAESTRO_GOAL_LOOP=bounded` |
+| Uso USD real | parcial | só quando o provider informa; senão `desconhecido` |
 | Native Goal controlado em headless | ausente | adaptadores só implementam execute normal |
-| E2E com providers reais e overnight | não testado | Linux x86_64: nenhum dos três CLIs instalado |
+| E2E com providers reais | Linux apenas | `docs/product/REAL_PROVIDER_CERTIFICATION.md` |
 
 ## Decisões
 

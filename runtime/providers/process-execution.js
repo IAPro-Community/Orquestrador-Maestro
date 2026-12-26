@@ -1,8 +1,10 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const { spawnProvider } = require("../runs/provider-lifetime");
 const { ownProcessGroup, signalManagedProcess } = require("./managed-process");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
+const { wrapWithAccount, createBannerFilter } = require("../accounts/nexus");
 
 function requiredPrompt(request) {
   if (!request || typeof request !== "object" || Array.isArray(request)) {
@@ -22,7 +24,7 @@ function optionalPositiveInteger(value, name) {
   return value;
 }
 
-const BLOCKED_ENV_KEYS = new Set(["LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "NODE_OPTIONS", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "BASH_ENV", "PYTHONPATH", "AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]);
+const BLOCKED_ENV_KEYS = new Set(["LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "NODE_OPTIONS", "NODE_TEST_CONTEXT", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "BASH_ENV", "PYTHONPATH", "AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]);
 const BLOCKED_ENV_PREFIXES = ["MAESTRO_ADAPTIVE_", "MAESTRO_BENCHMARK_", "BENCHMARK_ADAPTIVE_"];
 
 function safeEnvironment(environment) {
@@ -51,8 +53,10 @@ function emit(onEvent, type, data) {
   }
 }
 
-function startProcess({ executable, args, request, providerId }) {
+function startProcess({ executable: nativeExecutable, args: nativeArgs, request, providerId }) {
   const prompt = requiredPrompt(request);
+  // A resolved Nexus account runs the same official CLI inside that account's profile.
+  const { executable, args } = wrapWithAccount({ executable: nativeExecutable, args: nativeArgs, providerId, account: request.account });
   const timeoutMs = optionalPositiveInteger(request.timeoutMs, "execution request.timeoutMs");
   const startedAt = Date.now();
   const commandArgs = [...args, prompt];
@@ -68,7 +72,7 @@ function startProcess({ executable, args, request, providerId }) {
     error.rule = denial.rule;
     throw error;
   }
-  const child = spawn(executable, commandArgs, {
+  const child = spawnProvider(executable, commandArgs, {
     cwd: request.workspacePath,
     env: safeEnvironment(request.environment),
     shell: false,
@@ -78,6 +82,7 @@ function startProcess({ executable, args, request, providerId }) {
 
   let stdout = "";
   let stderr = "";
+  let stdoutTruncated = false;
   let cancelled = false;
   let timedOut = false;
   let settled = false;
@@ -102,6 +107,7 @@ function startProcess({ executable, args, request, providerId }) {
       command: executable,
       args: Object.freeze([...commandArgs]),
       stdout,
+      stdoutTruncated,
       stderr,
       cancelled,
       timedOut,
@@ -127,21 +133,32 @@ function startProcess({ executable, args, request, providerId }) {
   };
 
   const MAX_OUTPUT = 512 * 1024;
-  const truncate = (store, text) => {
+  // The model lock of a session needs the whole event stream, from the first event to the result, and refuses a cut
+  // one. File reads alone go past the default limit in ordinary tasks.
+  const maxStdout = request.sessionStage ? 16 * 1024 * 1024 : MAX_OUTPUT;
+  const truncate = (store, text, max = MAX_OUTPUT) => {
     const next = store + text;
-    return next.length > MAX_OUTPUT ? next.slice(-MAX_OUTPUT) : next;
+    return next.length > max ? next.slice(-max) : next;
   };
 
   child.stdout.on("data", (chunk) => {
     const text = chunk.toString("utf8");
-    stdout = truncate(stdout, text);
+    if (stdout.length + text.length > maxStdout) stdoutTruncated = true;
+    stdout = truncate(stdout, text, maxStdout);
     emit(request.onEvent, "provider.output", { providerId, stream: "stdout", chunk: text });
   });
-  child.stderr.on("data", (chunk) => {
-    const text = chunk.toString("utf8");
+  // Through Nexus, stderr starts with an identity-bearing banner that must never reach the RunStore.
+  const bannerFilter = request.account ? createBannerFilter() : null;
+  const takeStderr = (text) => {
+    if (!text) return;
     stderr = truncate(stderr, text);
     emit(request.onEvent, "provider.output", { providerId, stream: "stderr", chunk: text });
+  };
+  child.stderr.on("data", (chunk) => {
+    const text = chunk.toString("utf8");
+    takeStderr(bannerFilter ? bannerFilter.push(text) : text);
   });
+  child.stderr.once("end", () => { if (bannerFilter) takeStderr(bannerFilter.flush()); });
   child.once("error", (error) => finish({ exitCode: null, signal: null, error: error.message }));
   child.once("close", (exitCode, signal) => finish({ exitCode, signal, error: undefined }));
 
@@ -201,4 +218,35 @@ function detectExecutable({ executable, args = [], providerId, timeoutMs = 5000 
   });
 }
 
-module.exports = { detectExecutable, startProcess, safeEnvironment };
+// Short catalogue, version and export requests can start a private server.
+// Use the same managed process group as the other provider calls. A partial
+// UTF-8 response is never usable as a catalogue or proof of model identity.
+function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 1024 * 1024 } = {}) {
+  return new Promise(resolve => {
+    const child = spawn(executable, args, { cwd, env: safeEnvironment(), shell: false, detached: ownProcessGroup,
+      stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const chunks = [];
+    let bytes = 0, settled = false;
+    const finish = (code, terminate = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (terminate) {
+        signalManagedProcess(child, "SIGKILL");
+        child.stdout?.destroy();
+        child.unref();
+      }
+      resolve({ ok:code === 0, code, stdout:code === 0 ? Buffer.concat(chunks).toString("utf8") : "" });
+    };
+    const timer = setTimeout(() => finish("ETIMEDOUT", true), timeoutMs);
+    child.stdout.on("data", chunk => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) finish("OUTPUT_LIMIT", true);
+      else chunks.push(chunk);
+    });
+    child.once("error", error => finish(error.code || "SPAWN_FAILED"));
+    child.once("close", code => finish(code));
+  });
+}
+
+module.exports = { detectExecutable, startProcess, safeEnvironment, runProbe };

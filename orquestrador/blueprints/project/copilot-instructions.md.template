@@ -1,0 +1,10 @@
+# Copilot Instructions
+
+Use Orquestrador Maestro as the operating contract for `{{PROJECT_NAME}}`.
+
+Follow the nearest `AGENTS.md` when present. Start with `DEV/INDEX.md` and read only the relevant sections of `DEV/CONTEXT.md`, `DEV/HANDOFF.md` or `DEV/SPECS/ACTIVE.md`.
+
+- Keep changes minimal and verify before claiming completion.
+- Prefer the smallest relevant skill or workflow.
+- Update `DEV/WORKLOG.md`, `DEV/VERIFY.md`, and `DEV/HANDOFF.md` after substantive work.
+- Do not commit or push unless the user explicitly asks.

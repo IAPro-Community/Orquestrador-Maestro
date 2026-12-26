@@ -65,8 +65,8 @@ should_sync_target() {
     return 0
   fi
   for wanted in "${ONLY_PROGRAMS[@]}"; do
-    if [ "$program" = "agents" ] && [ "$wanted" = "freebuff" ]; then
-      return 0
+    if [ "$program" = "agents" ]; then
+      case "$wanted" in freebuff|mimo|kimi|grok) return 0 ;; esac
     fi
     if [ "$wanted" = "$program" ]; then
       return 0
@@ -88,10 +88,13 @@ has_maestro_sync_core() {
   [ -f "$1/SKILL_INSTALL_POLICY.json" ] && [ -f "$1/bin/sync-managed-skill.js" ]
 }
 
+# Bundled files may supply the sync policy, never storage for a user's skills.
+USER_CORE="$HOME_PATH/.orquestrador"
 if has_maestro_sync_core "$HOME_PATH/.orquestrador"; then
   MAESTRO_ROOT="$HOME_PATH/.orquestrador"
 elif has_maestro_sync_core "$HOME_PATH/.orquestrador-maestro"; then
   MAESTRO_ROOT="$HOME_PATH/.orquestrador-maestro"
+  USER_CORE="$MAESTRO_ROOT"
 else
   # `targets add` can create .orquestrador to store state before the user
   # installs the core. In that case, use this bundled synchronizer's files.
@@ -103,7 +106,7 @@ resolve_home_relative() {
   rel="${rel//\\//}"
   if [[ "$rel" == .orquestrador/* ]]; then
     rel="${rel#\.orquestrador/}"
-    printf '%s/%s\n' "$MAESTRO_ROOT" "$rel"
+    printf '%s/%s\n' "${2:-$MAESTRO_ROOT}" "$rel"
     return 0
   fi
   printf '%s/%s\n' "$HOME_PATH" "$rel"
@@ -112,7 +115,7 @@ resolve_home_relative() {
 POLICY_PATH="$MAESTRO_ROOT/SKILL_INSTALL_POLICY.json"
 COMMUNITY_LIBRARY="$(resolve_home_relative ".orquestrador/skill-library/community-skills")"
 CODEX_LIBRARY="$(resolve_home_relative ".orquestrador/skill-library/codex-skills")"
-DISABLED_NATIVE_ROOT="$(resolve_home_relative ".orquestrador/skill-library/disabled-native")"
+DISABLED_NATIVE_ROOT="$(resolve_home_relative ".orquestrador/skill-library/disabled-native" "$USER_CORE")"
 
 # No hardcoded fallback TARGET_SPECS: when node is unavailable or policy is
 # missing, fall back to a minimal safe set (orquestrador-maestro only) instead
@@ -131,7 +134,7 @@ if [ -f "$POLICY_PATH" ] && command -v node >/dev/null 2>&1; then
           CODEX_LIBRARY="$(resolve_home_relative "$value")"
           CODEX_LIBRARY_SET=true
         else
-          DISABLED_NATIVE_ROOT="$(resolve_home_relative "$value")"
+          DISABLED_NATIVE_ROOT="$(resolve_home_relative "$value" "$USER_CORE")"
         fi
         ;;
       TARGET\|*)
@@ -171,6 +174,13 @@ if [ "${#TARGET_SPECS[@]}" -eq 0 ]; then
     "windsurf|.windsurf/skills|64|orquestrador-maestro"
     "antigravity|.antigravity-skills/skills|64|orquestrador-maestro"
   )
+fi
+
+# npm ships codex/skills once, without the installed library mirror.
+if [ ! -d "$CODEX_LIBRARY" ] &&
+   [ -f "$SCRIPT_DIR/../skill-library/PUBLIC_SKILLS_MANIFEST.json" ] &&
+   [ -f "$SCRIPT_DIR/../codex/skills/orquestrador-maestro/SKILL.md" ]; then
+  CODEX_LIBRARY="$(CDPATH= cd -- "$SCRIPT_DIR/../codex/skills" && pwd -P)"
 fi
 
 CANONICAL_SOURCES=(
@@ -225,8 +235,21 @@ else
   )
 fi
 
-# Keep the shared default skill available to every routed client.
-MUST_HAVE=("orquestrador-maestro" "${MUST_HAVE[@]}")
+is_allowed_item() {
+  local needle="$1"
+  shift
+  local item
+  for item in "$@"; do
+    [ "$needle" = "$item" ] && return 0
+  done
+  return 1
+}
+
+# A skill can be both mandatory and allowed. Schedule its canonical source
+# once per target so the generated report has one rollback entry per skill.
+if ! is_allowed_item "orquestrador-maestro" "${MUST_HAVE[@]}"; then
+  MUST_HAVE=("orquestrador-maestro" "${MUST_HAVE[@]}")
+fi
 
 get_skill_source() {
   local name="$1"
@@ -284,6 +307,7 @@ EOF
       IFS=',' read -r -a batch_allow_items <<< "$allow_csv"
       for name in "${batch_allow_items[@]}"; do
         [ -n "$name" ] || continue
+        is_allowed_item "$name" "${MUST_HAVE[@]}" && continue
         if [ "$program" = "codex" ]; then
           src="$(get_dir_source "$name" || true)"
         else
@@ -363,18 +387,15 @@ move_native_extra() {
     return 1
   fi
 
-  mv "$src" "$destination"
+  if [ -L "$src" ]; then
+    # Never move a link into quarantine: record its target and remove only the link.
+    destination="$destination.link.txt"
+    printf '%s -> %s\n' "$src" "$(readlink "$src")" > "$destination"
+    rm "$src"
+  else
+    mv "$src" "$destination"
+  fi
   printf '%s\n' "$destination"
-}
-
-is_allowed_item() {
-  local needle="$1"
-  shift
-  local item
-  for item in "$@"; do
-    [ "$needle" = "$item" ] && return 0
-  done
-  return 1
 }
 
 stamp="$(date +%Y%m%d-%H%M%S)"
@@ -422,6 +443,7 @@ EOF
     IFS=',' read -r -a allow_items <<< "$allow_csv"
     for name in "${allow_items[@]}"; do
       [ -z "$name" ] && continue
+      is_allowed_item "$name" "${MUST_HAVE[@]}" && continue
       if [ "$program" = "codex" ]; then
         src="$(get_dir_source "$name" || true)"
       else

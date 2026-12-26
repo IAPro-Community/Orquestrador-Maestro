@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { GraphValidator } = require("./graph-validator");
 const { DeterministicFallbackPlanner } = require("./deterministic-fallback-planner");
 const { createTaskGraphProposal, toCoreTaskGraph } = require("./task-graph-proposal");
+const { planningScope, planningOutput } = require("./intent-refiner");
 const { extractAssistantText } = require("../providers/provider-output");
 const { parseProviderUsage } = require("../telemetry/provider-usage");
 
@@ -200,22 +201,16 @@ class SemanticPlanner {
     for (let attempt = 1; attempt <= attemptLimit; attempt++) {
       const prompt = attempt === 1 ? basePrompt : correctivePrompt(basePrompt, lastFailureKind, lastBlockerCodes);
       let result;
+      let output;
       try {
         const handle = await provider.execute({
           prompt,
           model: this.plannerTarget.model,
-          workspacePath,
-          ...normalizedProviderOptions(providerOptions)
+          ...normalizedProviderOptions(providerOptions),
+          ...planningScope(providerId, workspacePath)
         });
         result = await handle.result;
-        // A non-zero exit, explicit timeout, or provider error cannot be
-        // promoted into a successful plan even if stdout looks like JSON.
-        if (result?.timedOut || result?.cancelled ||
-            result?.error || (Number.isInteger(result?.exitCode) && result.exitCode !== 0)) {
-          throw new Error(result.timedOut ? "provider planning timed out"
-            : result.cancelled ? "provider planning cancelled"
-              : "provider process did not complete successfully");
-        }
+        output = planningOutput(result);
       } catch (err) {
         attempts.push(buildPlanningAttempt({
           attempt, prompt, providerId, model: this.plannerTarget.model, result: result || null,
@@ -231,7 +226,7 @@ class SemanticPlanner {
       let parsed;
       let proposal;
       try {
-        parsed = this._parseOutput(result?.stdout || "");
+        parsed = this._parseOutput(output);
         proposal = createTaskGraphProposal({ ...parsed, planningMode: "local-ai" });
       } catch (error) {
         lastError = error;

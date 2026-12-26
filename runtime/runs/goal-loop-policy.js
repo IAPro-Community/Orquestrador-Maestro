@@ -104,7 +104,7 @@ function assessGoalCorrection({
   })) return blocked("RESOLUTION_NOT_VALIDATED");
   // No reliable USD telemetry exists in the current runtime. Unknown must
   // neither become 0 nor silently unlock an unattended continuation.
-  if (failedIds.length > 0 && limits.maxTotalCostUSD === 0) {
+  if (failedIds.length > 0 && !limits.bounded && limits.maxTotalCostUSD === 0) {
     return blocked("COST_BUDGET_EXHAUSTED");
   }
   // Financial telemetry gates NEW spending, not the acceptance of work
@@ -122,9 +122,12 @@ function assessGoalCorrection({
     }
     return blocked("INCOMPLETE_OR_BLOCKED_GOAL");
   }
-  if (usage.totalCostUSD === null) return blocked("COST_USAGE_UNAVAILABLE");
+  if (!limits.bounded && usage.totalCostUSD === null) return blocked("COST_USAGE_UNAVAILABLE");
   if (usage.iterations >= limits.maxIterations) return blocked("ITERATION_BUDGET_EXHAUSTED");
-  if (usage.totalCostUSD >= limits.maxTotalCostUSD) return blocked("COST_BUDGET_EXHAUSTED");
+  // Under an approved goalPolicy unknown cost is bounded by calls and time;
+  // a cost the provider does report still has to fit the USD budget.
+  if (usage.totalCostUSD !== null && usage.totalCostUSD >= limits.maxTotalCostUSD &&
+      (!limits.bounded || usage.totalCostUSD > 0)) return blocked("COST_BUDGET_EXHAUSTED");
   if (usage.elapsedMs >= limits.maxDurationMs) return blocked("DURATION_BUDGET_EXHAUSTED");
 
   if (!failureFingerprints || typeof failureFingerprints !== "object" ||
@@ -151,6 +154,13 @@ function assessGoalCorrection({
       if (affected.has(dependent)) continue;
       affected.add(dependent);
       queue.push(dependent);
+    }
+  }
+  if (limits.bounded) {
+    if (failedIds.some((id) => results.get(id)?.error?.startsWith("task run") &&
+        results.get(id).correctable !== true)) return blocked("FAILURE_NOT_CORRECTABLE");
+    if (limits.bounded.providerCalls + affected.size > limits.bounded.maxProviderCalls) {
+      return blocked("PROVIDER_CALL_BUDGET_EXHAUSTED");
     }
   }
   return Object.freeze({

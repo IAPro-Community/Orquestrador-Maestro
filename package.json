@@ -1,9 +1,10 @@
 {
   "name": "@iapro/orquestrador-maestro-cli",
-  "version": "1.3.1",
+  "version": "1.5.0",
   "description": "CLI npm para instalar, atualizar, verificar e remover o Orquestrador Maestro no usuário atual, com catálogo público deduplicado de skills versionadas.",
   "bin": {
-    "orquestrador-maestro": "bin/orquestrador-maestro.js"
+    "orquestrador-maestro": "bin/orquestrador-maestro.js",
+    "maestro-cli": "bin/maestro-cli.js"
   },
   "files": [
     "bin/",
@@ -48,7 +49,28 @@
     "skill-library/community-skills/",
     "tool-profiles/",
     "README.md",
-    "plugins/maestro-openai/"
+    "plugins/maestro-openai/",
+    "!runtime/**/__tests__/**",
+    "!benchmark-harness/tests/**",
+    "!docs/architecture/OMP_BENCHMARK.md",
+    "!docs/architecture/OMP_CLI_GO_NO_GO.md",
+    "!docs/architecture/OMP_CLI_VALIDATION_PLAN.md",
+    "!docs/architecture/OMP_REAL_HOMOLOGATION.md",
+    "!docs/architecture/OMP_MAESTRO_POC.md",
+    "!docs/architecture/OMP_PHASE0_HOMOLOGATION.md",
+    "!docs/architecture/benchmarks/**",
+    "!docs/evidence/**",
+    "!docs/product-review/**",
+    "!docs/research/**",
+    "!docs/rfcs/**",
+    "!scripts/homologate-real-*.js",
+    "!scripts/benchmark-omp-cli.js",
+    "!scripts/render-maestro-hints.js",
+    "!scripts/publish-local-release.sh",
+    "!scripts/publish-validated-npm.sh",
+    "!scripts/release.ps1",
+    "!scripts/check-release-ci.js",
+    "!scripts/check-local-release-evidence.js"
   ],
   "scripts": {
     "audit": "node scripts/audit-dependencies.js audit",
@@ -113,17 +135,10 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.8.1",
-    "node-notifier": "10.0.1",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
-    "typescript": "^5.9.3",
-    "uuid": "11.1.1"
-  },
-  "overrides": {
-    "node-notifier": {
-      "uuid": "11.1.1"
-    }
+    "@types/node": "^20.19.43",
+    "typescript": "^5.9.3"
   }
 }

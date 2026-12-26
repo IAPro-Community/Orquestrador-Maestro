@@ -9,7 +9,9 @@ The Grok CLI reads the Orquestrador through the same portable `AGENTS.md` and sk
 - Windows PowerShell: `scripts/install-grok-orquestrador.ps1`
 - Linux/macOS: `scripts/install-grok-orquestrador.sh`
 
-The installer writes `~/.grok/config.toml` and points Grok at `~/.orquestrador/skills` and `~/.agents/skills`. Verify discovery with `grok inspect`.
+The installer writes `~/.grok/config.toml` and points Grok at `~/.orquestrador/skill-library/community-skills` and `~/.agents/skills`. The standalone scripts require Node.js. They back up an existing file under `.grok/.maestro-backups` before adding the skill section. Verify discovery with `grok inspect`.
+
+If Grok already defines a skills table, or Kimi defines `extra_skill_dirs`, the installer keeps your choices. Check the two paths in your own list. The installer also leaves complex TOML with multiline strings for manual review.
 
 ## Freebuff
 

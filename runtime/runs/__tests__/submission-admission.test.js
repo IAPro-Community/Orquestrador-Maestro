@@ -34,6 +34,21 @@ function fixture() {
   };
 }
 
+test("admission accepts the final allowed correction iteration and rejects the next one", () => {
+  const { normalizeAdmission } = require("../submission-admission");
+  const sha = value => crypto.createHash("sha256").update(value).digest("hex");
+  const base = {
+    projectId: "project-sample", clientKey: "flow-request-0001", planDigest: sha("plan"),
+    artifactDigest: sha("artifact"), workspaceFingerprint: sha("workspace"),
+    approvalDigest: sha("approval"), taskCount: 1, providers: ["opencode"],
+    maxAttempts: 1, maxDurationMs: 1000, maxCostUSD: 0
+  };
+  const correction = iteration => ({ correction: { rootSubmissionId: "root-0001", parentSubmissionId: "parent-0001",
+    iteration, preserved: {}, feedbackRuns: {} } });
+  assert.equal(normalizeAdmission({ ...base, ...correction(6) }).correction.iteration, 6);
+  assert.throws(() => normalizeAdmission({ ...base, ...correction(7) }), { code: "INVALID_SUBMISSION" });
+});
+
 test("admission is atomic, replayable and immutable across fresh Store instances", async (t) => {
   const f = fixture(); t.after(f.close);
   const a = new JsonFileRunStore({ filePath: f.filePath });

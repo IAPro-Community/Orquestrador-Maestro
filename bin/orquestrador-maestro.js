@@ -129,6 +129,9 @@ Uso:
   orquestrador-maestro benchmark run [scenario] [--scenario ID] [--condition CONDITION] [opcoes]
   orquestrador-maestro benchmark validate <scenario>
   orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|suite> [opcoes]
+  orquestrador-maestro session [--project-path PATH] [--profile-file JSON]
+  orquestrador-maestro orchestrate [--discover [--json] | --review | --configure] [--conversation NOME] [--project-path PATH]
+      [--profile ID | --profile-file JSON | --preference economy|balanced|deep] ["tarefa"]
   orquestrador-maestro run [--provider ID] [--profile ID] [--policy ID] [--workspace PATH] "tarefa"
   orquestrador-maestro go [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
   orquestrador-maestro plan [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
@@ -186,6 +189,8 @@ Opcoes de install/update/uninstall:
   --list-targets              Lista os destinos conhecidos
   --non-interactive           Evita prompts interativos
   --verbose-paths             Mostra caminhos reais nos relatorios
+
+  Variavel ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE=1: update nao atualiza o pacote npm da CLI.
 
   Opcoes de targets:
   targets add <id> [--force]  Instala e habilita uma integracao
@@ -331,20 +336,38 @@ function resolveGlobalCliPath() {
   return cliPath;
 }
 
+function runsFromGlobalShim(platform = process.platform, packageRoot = path.resolve(__dirname, "..")) {
+  if (platform !== "win32") return false;
+  const result = runNpm(["root", "-g"], { encoding: "utf8" });
+  if (result.error || result.status !== 0 || !result.stdout.trim()) return false;
+  const installed = path.join(result.stdout.trim(), "@iapro", "orquestrador-maestro-cli");
+  return path.resolve(installed).toLowerCase() === packageRoot.toLowerCase();
+}
+
 function runCliUpdate(args) {
   if (process.env.ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE === "1") {
     return null;
   }
 
   const target = resolveUpdateTarget();
+  // Install the exact version just resolved, never a moving dist-tag.
+  const spec = target.version && target.version !== packageJson.version
+    ? `${packageJson.name}@${target.version}`
+    : target.spec;
+  if (runsFromGlobalShim()) {
+    // Windows locks the running .cmd shim: npm would leave the CLI without a binary.
+    console.log(`No Windows a CLI não pode substituir a si mesma. Para atualizar, execute:\n  npm install -g ${spec} && orquestrador-maestro update`);
+    console.log("Prosseguindo com a versão instalada.");
+    return null;
+  }
   if (target.promotedFrom) {
     console.log(`Release candidate disponível: ${target.promotedFrom} → ${target.channel} (${target.version}).`);
   }
-  console.log(`Atualizando a CLI npm para ${target.spec}...`);
+  console.log(`Atualizando a CLI npm para ${spec}...`);
   // Capture npm output to classify permission failures without exposing raw
   // registry/auth diagnostics. npm still writes its own local debug log.
   const result = runNpm([
-    "install", "-g", target.spec, "--force", "--prefer-online"
+    "install", "-g", spec, "--force", "--prefer-online"
   ], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const { npmPermissionHint } = require("../orquestrador/lib/install-diagnostics");
   const hint = npmPermissionHint(result);
@@ -592,7 +615,7 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
 
   const operations = [];
   const stateGroups = new Map();
-  const seenSkills = new Set();
+  const seenSkills = new Map();
   for (const operation of report.operations) {
     if (!operation || !/^[A-Za-z0-9._-]+$/u.test(operation.program || "") ||
         !/^[A-Za-z0-9._-]+$/u.test(operation.skill || "") ||
@@ -607,8 +630,16 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
       throw new Error(`Rollback recusado: raiz nativa ausente ou insegura: ${operation.targetRoot}`);
     }
     const skillKey = `${operation.targetRoot}/${operation.skill}`.toLowerCase();
-    if (seenSkills.has(skillKey)) throw new Error(`Backup incompatível: skill duplicada no relatório: ${operation.skill}`);
-    seenSkills.add(skillKey);
+    const first = seenSkills.get(skillKey);
+    if (first) {
+      // Releases up to 1.3.1 synchronised one skill twice. A second pass that changed nothing adds no work to
+      // undo; any other repetition is still refused.
+      if (operation.action === "unchanged" && operation.program === first.program &&
+          operation.installedTreeSha256 === first.installedTreeSha256 &&
+          operation.sourceTreeSha256 === first.sourceTreeSha256) continue;
+      throw new Error(`Backup incompatível: skill duplicada no relatório: ${operation.skill}`);
+    }
+    seenSkills.set(skillKey, operation);
     const destination = rollbackSafeRelativePath(homePath, `${operation.targetRoot}/${operation.skill}`);
     const skillInfo = rollbackPathInfo(destination);
     if (skillInfo && (skillInfo.isSymbolicLink() || !skillInfo.isDirectory())) {
@@ -1171,6 +1202,8 @@ function runBenchmarkCommand(args) {
 }
 
 async function dispatch(command, args) {
+  if (command === "session") return require("../cli/commands/session").handleSessionCommand(args);
+  if (command === "orchestrate") return require("../cli/commands/orchestrate").handleOrchestrateCommand(args);
   if (command === "go" || command === "plan") {
     return handleGoCommand(args, command === "plan");
   }

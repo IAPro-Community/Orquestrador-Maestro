@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A V1 estável é a versão 1.3.0 no canal npm `latest`, na release `v1.3.0`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. O canal `next` continua em `1.2.0`, e as versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
+A V1 estável é a versão 1.3.1 no canal npm `latest`, na release `v1.3.1`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. O canal `next` continua em `1.2.0`, e as versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 
@@ -145,7 +145,7 @@ Depois de instalar, aprove (ou recuse) o hook na própria ferramenta. Um `harnes
 | `%USERPROFILE%\.antigravity-skills\skills` | Raiz nativa mínima para compatibilidade adicional |
 | `%USERPROFILE%\.orquestrador\skill-library\community-skills` | Fonte comunitária distribuída; o registro público deduplica seus IDs |
 | `%USERPROFILE%\.orquestrador\skill-library\codex-skills` | Fonte OMX/Codex distribuída; o registro público deduplica seus IDs |
-| `%USERPROFILE%\.orquestrador\skill-library\disabled-native` | Quarentena de skills movidas das raízes nativas somente com `--prune` explícito (1.1.0+: `sync --apply` preserva por padrão) |
+| `%USERPROFILE%\.orquestrador\skill-library\disabled-native` | Com `--prune` explícito, as skills extras vão para a quarentena do usuário, mesmo ao usar o sincronizador do pacote antes da instalação do núcleo. `sync --apply` preserva essas skills por padrão. |
 | `%USERPROFILE%\.orquestrador\SKILLS_DISCOVERY.json` | Inventário atualizado do catálogo público instalado, deduplicado por ID |
 | `%USERPROFILE%\.ai-standards` | Standards portáteis usados pelo Antigravity |
 | `%USERPROFILE%\.opencode` | Hooks e perfil textual do OpenCode |
@@ -182,6 +182,8 @@ Linux/macOS: $HOME/.orquestrador-public-backups/YYYYMMDD-HHMMSS-PID
 ```
 
 Depois aplica a instalação como merge incremental: arquivos e skills desconhecidos (do usuário) são sempre preservados; somente arquivos antes gerenciados e ausentes no novo snapshot são removidos (tombstones via `MANAGED_FILES.json`). Para voltar atrás: `orquestrador-maestro rollback --list` e `orquestrador-maestro rollback [--to STAMP]`.
+
+Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. Backups antigos com a mensagem “skill duplicada no relatório” continuam incompatíveis. Preserve o backup original e use outro ponto de restauração válido, se disponível.
 
 A integração opt-in de harnesses mantém backups separados em `~/.maestro-harness-backups`, fora da árvore pública acima, porque o conteúdo anterior das configurações do host pode conter credenciais. O rollback desses arquivos usa `orquestrador-maestro harness rollback <claude|gemini|opencode>`.
 

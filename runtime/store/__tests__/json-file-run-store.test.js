@@ -53,6 +53,27 @@ test("JsonFileRunStore rejects malformed records and invalid on-disk state", asy
   await assert.rejects(new JsonFileRunStore({ filePath: path.join(root, "invalid.json") }).initialize(), /invalid JSON/u);
 });
 
+test("a legacy store may omit additive collections but a malformed one survives a rejected write", async t => {
+  const root = makeTempDir("maestro-store-incomplete-");
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const filePath = path.join(root, "runs.json");
+  await new JsonFileRunStore({ filePath }).initialize();
+  const state = JSON.parse(await fs.readFile(filePath, "utf8"));
+  const optional = ["evidence", "missions", "terminals", "projectSnapshots", "intentSessions", "missionBriefs", "taskGraphs", "attention"];
+  for (const name of optional) {
+    const damaged = JSON.stringify({ ...state, [name]: { id: "recoverable-record" } });
+    await fs.writeFile(filePath, damaged);
+    const reopened = new JsonFileRunStore({ filePath });
+    await assert.rejects(reopened.saveTask({ id: "new-task" }), new RegExp(name));
+    assert.equal(await fs.readFile(filePath, "utf8"), damaged);
+  }
+  for (const name of optional) delete state[name];
+  await fs.writeFile(filePath, JSON.stringify(state));
+  await new JsonFileRunStore({ filePath }).saveTask({ id: "new-task" });
+  const migrated = JSON.parse(await fs.readFile(filePath, "utf8"));
+  for (const name of optional) assert.deepEqual(migrated[name], []);
+});
+
 test("JsonFileRunStore lifecycle-event volume stays bounded (no per-chunk growth)", async () => {
   const filePath = path.join(makeTempDir("maestro-store-perf-"), "runs.json");
   const store = new JsonFileRunStore({ filePath });

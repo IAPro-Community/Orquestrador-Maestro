@@ -9,7 +9,7 @@ SaaS admin dashboard and internal panel patterns for users, plans, payments, log
 | Risco | medium |
 | Disponibilidade | Sob demanda |
 | Tags | saas, admin, dashboard |
-| Aliases | dashboard, painel admin, admin |
+| Aliases | dashboard, painel admin, painel administrativo, admin |
 
 ## Melhores casos de uso
 

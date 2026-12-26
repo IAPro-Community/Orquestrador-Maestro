@@ -69,6 +69,10 @@ function isSensitivePath(filePath) {
     || /(?:^|[-_.])(?:credentials?|secrets?|passwords?|tokens?)(?:[-_.]|$)/u.test(segment)
     || /^(?:private|certs?|certificates?)$/u.test(segment));
   if (parentSensitive) return true;
+  // These dotfiles can embed registry, HTTP, Docker and cluster credentials.
+  // A path rule is deterministic even when the file has already been staged.
+  if ([".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".pgpass"].includes(basename)) return true;
+  if (/(?:^|\/)(?:\.docker\/config\.json|\.kube\/config|\.config\/gcloud\/application_default_credentials\.json)$/u.test(normalized)) return true;
   // `.env.example` is a checked-in placeholder template, not a secret: it must
   // stay reviewable instead of fail-closing every ChangeSet that touches it.
   // Only the root-level or non-sensitive-directory template is allowed.

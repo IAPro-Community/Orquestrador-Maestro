@@ -10,7 +10,17 @@ const TASK_KEYS = new Set([
   "headCommit", "branch", "promptDigest", "acceptanceDigest", "sandbox",
   "maxAttempts", "maxDurationMs", "maxCostUSD"
 ]);
-const ROOT_KEYS = new Set(["schemaVersion", "projectId", "planDigest", "artifactDigest", "maxCostUSD", "tasks"]);
+const ROOT_KEYS = new Set(["schemaVersion", "projectId", "planDigest", "artifactDigest", "maxCostUSD", "tasks", "goalPolicy"]);
+const GOAL_LIMITS = Object.freeze({ maxCorrections: [1, 5], maxProviderCalls: [1, 100], maxDurationMs: [1000, 86_400_000] });
+function goalPolicy(input) {
+  record(input, "goalPolicy", new Set(Object.keys(GOAL_LIMITS)));
+  return Object.freeze(Object.fromEntries(Object.entries(GOAL_LIMITS).map(([key, [min, max]]) => {
+    if (!Number.isInteger(input[key]) || input[key] < min || input[key] > max) {
+      throw bad("goalPolicy." + key + " is out of range", "INVALID_EXECUTABLE_MANIFEST");
+    }
+    return [key, input[key]];
+  })));
+}
 
 function record(value, label, fields) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -112,7 +122,8 @@ function normalizeExecutableManifest(input) {
     planDigest: validateDigest(input.planDigest, "planDigest"),
     artifactDigest: validateDigest(input.artifactDigest, "artifactDigest"),
     maxCostUSD: total,
-    tasks: Object.freeze(tasks)
+    tasks: Object.freeze(tasks),
+    ...(input.goalPolicy === undefined ? {} : { goalPolicy: goalPolicy(input.goalPolicy) })
   };
   const digest = crypto.createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
   return Object.freeze({ id: "manifest-" + digest, digest, ...payload });

@@ -1,0 +1,6 @@
+# Aider loads this config from the project root.
+# Keep it compact: load the same operational contract used by the other tools.
+
+read:
+  - DEV/README.md
+  - DEV/INDEX.md

@@ -1,22 +1,40 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { OpenCodeDriver } from '../../src/drivers/opencode.js';
 import { TokenSource, TokenConfidence } from '../../src/types/tokens.js';
 
 const execFileAsync = promisify(execFile);
 
-async function binaryExists(name: string): Promise<boolean> {
-  try {
-    const { stdout } = await execFileAsync(name, ['--version'], { timeout: 3_000 });
-    return stdout.trim().length > 0;
-  } catch {
-    return false;
-  }
+const { toolMajor, jsonEvents, opencodeSessionId, checkModelLock, checkOpenCodeExport } =
+  createRequire(import.meta.url)('../../../runtime/providers/model-lock.js');
+const real = process.env.MAESTRO_REAL_PROVIDER_E2E === '1';
+const version = await execFileAsync('opencode', ['--version'], { timeout: 5_000, killSignal: 'SIGKILL' })
+  .then(result => result.stdout.trim(), () => '');
+
+function selectFreeModel(model: string, catalog: string): string {
+  assert.ok(/^opencode\/[a-zA-Z0-9][a-zA-Z0-9._-]*-free$/.test(model), 'Set MAESTRO_OPENCODE_TEST_MODEL to an explicit free OpenCode model');
+  assert.ok(catalog.split(/\r?\n/).some(line => line.trim() === model), 'Model not listed by this CLI');
+  return model;
 }
 
-const hasOpenCode = await binaryExists('opencode');
+function checkReply(output: string, expected: string): string {
+  const session = opencodeSessionId(output);
+  assert.ok(session, 'Missing unique completed OpenCode session');
+  const events = jsonEvents(output);
+  assert.ok(!events.some((e: {type: string}) => ['error', 'tool_use', 'tool_call'].includes(e.type)), 'Unexpected error or tool call');
+  const replies = events.filter((e: {type: string}) => e.type === 'text');
+  assert.ok(replies.length && replies.every((e: {sessionID: string}) => e.sessionID === session), 'No answer for this session');
+  assert.ok(replies.map((e: {part?: {text?: string}}) => e.part?.text).join('').trim() === expected, 'Wrong answer');
+  return session;
+}
 
 describe('OpenCodeDriver', () => {
   describe('constructor', () => {
@@ -37,6 +55,20 @@ describe('OpenCodeDriver', () => {
   });
 
   describe('isAvailable', () => {
+    it('reports missing executables correctly in CLI preflight', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'opencode-preflight-'));
+      try {
+        const cli = fileURLToPath(new URL('../../src/cli/index.ts', import.meta.url));
+        const result = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), cli, 'preflight', '--evidence', dir], {
+          cwd: dir, encoding: 'utf8', timeout: 30_000,
+          env: { PATH: dir, HOME: dir, TMPDIR: dir, SystemRoot: process.env.SystemRoot },
+        });
+        assert.equal(result.status, 1);
+        assert.match(result.stdout, /❌ OpenCode CLI\s+not found or --version failed/);
+        assert.match(result.stdout, /❌ Node\.js\s+not found or --version failed/);
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    });
+
     it('returns false when binary not found', async () => {
       const driver = new OpenCodeDriver({
         binaryPath: 'nonexistent-binary-xyz-123',
@@ -45,7 +77,7 @@ describe('OpenCodeDriver', () => {
       assert.equal(available, false);
     });
 
-    it('returns true when opencode is installed', { skip: hasOpenCode ? false : 'opencode not installed' }, async () => {
+    it('returns true when opencode is installed', { skip: version ? false : 'opencode not installed' }, async () => {
       const driver = new OpenCodeDriver();
       const available = await driver.isAvailable();
       assert.equal(available, true);
@@ -65,10 +97,6 @@ describe('OpenCodeDriver', () => {
     });
 
     it('parses valid JSON session file', async () => {
-      const { writeFile, mkdtemp, rm } = await import('node:fs/promises');
-      const { join } = await import('node:path');
-      const { tmpdir } = await import('node:os');
-
       const tmpDir = await mkdtemp(join(tmpdir(), 'opencode-test-'));
       const sessionFile = join(tmpDir, 'session.json');
 
@@ -94,10 +122,6 @@ describe('OpenCodeDriver', () => {
     });
 
     it('parses JSONL session file', async () => {
-      const { writeFile, mkdtemp, rm } = await import('node:fs/promises');
-      const { join } = await import('node:path');
-      const { tmpdir } = await import('node:os');
-
       const tmpDir = await mkdtemp(join(tmpdir(), 'opencode-test-'));
       const sessionFile = join(tmpDir, 'session.jsonl');
 
@@ -122,25 +146,78 @@ describe('OpenCodeDriver', () => {
   });
 
   describe('execute', () => {
-    it('executes with opencode binary', { skip: hasOpenCode && process.env.MAESTRO_REAL_PROVIDER_E2E === '1' ? false : 'real provider execution requires explicit opt-in' }, async () => {
-      const { mkdtemp, rm } = await import('node:fs/promises');
-      const { join } = await import('node:path');
-      const { tmpdir } = await import('node:os');
+    it('rejects missing, paid, unlisted or partial catalog choices before inference', () => {
+      const catalog = 'opencode/fixture-free\n';
+      for (const choice of ['', 'other/fixture-free', 'opencode/fixture', 'opencode/other-free', 'opencode/fixture-free\n']) {
+        assert.throws(() => selectFreeModel(choice, catalog));
+      }
+      assert.equal(selectFreeModel('opencode/fixture-free', catalog), 'opencode/fixture-free');
+    });
 
+    it('requires an exact answer from a completed session, not merely a zero process exit', () => {
+      const finish = JSON.stringify({ type: 'step_finish', sessionID: 'ses_test' });
+      const text = JSON.stringify({ type: 'text', sessionID: 'ses_test', part: { text: 'OK' } });
+      for (const invalid of ['', text, finish, text.replace('OK', 'wrong') + '\n' + finish,
+        text.replace('ses_test', 'ses_other') + '\n' + finish, text + '\n' + finish + '\n{"type":"error"}']) {
+        assert.throws(() => checkReply(invalid, 'OK'));
+      }
+      assert.equal(checkReply(text + '\n' + finish, 'OK'), 'ses_test');
+    });
+
+    it('uses a private server only for CLI v2 and rejects a failed version probe with stdout', async () => {
+      const workspace = await mkdtemp(join(tmpdir(), 'opencode-cli-'));
+      try {
+        const script = join(workspace, 'cli.cjs');
+        await writeFile(script, 'console.log(JSON.stringify(process.argv.slice(2))); if (process.argv.includes("--version")) process.exitCode = 1;');
+        const driver = new OpenCodeDriver({ binaryPath: process.execPath, commandPrefixArgs: [script], cliMajor: 2 });
+        assert.equal(await driver.isAvailable(), false);
+        const result = await driver.execute('prompt', { workspace, fixture: '.', model: 'fixture/model', timeoutMs: 5000 });
+        assert.deepEqual(JSON.parse(result.agentOutput), ['run', '--standalone', '--model', 'fixture/model', '--format', 'json', 'prompt']);
+      } finally { await rm(workspace, { recursive: true, force: true }); }
+    });
+
+    it('executes with a listed free OpenCode model and confirms the assistant identity', {
+      skip: real ? false : 'set MAESTRO_REAL_PROVIDER_E2E=1 and MAESTRO_OPENCODE_TEST_MODEL to opt in',
+    }, async t => {
+      const major = toolMajor(version);
+      assert.ok(major === 1 || major === 2, 'An installed OpenCode v1 or v2 CLI is required');
       const workspace = await mkdtemp(join(tmpdir(), 'opencode-exec-test-'));
       try {
-        const driver = new OpenCodeDriver();
-        const result = await driver.execute('echo hello', {
-          workspace,
-          fixture: '.',
-          timeoutMs: 30_000,
-          model: 'test-model',
+        const options = { cwd: workspace, timeout: 60_000, killSignal: 'SIGKILL' as const, maxBuffer: 1024 * 1024 };
+        await execFileAsync('git', ['init', '-q'], options);
+        const flags = major === 2 ? ['--standalone'] : [];
+        const catalog = await execFileAsync('opencode', ['models', ...flags], options);
+        const model = selectFreeModel(process.env.MAESTRO_OPENCODE_TEST_MODEL ?? '', catalog.stdout);
+        const expected = 'MAESTRO_' + randomUUID().replaceAll('-', '').slice(0, 10);
+        const driver = new OpenCodeDriver({ cliMajor: major });
+        const env: Record<string, string> = {};
+        if (major === 2) {
+          const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
+          await mkdir(join(workspace, '.opencode'));
+          await writeFile(join(workspace, '.opencode', 'opencode.json'), JSON.stringify({ permissions, policies: [{ permissions }] }));
+        } else env.OPENCODE_PERMISSION = JSON.stringify({ '*': 'deny' });
+        const result = await driver.execute('Reply with only the exact ASCII text ' + expected + '. No tools, explanations or markdown.', {
+          workspace, fixture: '.', timeoutMs: 90_000, model, env,
         });
-        assert.equal(typeof result.exitCode, 'number');
-        assert.equal(typeof result.durationMs, 'number');
-        assert.equal(typeof result.output, 'string');
-        assert.equal(typeof result.agentOutput, 'string');
-        assert.ok(result.durationMs >= 0);
+        const error = jsonEvents(result.agentOutput).find((event: {type: string}) => event.type === 'error');
+        const status = Number(error?.error?.status ?? error?.error?.data?.statusCode);
+        if (error || result.exitCode !== 0) {
+          t.diagnostic('OpenCode exit=' + result.exitCode + ' errorEvent=' + Boolean(error) +
+            (Number.isInteger(status) && status >= 100 && status < 600 ? ' HTTP=' + status : '') + ' durationMs=' + result.durationMs);
+        }
+        assert.equal(result.exitCode, 0, 'OpenCode did not complete');
+        const session = checkReply(result.agentOutput, expected);
+        assert.equal(result.tokens?.source, TokenSource.OpenCodeNative);
+        assert.equal(result.tokens?.confidence, TokenConfidence.Exact);
+        assert.ok((result.tokens?.total ?? 0) > 0);
+        let lock = checkModelLock('opencode', model, result.agentOutput);
+        if (lock.code === 'MODEL_LOCK_UNVERIFIED') {
+          const args = major === 2 ? ['session', 'export', session, '--sanitize', ...flags] : ['export', session, '--sanitize'];
+          const data = await execFileAsync('opencode', args, options);
+          lock = checkOpenCodeExport(model, session, JSON.parse(data.stdout));
+        }
+        assert.equal(lock?.verified, true, 'Provider metadata did not confirm the requested model');
+        t.diagnostic('OpenCode v' + major + ' confirmed ' + model + ' via ' + lock.source);
       } finally {
         await rm(workspace, { recursive: true, force: true });
       }
@@ -178,9 +255,7 @@ describe('benchmark usage attribution', () => {
     ]) assert.equal(driver.extractTokenUsage(text).source, TokenSource.Unavailable, text);
   });
   it('executes once without --dir or reading preexisting fixture session metrics', async () => {
-    const { mkdtemp, mkdir, writeFile, readFile, rm } = await import('node:fs/promises');
-    const { join } = await import('node:path');
-    const { tmpdir } = await import('node:os');
+    const { readFile } = await import('node:fs/promises');
     const workspace = await mkdtemp(join(tmpdir(), 'opencode-attribution-'));
     try {
       const script = join(workspace, 'fake.cjs');

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { slugFor } from './doc-routing.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteRoot = path.resolve(here, '..');
@@ -46,23 +47,6 @@ function stripMarkdown(markdown) {
     .replace(/[>*_~|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function slugFor(relativePath) {
-  const normalized = relativePath.replace(/\\/g, '/');
-  if (normalized === 'README.md') return 'overview';
-  if (normalized === 'README-technical-reference.md') return 'technical-reference';
-  // Docusaurus treats docs/README.md as the index at the docs route.
-  if (normalized === 'docs/README.md') return '';
-  const noExt = normalized.replace(/\.md$/i, '').replace(/^docs\//, '');
-  const parts = noExt.split('/');
-  const basename = parts.pop();
-  // Docusaurus removes numeric document prefixes from the generated route.
-  // Keep the search index and its links aligned with the actual doc routes.
-  const routeBasename = basename.replace(/^\d+[-_]/, '');
-  parts.push(routeBasename);
-  const route = parts.join('/');
-  return route.endsWith('/README') ? route.slice(0, -7) : route;
 }
 
 async function walkMarkdown(dir, prefix = '') {

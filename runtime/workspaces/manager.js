@@ -5,6 +5,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { isSensitivePath } = require("../git/monitor");
+
+const MAX_UNTRACKED_BYTES = 10 * 1024 * 1024;
 
 function runGit(args, cwd, { input, encoding = "utf8" } = {}) {
   return new Promise((resolve, reject) => {
@@ -59,8 +62,9 @@ class WorkspaceManager {
     return Object.freeze({ id: `${runId}-${stepId}`, path: directory, isolated: true });
   }
 
-  async createSessionWorktree({ repositoryPath, projectId, sessionId, ref = "HEAD", includeWorkingTree = true }) {
+  async createSessionWorktree({ repositoryPath, projectId, sessionId, ref = "HEAD", includeWorkingTree = true, branch }) {
     assertSafeSegment(projectId, "projectId"); assertSafeSegment(sessionId, "sessionId");
+    if (branch !== undefined) assertSafeSegment(branch, "branch");
     const repositoryRoot = path.resolve((await runGit(["rev-parse", "--show-toplevel"], repositoryPath)).trim());
     const directory = path.resolve(this.sessionRootDirectory, projectId, sessionId);
     const relative = path.relative(this.sessionRootDirectory, directory);
@@ -68,9 +72,24 @@ class WorkspaceManager {
     if (fs.existsSync(directory)) throw new Error(`workspace already exists: ${directory}`);
     fs.mkdirSync(path.dirname(directory), { recursive: true, mode: 0o700 });
     try {
-      await runGit(["worktree", "add", "--detach", directory, ref], repositoryRoot);
+      await runGit(["-c", "core.hooksPath=/dev/null", "worktree", "add", ...(branch ? ["-b", branch] : ["--detach"]), directory, ref], repositoryRoot);
       if (includeWorkingTree) await this.copyWorkingTreeState(repositoryRoot, directory);
-      return Object.freeze({ id: sessionId, path: directory, isolated: true, repositoryPath: repositoryRoot, ref });
+      // The checkout also materializes committed credentials and symlinks. Exclude
+      // those from the visible session tree before its baseline is recorded.
+      const index = (await runGit(["ls-files", "-z"], directory)).split("\0").filter(Boolean);
+      let filtered = false;
+      for (const file of index) {
+        const full = path.join(directory, file);
+        const info = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (info && (info.isSymbolicLink() || (info.isFile() && isSensitivePath(file)))) {
+          if (fs.realpathSync(path.dirname(full)) !== path.dirname(fs.realpathSync(directory) + path.sep + file)) {
+            throw new Error("session path outside workspace");
+          }
+          fs.unlinkSync(full);
+          filtered = true;
+        }
+      }
+      return Object.freeze({ id: sessionId, path: directory, filtered, isolated: true, repositoryPath: repositoryRoot, ref });
     } catch (error) {
       try { await runGit(["worktree", "remove", "--force", directory], repositoryRoot); } catch { /* Best-effort rollback. */ }
       throw error;
@@ -78,12 +97,18 @@ class WorkspaceManager {
   }
 
   async copyWorkingTreeState(repositoryRoot, worktreePath) {
-    const patch = await runGit(["diff", "--binary", "HEAD"], repositoryRoot, { encoding: null });
+    // Staged or modified credential files stay out of the copy, like untracked ones.
+    const changed = await runGit(["diff", "--name-only", "--no-renames", "-z", "HEAD"], repositoryRoot);
+    const excluded = changed.split("\0").filter(file => file && isSensitivePath(file)).map(file => `:(top,exclude,literal)${file}`);
+    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
     if (patch.length > 0) await runGit(["apply", "--binary", "--whitespace=nowarn", "-"], worktreePath, { input: patch });
     const untracked = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], repositoryRoot, { encoding: null });
     for (const relativePath of untracked.toString("utf8").split("\0").filter(Boolean)) {
       const source = path.resolve(repositoryRoot, relativePath); const target = path.resolve(worktreePath, relativePath);
       if (!source.startsWith(`${repositoryRoot}${path.sep}`) || !target.startsWith(`${worktreePath}${path.sep}`)) throw new Error("untracked path escaped workspace");
+      // Credentials never reach an agent's copy; nested repositories, links and very large files are not task input.
+      const info = fs.lstatSync(source);
+      if (isSensitivePath(relativePath) || !info.isFile() || info.size > MAX_UNTRACKED_BYTES) continue;
       fs.mkdirSync(path.dirname(target), { recursive: true }); fs.cpSync(source, target, { recursive: true, dereference: false });
     }
   }

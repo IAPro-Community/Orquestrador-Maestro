@@ -8,6 +8,8 @@ const config = {
   projectName: 'Orquestrador-Maestro',
   trailingSlash: true,
   onBrokenLinks: 'throw',
+  onDuplicateRoutes: 'throw',
+  plugins: [require('./scripts/react-html.cjs')],
   markdown: {
     hooks: {
       onBrokenMarkdownLinks: 'throw'

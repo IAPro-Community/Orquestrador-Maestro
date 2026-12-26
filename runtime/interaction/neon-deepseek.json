@@ -1,0 +1,5 @@
+{
+  "id": "neon-deepseek",
+  "planner": { "provider": "agy", "model": "gemini-4-neon-medium" },
+  "executor": { "provider": "opencode", "model": "opencode/deepseek-v4.1-flash" }
+}

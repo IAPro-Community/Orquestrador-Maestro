@@ -1,0 +1,14 @@
+#!/bin/sh
+# Instala OMP e Bun fixados em um diretório isolado. Não toca na instalação global.
+# Uso: scripts/omp-isolated-install.sh <diretório>   (padrão: ${XDG_DATA_HOME:-$HOME/.local/share}/maestro/omp)
+set -eu
+OMP_VERSION="${MAESTRO_OMP_VERSION:-19.8.2}"
+BUN_VERSION="${MAESTRO_OMP_BUN_VERSION:-1.4.5}"
+dir="${1:-${XDG_DATA_HOME:-$HOME/.local/share}/maestro/omp}"
+mkdir -p "$dir"
+cd "$dir"
+[ -f package.json ] || npm init -y >/dev/null
+npm install --ignore-scripts "@oh-my-pi/pi-coding-agent@$OMP_VERSION" "bun@$BUN_VERSION"
+(cd node_modules/bun && node install.js)
+echo "OMP $OMP_VERSION e Bun $BUN_VERSION instalados em $(pwd). Execute com:"
+echo "  PI_CODING_AGENT_DIR=$(pwd)/agent $(pwd)/node_modules/.bin/bun $(pwd)/node_modules/@oh-my-pi/pi-coding-agent/src/cli.ts"

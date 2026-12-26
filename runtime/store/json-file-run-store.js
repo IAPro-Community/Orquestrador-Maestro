@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { normalizeAdmission, validateID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
+const { normalizeAdmission, validateID, validateTaskID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
 const { RunStore } = require("./run-store");
 const { matchesDurableTask } = require("../core/task-identity");
 const { normalizeExecutableManifest, validateStoredExecutableManifest } = require("../runs/executable-manifest");
@@ -309,7 +309,7 @@ class JsonFileRunStore extends RunStore {
     validateID(submissionId, "submissionId");
     validateWorker(workerId, fence);
     validateID(runId, "runId");
-    if (taskId !== undefined) validateID(taskId, "taskId");
+    if (taskId !== undefined) validateTaskID(taskId);
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       this._requireCurrentWorker(row, workerId, fence);
@@ -337,8 +337,9 @@ class JsonFileRunStore extends RunStore {
           throw bad("task Run binding does not match the manifest task", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns = row.taskRuns || {};
-        if (row.taskRuns[taskId] !== undefined && row.taskRuns[taskId] !== runId) {
-          throw bad("task already bound to another Run", "RUN_PROVENANCE_MISMATCH");
+        if (row.taskRuns[taskId] !== undefined &&
+            (row.taskRuns[taskId] !== runId || row.preparedRunId !== runId)) {
+          throw bad("task is already dispatched or bound to another Run", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns[taskId] = runId;
         row.preparedRunId = runId;
@@ -362,8 +363,8 @@ class JsonFileRunStore extends RunStore {
       this._requireCurrentWorker(row, workerId, fence);
       // Single-task dispatch keeps the strict CLAIMED gate; multi-task DAG
       // dispatches later tasks while the submission is already DISPATCHED.
-      if (row.status !== "CLAIMED" &&
-          !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) {
+      if ((row.status !== "CLAIMED" && !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) ||
+          (row.manifestId && (taskId === undefined || row.preparedRunId !== runId))) {
         throw bad("submission was already dispatched or cancelled", "SUBMISSION_NOT_CLAIMABLE");
       }
       if (row.preparedRunId != null && row.preparedRunId !== runId && row.taskRuns === undefined) {
@@ -381,6 +382,9 @@ class JsonFileRunStore extends RunStore {
         if (row.taskRuns?.[taskId] !== runId || !matchesDurableTask(persistedRun, persistedTask, row, taskId)) {
           throw bad("dispatched Run does not match the bound manifest task", "RUN_PROVENANCE_MISMATCH");
         }
+        // Consume the binding atomically. taskRuns keeps provenance, but
+        // only a newly prepared DAG step can dispatch after this write.
+        row.preparedRunId = null;
       }
       if (row.runId === null) row.runId = runId;
       row.status = "DISPATCHED";
@@ -434,8 +438,17 @@ class JsonFileRunStore extends RunStore {
           const dependencies = task.dependsOn.map(resolve);
           const dependencyFailed = dependencies.some((value) => value !== "completed");
           const bound = bindings.get(taskId);
+          const preserved = row.correction?.preserved[taskId];
           let value;
-          if (!bound) {
+          if (preserved) {
+            // A correction reuses the validated Run of an earlier submission.
+            const run = this._state.runs.find((item) => item.id === preserved.runId);
+            const owner = this._state.runSubmissions.find((item) => item.id === preserved.submissionId);
+            if (bound || dependencyFailed || !owner || owner.manifestId !== row.manifestId ||
+                !matchesDurableTask(run, this._state.tasks.find((item) => item.id === run?.taskId), owner, taskId) ||
+                run.status !== "completed") throw invalid();
+            value = "completed";
+          } else if (!bound) {
             // Only a genuinely blocked descendant may lack a Run.
             if (!dependencyFailed) throw invalid();
             value = "blocked";
@@ -820,20 +833,12 @@ class JsonFileRunStore extends RunStore {
 
   _validateState(state) {
     if (!state || typeof state !== "object" || Array.isArray(state) || state.version !== 1) throw new Error(`RunStore data has an unsupported schema: ${this.filePath}`);
-    // `terminals` is an optional, additive collection in the v1 file format.
-    // Older runtime files stay readable and receive it on their next mutation.
-    if (!Array.isArray(state.missions)) state.missions = [];
-    if (!Array.isArray(state.terminals)) state.terminals = [];
-    if (!Array.isArray(state.evidence)) state.evidence = [];
-    if (!Array.isArray(state.projectSnapshots)) state.projectSnapshots = [];
-    if (!Array.isArray(state.intentSessions)) state.intentSessions = [];
-    if (!Array.isArray(state.missionBriefs)) state.missionBriefs = [];
-    if (!Array.isArray(state.taskGraphs)) state.taskGraphs = [];
-    if (!Array.isArray(state.attention)) state.attention = [];
-    if (state.runSubmissions === undefined) state.runSubmissions = [];
-    if (state.executableManifests === undefined) state.executableManifests = [];
-    if (state.approvalReceipts === undefined) state.approvalReceipts = [];
-    if (state.goalLoopDecisions === undefined) state.goalLoopDecisions = [];
+    // Only absent collections are legacy v1 data. Replacing a corrupt value
+    // here would discard the original on the next unrelated mutation.
+    for (const name of ["missions", "terminals", "evidence", "projectSnapshots", "intentSessions", "missionBriefs",
+      "taskGraphs", "attention", "runSubmissions", "executableManifests", "approvalReceipts", "goalLoopDecisions"]) {
+      if (state[name] === undefined) state[name] = [];
+    }
     if (!Array.isArray(state.executableManifests)) throw new Error("RunStore executable manifests are invalid");
     const manifestIds = new Set();
     for (const row of state.executableManifests) {

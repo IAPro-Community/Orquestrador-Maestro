@@ -2,10 +2,12 @@
 
 const { validateID, bad } = require("./submission-admission");
 const { superviseSubmissionOnce } = require("./submission-supervisor");
+const { withWorkerLifetime } = require("./provider-lifetime");
 const { createApplicationSubmissionPorts } = require("./application-submission-ports");
 const { createTrustedApprovalVerifier, createApprovedTaskResolver } = require("./executable-submission");
 const { assessSubmissionGoal } = require("./goal-loop-driver");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
+const { admitGoalCorrection } = require("./goal-correction");
 const GOAL_TERMINALS = new Set(["COMPLETED", "FAILED", "BLOCKED", "TIMED_OUT"]);
 
 function diagnosticCode(error, fallback) {
@@ -22,10 +24,12 @@ function diagnosticCode(error, fallback) {
  * quarantines it (`RECONCILIATION_REQUIRED`) and a human decides. The worker
  * therefore only ever claims fresh `PENDING_WORKER` entries.
  */
+
 function createSubmissionWorker({
   application, store, projectRoot, workerId,
   concurrency = 1, pollIntervalMs = 1000, leaseMs = 30000, heartbeatMs = 5000,
   pendingBatchLimit = 10, goalLoop = true, onError = null,
+  goalCorrection = process.env.MAESTRO_GOAL_LOOP === "bounded",
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 } = {}) {
   validateID(workerId, "workerId");
@@ -103,6 +107,13 @@ function createSubmissionWorker({
     }
   }
 
+  // Admission only queues the next attempt; it runs through the normal claim path.
+  async function correct(submissionId) {
+    if (!goalCorrection || stopping) return;
+    try { await admitGoalCorrection({ store, projectRoot, submissionId }); }
+    catch (error) { reportOperationalError("goal-correction", error, submissionId); }
+  }
+
   // Recovery only reads terminal manifests and persists missing decisions.
   // It never claims a submission or dispatches a provider.
   async function recoverGoals() {
@@ -110,6 +121,13 @@ function createSubmissionWorker({
     const rows = await store.listRunSubmissions({});
     const decisions = await store.listGoalLoopDecisions({});
     const existing = new Set(decisions.map((row) => row.submissionId));
+    // A crash between decision and admission must not lose the correction.
+    const corrected = new Set(rows.map((row) => row.correction?.parentSubmissionId).filter(Boolean));
+    for (const decision of decisions) {
+      if (decision.decision === "CORRECTIVE_REVIEW" && !corrected.has(decision.submissionId)) {
+        await correct(decision.submissionId);
+      }
+    }
     const missing = rows.filter((row) => row.manifestId &&
       GOAL_TERMINALS.has(row.status) && !existing.has(row.id));
     if (!missing.length) return;
@@ -118,7 +136,10 @@ function createSubmissionWorker({
     goalCursor = offset + batch.length;
     for (const row of batch) {
       if (stopping) break;
-      try { await assessSubmissionGoal({ store, submissionId: row.id }); }
+      try {
+        await assessSubmissionGoal({ store, submissionId: row.id });
+        await correct(row.id);
+      }
       catch (error) { reportOperationalError("goal-recovery", error, row.id); }
     }
   }
@@ -140,7 +161,7 @@ function createSubmissionWorker({
         store, submissionId: row.id, workerId,
         verifyApproval: ports.verifyApproval,
         prepareRun: ports.prepareRun,
-        dispatchRun: ports.dispatchRun,
+        dispatchRun: args => withWorkerLifetime(() => ports.dispatchRun(args)),
         releasePreparedRun: ports.releasePreparedRun,
         onClaim: () => { claimed++; },
         leaseMs, heartbeatMs
@@ -172,6 +193,7 @@ function createSubmissionWorker({
           GOAL_TERMINALS.has(outcome.submissionStatus)) {
         try {
           const assessment = await assessSubmissionGoal({ store, submissionId: outcome.submissionId });
+          await correct(outcome.submissionId);
           outcome.goalLoop = {
             decision: assessment.decision.decision,
             reason: assessment.decision.reason || null,

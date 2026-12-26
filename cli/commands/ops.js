@@ -151,7 +151,8 @@ function readTelemetryConfig() {
 function writeTelemetryConfig(config) {
   const configPath = getTelemetryConfigPath();
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(configPath, 0o600);
 }
 
 function telemetryDisabledByEnv() {
@@ -193,7 +194,8 @@ function sanitizeFlags(args) {
   const flags = [];
   for (const arg of normalized) {
     if (arg.startsWith("--")) {
-      flags.push(arg);
+      // Flag names only: --x=VALUE may carry a secret.
+      flags.push(arg.split("=", 1)[0]);
     }
   }
   return Array.from(new Set(flags)).sort();
@@ -584,7 +586,7 @@ function handleRouteCommand(args) {
   if (!description) throw new Error('Informe a intenção: orquestrador-maestro route explain "tarefa"');
 
   const { SkillRouterV3 } = require(path.join(rootDir, "runtime", "planner", "skill-router-v3"));
-  const installedRoot = resolveMaestroRoot({ home: process.env.HOME || process.env.USERPROFILE || os.homedir() });
+  const installedRoot = resolveMaestroRoot();
   const bundledRoot = path.join(rootDir, "orquestrador");
   const maestroRoot = hasV3SkillManifest(installedRoot) ? installedRoot : bundledRoot;
   const router = new SkillRouterV3({ maestroRoot });

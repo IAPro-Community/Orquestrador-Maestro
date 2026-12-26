@@ -28,6 +28,9 @@ entender → recuperar contexto → selecionar capacidades → planejar
 → executar → verificar → validar o outcome → registrar evidência → continuar depois
 ```
 
+**Frases que valem para qualquer divulgação.** “Você escolhe a IA. O Maestro organiza o trabalho.” e, para o
+`maestro-cli`: “Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova.” Sem promessa de economia de tokens, velocidade ou autonomia sem benchmark válido.
+
 **Princípios.** Local-first; privacidade por construção (sanitização e
 efemeridade); evidência antes de claim; menor contexto suficiente; zero
 dependência obrigatória nova; compatibilidade Node 20+ / Windows / Linux / macOS.
@@ -41,8 +44,7 @@ ORQUESTRADOR MAESTRO
 ├── Maestro Runtime — missions, tasks, task graph, planning, providers,
 │   Resolution Engine, runs, workspaces, worktrees, verification,
 │   artifacts, telemetry, evidence
-└── Maestro Cockpit — projects, missions, task graph, agents, terminals,
-    skills, attention, notifications, inspection
+└── Superfícies — CLI `orquestrador-maestro` e, experimental, `maestro-cli`
 ```
 
 - **Protocol** é o contrato (instalação, regras, memória, skills). Funciona sem
@@ -90,7 +92,7 @@ runs e evidência. Dependem do provider: execução, sessão, permissões e stre
 ## 5. Capabilities comprovadas
 
 Ver `CAPABILITY_MATRIX.json` (`status: stable`, `publicClaimAllowed: true`):
-protocolo, contexto progressivo, DEV, memória episódica, roteamento de 75 skills públicas (52 canônicas),
+protocolo, contexto progressivo, DEV, memória episódica, roteamento de 82 skills públicas,
 governança, 4 providers, runs/artefatos, verificação, worktrees, observação
 Git, observabilidade de uso, telemetria opt-in, benchmark com evidence gate,
 Maestro Resolution Engine, Validated Outcome, Proof Bundle, provider handoff
@@ -98,6 +100,10 @@ e Bridge v1 por stdio.
 
 ### Em avaliação (experimental, sem claim público)
 
+- **`maestro-cli` (somente Linux):** Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova. Usa o OMP como tela opcional, com planejador,
+  implementador e revisor configuráveis. Para tarefas pequenas com `@arquivo` pula o planejador; nas demais custa
+  mais que o harness sozinho ([medições](../architecture/OMP_BENCHMARK.md)). Windows e macOS não foram validados.
+  Guia: [`docs/maestro-cli/`](../maestro-cli/README.md).
 - **Admissão durável de Runs:** `runs.submit` persiste manifesto imutável,
   recibo autoverificável e ACK `PENDING_WORKER`; um worker Maestro-owned executa
   o DAG em ordem topológica, com fencing e um Run por tarefa.

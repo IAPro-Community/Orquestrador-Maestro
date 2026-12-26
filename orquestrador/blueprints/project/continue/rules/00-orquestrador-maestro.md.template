@@ -1,0 +1,8 @@
+---
+name: Orquestrador Maestro
+---
+
+- Follow the nearest `AGENTS.md` when present and reuse any loaded Maestro instructions.
+- Start with `DEV/INDEX.md` and load only the context needed for the task.
+- Keep prompts and rules compact, prefer the smallest useful change, and verify before finalizing.
+- Never leak private paths, credentials, caches, logs, or local-only notes.

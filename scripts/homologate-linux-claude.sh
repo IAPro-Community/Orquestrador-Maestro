@@ -63,7 +63,10 @@ record() {
 
 run_cli() {
   # Runs the CLI with an isolated PATH that never contains pwsh/powershell.
-  PATH="$SANDBOX_BIN" "$NODE_BIN" "$CLI" "$@"
+  # Keep all three home selectors aligned: this remains isolated even when
+  # the caller has a custom CODEX_HOME exported in their real environment.
+  PATH="$SANDBOX_BIN" HOME="$TEMP_HOME" CODEX_HOME="$TEMP_HOME/.codex" \
+    "$NODE_BIN" "$CLI" "$@"
 }
 
 build_sandbox_bin() {

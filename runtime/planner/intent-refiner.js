@@ -3,25 +3,54 @@
 const { parseRefinementProposal } = require("./proposal-parser");
 const { validateProposal, applyProposal } = require("./proposal-validator");
 
+const { jsonEvents, codexFailed } = require("../providers/model-lock");
+const { finalResponse, resultReason } = require("../interaction/task-session");
+
+// All classic interview and planning requests are read-only. Only these
+// adapters implement the session plan policy. Do not change execution calls.
+function planningScope(providerId, workspacePath) {
+  return ["claude", "codex", "agy"].includes(providerId)
+    ? { workspacePath, sessionStage: "plan" }
+    : { workspacePath };
+}
+
+async function providerInstalled(provider) {
+  try {
+    const status = await provider?.detect?.();
+    return status === true || status?.installed === true;
+  } catch {
+    return false;
+  }
+}
+
+function planningOutput(result) {
+  const stdout = result?.stdout || "";
+  // CLI exit zero alone is insufficient. A provider can emit a terminal
+  // failure after a partial answer. Never include raw account diagnostics.
+  const events = jsonEvents(stdout);
+  const failed = codexFailed(events) || events.some(event =>
+    event.event === "error" || (event.error && event.type !== "error") || (event.type === "result" && (event.is_error || event.subtype?.startsWith?.("error"))) ||
+    (event.event === "result" && event.result?.status && event.result.status !== "SUCCESS"));
+  if (!result || failed || result.error || result.timedOut || result.cancelled || result.signal ||
+      (result.exitCode != null && result.exitCode !== 0)) {
+    const code = resultReason({ execution: result, stageBlock: "PROVIDER_REPORTED_ERROR" });
+    throw Object.assign(new Error(code + " · A chamada ao provedor falhou durante o planejamento."), { code });
+  }
+  // Prefer the final message over deltas, intermediate notes and tool output.
+  return finalResponse(stdout) ?? stdout;
+}
+
 class IntentRefiner {
-  constructor({ aiProvider, application, taskRelevantContext }) {
+  constructor({ aiProvider, application, taskRelevantContext, workspacePath = process.cwd() }) {
     this.providerId = aiProvider;
     this.app = application;
     this.context = taskRelevantContext;
+    this.workspacePath = workspacePath;
   }
 
   async refine(intentSpec, clarification = null) {
     const provider = this.app.providers.get(this.providerId);
-    if (!provider) {
-      return intentSpec; // fallback to unchanged if no provider
-    }
-
-    try {
-      const isInstalled = await provider.detect();
-      if (!isInstalled.installed) return intentSpec;
-    } catch (e) {
-      return intentSpec;
-    }
+    if (!await providerInstalled(provider)) return intentSpec;
 
     const specState = {
       objective: intentSpec.objective || intentSpec.intent,
@@ -72,21 +101,14 @@ Schema:
     let validProposal = null;
 
     for (let attempt = 1; attempt <= 3; attempt++) {
-      let result;
+      const handle = await provider.execute({
+        prompt: systemPrompt,
+        model: "default",
+        ...planningScope(this.providerId, this.workspacePath)
+      });
+      const output = planningOutput(await handle.result);
       try {
-        const handle = await provider.execute({
-          prompt: systemPrompt,
-          model: "default",
-          workspacePath: process.cwd()
-        });
-        result = await handle.result;
-      } catch (e) {
-        throw e; // Provider failure is atomic, bubbles up immediately
-      }
-
-      let parsed;
-      try {
-        parsed = parseRefinementProposal(result.stdout || "");
+        const parsed = parseRefinementProposal(output);
         validProposal = validateProposal(parsed, intentSpec, this.context);
         break; // Success!
       } catch (e) {
@@ -106,5 +128,5 @@ Schema:
 }
 
 module.exports = {
-  IntentRefiner
+  IntentRefiner, planningScope, providerInstalled, planningOutput
 };

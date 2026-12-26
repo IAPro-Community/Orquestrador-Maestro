@@ -1,0 +1,96 @@
+"use strict";
+// Moves a finished session's change from its isolated worktree into the user's checkout, only on request, and can
+// take the last one back. Never commits, never stages, never overwrites an edit the user made meanwhile.
+const fs = require("node:fs");
+const path = require("node:path");
+const { sessionFile, stageRecord } = require("./session-files");
+const { execFileSync } = require("node:child_process");
+const { blocked } = require("./task-session");
+const { projectRef } = require("./session-base");
+
+const git = (cwd, args, input, encoding = "utf8") => execFileSync("git", args, { cwd, input, encoding, stdio: ["pipe", "pipe", "pipe"], timeout: 15000, maxBuffer: 16 * 1024 * 1024 });
+const range = origin => origin ? [origin, "HEAD"] : ["HEAD"];
+
+// Per-file +/- for the decision screen; binary files report null counts. With an origin the result is the committed
+// session (new files included); without one it is the worktree's uncommitted edits.
+function summarizeChange(workspacePath, { origin } = {}) {
+  const files = git(workspacePath, ["diff", "--no-renames", "--numstat", "-z", ...range(origin)]).split("\0").filter(Boolean).map(line => {
+    const [added, removed, ...name] = line.split("\t");
+    return Object.freeze({ path: name.join("\t"), added: added === "-" ? null : Number(added), removed: removed === "-" ? null : Number(removed) });
+  });
+  return Object.freeze(files);
+}
+// Bytes, not text: files that are not UTF-8 must arrive unchanged. Explicit prefixes override diff.noprefix and friends.
+const readPatch = (workspacePath, { origin } = {}) => git(workspacePath, ["diff", "--no-renames", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv",
+  "--src-prefix=a/", "--dst-prefix=b/", ...range(origin)], undefined, "buffer");
+
+// "Is the file exactly what the task started from?" — not "is it committed?": an earlier result that was applied and
+// never committed is part of the starting point, so the next task on the same file still applies.
+function changedSinceStart(workspacePath, projectPath, origin, file) {
+  let before = null;
+  try { before = git(workspacePath, ["rev-parse", "--verify", "-q", (origin || "HEAD") + ":" + file]).trim(); } catch { /* new file */ }
+  const root = fs.realpathSync(projectPath);
+  const full = path.resolve(root, file);
+  if (!full.startsWith(root + path.sep)) return true;
+  let current = full;
+  while (current !== root) {
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+    current = path.dirname(current);
+  }
+  const exists = fs.existsSync(full);
+  if (before === null) return exists;
+  return !exists || git(projectPath, ["hash-object", "--", file]).trim() !== before;
+}
+
+const undoFile = projectPath => sessionFile(projectPath, "last-apply.json");
+
+function applyChange({ workspacePath, projectPath, origin, conversationKey, expectedPatch, expectedRef }) {
+  if (expectedRef && projectRef(projectPath) !== expectedRef) throw blocked("APPLY_STALE");
+  const files = summarizeChange(workspacePath, { origin });
+  if (!files.length) throw blocked("APPLY_NOTHING", "A sessão não alterou nenhum arquivo.");
+  if (files.some(file => changedSinceStart(workspacePath, projectPath, origin, file.path))) {
+    throw blocked("APPLY_LOCAL_CHANGES", "Você alterou os mesmos arquivos depois que a tarefa começou.");
+  }
+  const patch = readPatch(workspacePath, { origin });
+  if (expectedPatch && !patch.equals(expectedPatch)) throw blocked("APPLY_STALE");
+  try { git(projectPath, ["apply", "--check", "--whitespace=nowarn", "-"], patch); }
+  catch { throw blocked("APPLY_CONFLICT", "O projeto mudou desde o início da tarefa e a alteração não se encaixa mais."); }
+  // The record is written before the change and takes its place only after it. If it cannot be written, the older
+  // record is removed: better no undo than one that reverts a different change.
+  const record = undoFile(projectPath);
+  let next;
+  try {
+    next = stageRecord(record, { conversationKey: conversationKey || "legacy", ref: projectRef(projectPath), appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") });
+  } catch { /* only undo becomes unavailable */ }
+  try { git(projectPath, ["apply", "--whitespace=nowarn", "-"], patch); }
+  catch (error) { if (next) fs.rmSync(next, { force: true }); throw error; }
+  try { if (next) fs.renameSync(next, record); else fs.rmSync(record, { force: true }); }
+  catch { fs.rmSync(record, { force: true }); }
+  return Object.freeze({ files });
+}
+
+// Reverts the last applied result. Later edits elsewhere in the same files survive; overlapping ones block the undo.
+function undoLastApply(projectPath, conversationKey) {
+  let last;
+  try { last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8")); } catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
+  if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw blocked("UNDO_CONFLICT", "A última aplicação é de outra conversa.");
+  if (last.ref && last.ref !== projectRef(projectPath)) throw blocked("UNDO_CONFLICT", "A branch ou o commit mudou desde a aplicação.");
+  const patch = Buffer.from(last.patch, last.encoding === "base64" ? "base64" : "utf8");
+  try { git(projectPath, ["apply", "-R", "--check", "--whitespace=nowarn", "-"], patch); }
+  catch { throw blocked("UNDO_CONFLICT", "Os arquivos mudaram depois da aplicação."); }
+  git(projectPath, ["apply", "-R", "--whitespace=nowarn", "-"], patch);
+  fs.rmSync(undoFile(projectPath), { force: true });
+  return Object.freeze({ files: Object.freeze([...last.files]), conversationKey: last.conversationKey });
+}
+
+// Files of the change that "undo" would take back.
+function lastApplied(projectPath, conversationKey) {
+  try {
+    const last = JSON.parse(fs.readFileSync(undoFile(projectPath), "utf8"));
+    if (conversationKey && conversationKey !== last.conversationKey && last.conversationKey !== "legacy") throw Error();
+    return last.files;
+  }
+  catch { throw blocked("UNDO_NOTHING", "Não há alteração do Maestro para desfazer."); }
+}
+
+module.exports = { summarizeChange, readPatch, applyChange, undoLastApply, lastApplied };

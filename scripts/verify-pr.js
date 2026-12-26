@@ -79,7 +79,8 @@ if (packResult.status !== 0) {
     const report = JSON.parse(packResult.stdout.toString());
     assert(Array.isArray(report) && report.length === 1 && Array.isArray(report[0].files), "Invalid npm pack report");
     const forbidden = report[0].files.map(file => file.path).filter(p =>
-      /(?:^|\/)(?:DEV|\.omx|\.local|node_modules|\.evidence)(?:\/|$)/i.test(p) || /\.tgz$/i.test(p));
+      /(?:^|\/)(?:DEV|\.omx|\.local|node_modules|\.evidence)(?:\/|$)/i.test(p) ||
+      /^docs\/(?:product-review|evidence)\//i.test(p) || /\.tgz$/i.test(p));
     assert(forbidden.length === 0, "Forbidden package entries: " + forbidden.join(", "));
     console.log("  ✓ npm pack --dry-run passed");
   });

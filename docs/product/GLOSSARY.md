@@ -18,7 +18,7 @@
 - **Interaction Profile**: como a IA apresenta escolhas (`default/focus`).
 - **Execution Profile**: quantas skills e quanto rigor (`fast/standard/…`).
 - **Runtime**: executor local opcional (providers, runs, verificação).
-- **Cockpit**: superfície de acompanhamento (TUI + VS Code), não o produto.
+- **Cockpit**: superfície de acompanhamento (TUI + VS Code) que não faz parte da V1.
 - **Bridge**: API JSON-RPC v1 sobre stdio + eventos v2 para clientes.
 - **Compatible**: entende/recebe o contrato Maestro (NÃO implica execução).
 - **Integrated**: possui integração mantida (config/skills/hooks/adapters/bridge).

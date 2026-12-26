@@ -1,0 +1,4 @@
+{ "version": 2, "id": "sonnet-haiku",
+  "planner":  { "provider": "claude", "model": "claude-sonnet-5-5" },
+  "executor": { "provider": "claude", "model": "claude-haiku-5-5" },
+  "limits": { "planMaxTurns": 8, "implementMaxTurns": 16, "timeoutMs": 600000 } }

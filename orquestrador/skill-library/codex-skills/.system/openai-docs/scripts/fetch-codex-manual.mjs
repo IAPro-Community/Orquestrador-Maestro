@@ -17,7 +17,8 @@ import { pathToFileURL } from "node:url";
 import { inspect, promisify } from "node:util";
 
 const DEFAULT_MANUAL_URL = "https://developers.openai.com/codex/codex-manual.md";
-const DEFAULT_CACHE_DIR_NAME = "openai-docs-cache";
+// Per user: a shared temp path would let another account plant the manual.
+const DEFAULT_CACHE_DIR_NAME = `openai-docs-cache-${process.getuid?.() ?? "user"}`;
 const CACHE_FILE_NAME = "codex-manual.md";
 const OUTLINE_FILE_NAME = "codex-manual.outline.md";
 const HASH_HEADER = "x-content-sha256";
@@ -244,6 +245,7 @@ const usableCacheDir = async (cacheDir) => {
   try {
     const info = await stat(resolved);
     if (!info.isDirectory()) return null;
+    if (process.getuid && info.uid !== process.getuid()) return null;
   } catch (error) {
     if (error?.code !== "ENOENT") return null;
   }
@@ -392,14 +394,14 @@ const readCachedManual = async (cacheDir, expectedSha256) => {
 };
 
 const writeCachedManual = async (cacheDir, manual) => {
-  await mkdir(cacheDir, { recursive: true });
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tmpPath = tempFilePath(cacheDir, `.${CACHE_FILE_NAME}.tmp`);
   await writeFile(tmpPath, manual, "utf8");
   await rename(tmpPath, cacheFilePath(cacheDir));
 };
 
 const writeOutline = async (cacheDir, outlineText) => {
-  await mkdir(cacheDir, { recursive: true });
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const tmpPath = tempFilePath(cacheDir, `.${OUTLINE_FILE_NAME}.tmp`);
   await writeFile(tmpPath, outlineText, "utf8");
   await rename(tmpPath, outlineFilePath(cacheDir));
@@ -416,7 +418,7 @@ const fetchCodexManual = async ({
       "Manual cache directory is unavailable; pass --cache-dir to override or use OpenAI Docs MCP fallback."
     );
   }
-  await mkdir(resolvedCacheDir, { recursive: true });
+  await mkdir(resolvedCacheDir, { recursive: true, mode: 0o700 });
 
   const headResponse = await requestManual(manualUrl, {
     cacheDir: resolvedCacheDir,

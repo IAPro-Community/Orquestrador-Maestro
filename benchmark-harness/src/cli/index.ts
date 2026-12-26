@@ -599,28 +599,16 @@ async function handlePreflight(args: string[]): Promise<CLIResult> {
   type PreflightCheck = { name: string; ok: boolean; detail: string };
   const checks: PreflightCheck[] = [];
 
-  // Docker
-  try {
-    const { stdout } = await runCmd('docker', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'Docker', ok: stdout.includes('Docker version'), detail: stdout.trim() || 'not available' });
-  } catch {
-    checks.push({ name: 'Docker', ok: false, detail: 'not found' });
-  }
-
-  // Node.js
-  try {
-    const { stdout } = await runCmd('node', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'Node.js', ok: true, detail: stdout.trim() });
-  } catch {
-    checks.push({ name: 'Node.js', ok: false, detail: 'not found' });
-  }
-
-  // OpenCode CLI
-  try {
-    const { stdout, exitCode } = await runCmd('opencode', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'OpenCode CLI', ok: exitCode === 0, detail: stdout.trim() || 'available' });
-  } catch {
-    checks.push({ name: 'OpenCode CLI', ok: false, detail: 'not found' });
+  // runCmd resolves a missing executable with exitCode 1 and empty stdout.
+  for (const [name, command, pattern] of [
+    ['Docker', 'docker', /^Docker version /i],
+    ['Node.js', 'node', /^v\d+\.\d+\.\d+/],
+    ['OpenCode CLI', 'opencode', /^(?:opencode\s+)?v?\d+\.\d+\.\d+/i],
+  ] as const) {
+    const { stdout, exitCode } = await runCmd(command, ['--version'], { timeout: 5_000 });
+    const version = stdout.trim();
+    const ok = exitCode === 0 && pattern.test(version);
+    checks.push({ name, ok, detail: ok ? version : 'not found or --version failed' });
   }
 
   // API key: accept the generic harness key and the provider keys used by CI.

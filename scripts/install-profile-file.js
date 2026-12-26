@@ -13,7 +13,7 @@
 // Before any write in install/merge mode the existing file is copied into the
 // install backup directory, so an upgrade can always be rolled back.
 //
-// Usage: install-profile-file.js install|backup <source> <destination> <backup-dir>
+// Usage: install-profile-file.js install|backup <source> <destination> <backup-dir> [TOML home]
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -89,7 +89,7 @@ function ensureSafeBackupDir(backupDir) {
 }
 
 function main(argv) {
-  const [mode, source, destination, backupDir] = argv;
+  const [mode, source, destination, backupDir, tomlHome] = argv;
   if (!["install", "backup"].includes(mode) || !source || !destination) {
     throw new Error("Usage: install-profile-file.js install|backup <source> <destination> <backup-dir>");
   }
@@ -106,9 +106,31 @@ function main(argv) {
     return;
   }
 
-  const template = fs.readFileSync(source, "utf8");
+  let template = fs.readFileSync(source, "utf8");
+  if (tomlHome && path.basename(destination) === "config.toml") {
+    const home = JSON.stringify(path.resolve(tomlHome).split(path.sep).join("/")).slice(1, -1);
+    template = template.replaceAll("{{USER_HOME}}", () => home);
+  }
   if (!stats) {
     atomicWriteFile(destination, template);
+    return;
+  }
+
+  // Only add a missing complete section. Never rewrite a user's TOML table,
+  // comments, strings or arrays. Complex or already configured files stay put.
+  if (path.basename(destination) === "config.toml") {
+    const before = fs.readFileSync(destination, "utf8");
+    const kimi = /^extra_skill_dirs\s*=/m.test(template);
+    const grok = /^\[skills\]$/m.test(template);
+    if ((!kimi && !grok) || /"""|'''|^\uFEFF/.test(before) || (kimi ? /extra_skill_dirs/ : /\bskills\b/).test(before)) {
+      if (!before.includes(template.trim())) warn("Existing config.toml preserved. Check the skill paths in your configuration.");
+      return;
+    }
+    if (backupDir) {
+      ensureSafeBackupDir(backupDir);
+      fs.copyFileSync(destination, path.join(backupDir, path.basename(destination)));
+    }
+    atomicWriteFile(destination, kimi ? template.trimEnd() + "\n" + before : before + "\n" + template);
     return;
   }
 
@@ -136,7 +158,12 @@ function main(argv) {
     ensureSafeBackupDir(backupDir);
     fs.copyFileSync(destination, path.join(backupDir, path.basename(destination)));
   }
-  const merged = mergeDeep(existing, overlay);
+  // Editor preferences and workspace trust belong to the user. An existing
+  // Antigravity installation receives only the missing Maestro keys.
+  const editorSettings = path.basename(destination) === "settings.json" && overlay["orquestradorMaestro.enabled"] === true;
+  const merged = editorSettings
+    ? { ...Object.fromEntries(Object.entries(overlay).filter(([key]) => key.startsWith("orquestradorMaestro."))), ...existing }
+    : overlay.name === "antigravity-maestro-integration" ? mergeDeep(overlay, existing) : mergeDeep(existing, overlay);
   // Migrate only known Maestro paths, not arbitrary user instructions.
   if (path.basename(destination) === "opencode.json" &&
       overlay.$schema === "https://opencode.ai/config.json" &&
