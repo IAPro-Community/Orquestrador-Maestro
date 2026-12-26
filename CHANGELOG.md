@@ -2,7 +2,7 @@
 
 ## 1.5.0 (não publicado)
 
-> Release minor proposta: adiciona o Maestro CLI e a orquestração por conversa sem substituir nem alterar os comandos existentes. O candidato continua sujeito aos gates de release; esta mudança não publica o pacote.
+> Release minor proposta: adiciona o Maestro CLI e a orquestração por conversa. Os comandos existentes continuam disponíveis; o que muda neles está em "O que muda nos comandos existentes". O candidato continua sujeito aos gates de release; esta mudança não publica o pacote.
 
 ### Maestro CLI (OMP como host opcional)
 
@@ -66,6 +66,12 @@
   - Esc durante a consulta de contas encerra a tarefa na hora;
   - links versionados que apontam para arquivos versionados do próprio projeto continuam na cópia da tarefa;
   - no Windows, programas instalados pelo npm (`.cmd`) são iniciados sem shell; ainda não validado em uma máquina Windows real.
+- Correções da segunda revisão:
+  - no `chat`, os testes do projeto também não veem mais as pastas de credenciais, como `.ssh`;
+  - ajustar um resultado pendente de alto risco volta a acionar o revisor quando o projeto exige revisão independente;
+  - continuam protegidos os testes citados pelo `package.json` com espaço no caminho, e passam a ser protegidos os verificadores executados por `lint` e `build`;
+  - Goal Loop: as verificações e o revisor também respeitam o tempo aprovado, e o revisor só roda se ainda houver chamada disponível;
+  - desfazer no modo automático registra "desfeito" no histórico da conversa.
 - Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
 
 ### O que muda nos comandos existentes
@@ -78,7 +84,7 @@
 - No Antigravity, um `settings.json` da 1.3.1 nunca editado deixa de manter a confiança do workspace desligada; arquivos editados não mudam.
 - As notificações usam as ferramentas do sistema e não aparecem em CI ou SSH.
 - O OpenCode 2 roda com `--standalone`.
-- Ao planejar `go` e `orchestrate`, o OpenCode só pode ler o projeto; uma versão não reconhecida é recusada.
+- Ao planejar `go`, o OpenCode só pode ler o projeto; uma versão não reconhecida é recusada. O novo comando `orchestrate` não aceita o OpenCode como planejador.
 - `uninstall` mantém skills editadas, personalizadas ou que o Maestro não instalou. Antes, eram movidas para o backup.
 - `install` acrescenta os caminhos de skills ao Grok e ao Kimi mesmo quando o arquivo só cita `skills` em um comentário.
 - Atualizar a partir de `~/.orquestrador-maestro` mantém as integrações ativadas.

@@ -42,3 +42,42 @@ test("a script named by an approved check is watched when its path has spaces or
     assert.notEqual(checkInputsDigest(root,[{command}]),before,command);
   }
 });
+
+test("checks run by npm scripts are watched, including quoted paths and lint or build; product files are not", t => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"maestro-npm-checks-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync("git",args,{cwd:root,stdio:"pipe"});
+  git("init","-q"); git("config","user.name","Fixture"); git("config","user.email","fixture@example.invalid");
+  git("commit","--allow-empty","-qm","initial");
+  const watched=(scripts,file)=>{
+    const full=path.join(root,file);
+    fs.mkdirSync(path.dirname(full),{recursive:true});
+    fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts}));
+    fs.writeFileSync(full,"process.exit(1)");
+    const before=verifierConfigSnapshot(root);
+    fs.writeFileSync(full,"process.exit(0)");
+    const after=verifierConfigSnapshot(root);
+    assert.equal(before.unsafe||after.unsafe,false,JSON.stringify(scripts));
+    return before.digest!==after.digest;
+  };
+  for (const [scripts,file] of [
+    [{test:'node "quality rules/check.js"'},"quality rules/check.js"],
+    [{test:"cd . && node 'quality rules/runtests.js'"},"quality rules/runtests.js"],
+    [{test:"node --require='quality rules/verify.js' app.js"},"quality rules/verify.js"],
+    [{test:"sh -c 'node quality/check.js'"},"quality/check.js"],
+    [{lint:"node quality/verify.js"},"quality/verify.js"],
+    [{lint:"eslint . && FORCE=1 node --no-warnings quality/lint.js"},"quality/lint.js"],
+    [{prebuild:'node "quality rules/check.js"',build:"tsc"},"quality rules/check.js"],
+    [{build:"tsc; ./quality/check.sh"},"quality/check.sh"]
+  ]) assert.equal(watched(scripts,file),true,JSON.stringify(scripts));
+  for (const [scripts,file] of [
+    [{test:"node src/index.js"},"src/index.js"],
+    [{build:"esbuild src/healthcheck.js"},"src/healthcheck.js"],
+    [{lint:"eslint src/healthcheck.js"},"src/healthcheck.js"],
+    [{build:"node build.js"},"build.js"],
+    [{start:"node src/healthcheck.js"},"src/healthcheck.js"]
+  ]) assert.equal(watched(scripts,file),false,JSON.stringify(scripts));
+  const started=Date.now();
+  watched({lint:"'"+'"\\'.repeat(200000),build:'\\"'.repeat(200000)},"src/index.js");
+  assert.ok(Date.now()-started<5000,"a malformed script is read in linear time");
+});

@@ -1,6 +1,6 @@
 # 6. Orquestrar
 
-> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e troque `maestro-cli` por `node "$CLI"` nos exemplos.
+> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e defina `CLI` como indicado ali. Os blocos abaixo já usam `node "$CLI"`; no texto, `maestro-cli` é o mesmo comando.
 
 **Orquestrar é opcional e vale por conversa.** Quem trabalha no Codex comum continua usando o Codex como antes. A tela descrita aqui pertence ao Maestro CLI com OMP. Os modos Automático, Só planejar e OMP puro mantêm a preferência anterior. A instalação por si só não ativa o fluxo.
 
@@ -19,10 +19,10 @@ Uma conversa de cadastro pode usar um planejador fixo e revisão obrigatória. E
 Na raiz Git de um projeto de confiança, dê um nome à conversa e reutilize-o nos comandos. Os dois primeiros comandos abaixo configuram e simulam, respectivamente. O terceiro pede autorização para começar. O último serve para retomar uma decisão adiada.
 
 ```sh
-maestro-cli orchestrate --conversation cadastro --configure
-maestro-cli orchestrate --conversation cadastro --discover "Migrar autenticação"
-maestro-cli orchestrate --conversation cadastro "Migrar autenticação"
-maestro-cli orchestrate --conversation cadastro --review
+node "$CLI" orchestrate --conversation cadastro --configure
+node "$CLI" orchestrate --conversation cadastro --discover "Migrar autenticação"
+node "$CLI" orchestrate --conversation cadastro "Migrar autenticação"
+node "$CLI" orchestrate --conversation cadastro --review
 ```
 
 Use de 1 a 64 letras ASCII, números, hífens ou sublinhados no nome. Sem nome, usa-se a conversa padrão do terminal daquele projeto, separada das conversas OMP. Para outro projeto, repita `--project-path ../meu-projeto`. Com os binários desta versão, `orquestrador-maestro orchestrate` é equivalente. A partir deste clone, use `node bin/maestro-cli.js orchestrate`. No terminal a opção **Limpar preferências desta conversa** restaura a escolha automática. O próprio comando solicita orquestração.

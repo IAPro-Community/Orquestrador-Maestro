@@ -100,7 +100,7 @@ function createApplicationSubmissionPorts({
       }
       return held.length > 0;
     },
-    async prepareRun({ submission, task, signal, completedTaskIds = [], remainingMs }) {
+    async prepareRun({ submission, task, signal, completedTaskIds = [], remainingMs, remainingCalls }) {
       if (signal?.aborted) throw bad("submission cancelled before preparation",
         "SUBMISSION_CANCEL_REQUESTED");
       const { manifest, task: target, binding } = await load(submission, task);
@@ -133,6 +133,8 @@ function createApplicationSubmissionPorts({
         model: target.modelId,
         executionTimeoutMs: remainingMs === undefined ? target.maxDurationMs
           : Math.max(1, Math.min(target.maxDurationMs, Math.floor(remainingMs))),
+        // What is left of the approved Goal covers the whole Run: provider, checks and reviewer.
+        ...(remainingMs === undefined ? {} : { goalBudget: Object.freeze({ deadline: Date.now() + remainingMs, calls: remainingCalls }) }),
         durableSubmissionId: submission.id,
         durableManifestId: manifest.id,
         description: source.description + await correctionFeedback(submission, target.taskId),

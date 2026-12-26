@@ -109,11 +109,14 @@ function runCommand(command, options = {}) {
 }
 
 class VerificationEngine {
-  async verify({ id, runId, commands, cwd, timeoutMs, signal, interactive = false, dependencyRoot, notApplicable = false, notApplicableReason = null }) {
+  async verify({ id, runId, commands, cwd, timeoutMs, deadline = Infinity, signal, interactive = false, dependencyRoot, notApplicable = false, notApplicableReason = null }) {
     const checks = [];
     for (const entry of commands || []) {
       if (signal?.aborted && checks.length) break; // cancelled: the failed check stands, nothing else starts
-      const result = await runCommand(entry.command, { cwd, signal, interactive, dependencyRoot, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000) });
+      // deadline: moment after which nothing may run, shared by all commands. A check that cannot start did not pass.
+      const remaining = deadline - Date.now();
+      const result = remaining < 1 ? { exitCode: 1, timedOut: true, stderr: "Approved time limit reached before this check", durationMs: 0 }
+        : await runCommand(entry.command, { cwd, signal, interactive, dependencyRoot, timeoutMs: Math.min(entry.timeoutMs || timeoutMs || 900000, timeoutMs || 900000, remaining) });
       checks.push(createVerificationCheck({
         name: entry.name,
         command: sanitizeDiagnostic(entry.command, { maxChars: 2000 }),

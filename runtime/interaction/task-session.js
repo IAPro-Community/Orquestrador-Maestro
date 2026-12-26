@@ -18,6 +18,7 @@ const { createNexusAccounts, parseAccountRef } = require("../accounts/nexus");
 const { sessionUsage, addUsage } = require("../telemetry/session-usage");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { classifyChange } = require("../governance/change-governance");
+const { reviewRequiredForRisk } = require("../governance/independent-review");
 
 const V2_PROVIDERS = ["agy", "claude", "codex", "opencode"];
 const V2_ROLES = ["planner", "executor", "reviewer"];
@@ -468,7 +469,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
   const { changeClass, highRisk } = classifyChange({ text: described });
   state.risk = previous?.risk?.highRisk && !highRisk ? previous.risk : { changeClass, highRisk };
   const required = app.independentReviewRequired?.(described) === true ||
-    (previous?.risk?.highRisk === true && app.independentReviewRequired?.(previous.risk.changeClass) === true);
+    (previous?.risk?.highRisk === true && reviewRequiredForRisk(app.governance, previous.risk));
   if (required && !reviewer) throw blocked("INDEPENDENT_REVIEW_UNAVAILABLE", "Este projeto exige revisão independente em mudanças de alto risco e o perfil não tem revisor.");
   const wanted = reviewer &&
     (required || orchestration?.requireReview || profile.review === "always" || ["COMPLEX", "DEEP"].includes(riskLevel) || state.planArtifact.files.length >= 3);
