@@ -78,10 +78,12 @@ Depois dessa migração, atualizações estáveis podem usar apenas `orquestrado
 Pelo clone, com o diretório de trabalho limpo:
 
 ```bash
-git fetch origin
-git switch v1
-git pull --ff-only origin v1
+git fetch origin --tags
+git switch main
+git pull --ff-only origin main
 ```
+
+`main` é a linha de desenvolvimento e pode estar à frente da versão publicada. Para reproduzir uma versão estável, use a tag dela, por exemplo `git switch --detach v1.3.1`. A branch `v1` está congelada e não recebe correções.
 
 No Linux/macOS, reaplique e verifique:
 
@@ -183,7 +185,9 @@ Linux/macOS: $HOME/.orquestrador-public-backups/YYYYMMDD-HHMMSS-PID
 
 Depois aplica a instalação como merge incremental: arquivos e skills desconhecidos (do usuário) são sempre preservados; somente arquivos antes gerenciados e ausentes no novo snapshot são removidos (tombstones via `MANAGED_FILES.json`). Para voltar atrás: `orquestrador-maestro rollback --list` e `orquestrador-maestro rollback [--to STAMP]`.
 
-Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. Backups antigos com a mensagem “skill duplicada no relatório” continuam incompatíveis. Preserve o backup original e use outro ponto de restauração válido, se disponível.
+Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. A partir da 1.5.0, o rollback também aceita relatórios antigos que repetem a mesma skill, desde que a repetição seja `unchanged`, do mesmo programa e com os mesmos hashes. Se as entradas repetidas divergirem, a mensagem “skill duplicada no relatório” continua e o rollback é recusado. Nesse caso, preserve o backup original e use outro ponto de restauração válido, se disponível.
+
+`uninstall` só remove uma skill instalada pelo Maestro que continua igual à instalada. Skills editadas, personalizadas ou de outra origem ficam no lugar e são listadas; `uninstall --dry-run` mostra essa lista antes.
 
 A integração opt-in de harnesses mantém backups separados em `~/.maestro-harness-backups`, fora da árvore pública acima, porque o conteúdo anterior das configurações do host pode conter credenciais. O rollback desses arquivos usa `orquestrador-maestro harness rollback <claude|gemini|opencode>`.
 

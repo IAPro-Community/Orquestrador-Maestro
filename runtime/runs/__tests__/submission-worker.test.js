@@ -637,9 +637,9 @@ async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true
     .sort((a, b) => (a.correction?.iteration || 0) - (b.correction?.iteration || 0));
   const decisions = await f.store.listGoalLoopDecisions({});
   const last = decisions.find((item) => item.submissionId === rows.at(-1).id);
-  const report = await buildRunReport({ store: f.store, runId: Object.values(rows.at(-1).taskRuns)[0],
+  const report = await buildRunReport({ store: f.store, runId: Object.values(rows.findLast((row) => row.taskRuns).taskRuns)[0],
     projectId: rows[0].projectId });
-  return { rows, prompts, report, decision: last.decision, reason: last.reason };
+  return { rows, prompts, report, decision: last?.decision, reason: last?.reason, f };
 }
 
 const POLICY = { maxCorrections: 3, maxProviderCalls: 10, maxDurationMs: 600000 };
@@ -678,6 +678,20 @@ test("no correction without an approved policy or with the flag off", async (t) 
     goalPolicy: POLICY, goalCorrection: false });
   assert.equal(off.decision, "CORRECTIVE_REVIEW");
   assert.equal(off.prompts.length, 1);
+});
+
+test("a correction queued while the opt-in was on waits when the worker restarts without it", async (t) => {
+  const { f, rows, prompts } = await goalChainRun(t, { key: "submit-goal-pause-1", outputs: ["bad", "ok"], goalPolicy: POLICY, steps: 1 });
+  const queued = rows.find((row) => row.correction);
+  assert.equal(queued.status, "PENDING_WORKER");
+  const start = (id, goalCorrection) => createSubmissionWorker({ application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: id, pollIntervalMs: 50, goalCorrection });
+  const off = start("worker-goal-off-1", false);
+  for (let i = 0; i < 2; i++) assert.equal((await off.step()).claimed, 0);
+  assert.equal(prompts.length, 1, "no paid call");
+  assert.deepEqual(off.diagnostics().pausedCorrections, [queued.id]);
+  assert.equal((await f.store.getRunSubmission(queued.id)).status, "PENDING_WORKER");
+  assert.equal((await start("worker-goal-on-01", true).step()).claimed, 1, "turning it on again resumes");
 });
 
 test("a corrected DAG keeps the validated task and re-runs only the failed one", async (t) => {

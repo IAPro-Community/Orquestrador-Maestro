@@ -68,6 +68,7 @@ function createSubmissionWorker({
   let lastOperationalError = null;
   let operationalErrors = 0;
   let consecutiveUnhealthyPolls = 0;
+  let pausedCorrections = Object.freeze([]);
 
   function recordPollError(error) {
     const code = diagnosticCode(error, "WORKER_POLL_ERROR");
@@ -146,7 +147,10 @@ function createSubmissionWorker({
 
   async function performStep() {
     if (stopping) return { claimed: 0, outcomes: [] };
-    const pending = (await store.listRunSubmissions({ status: "PENDING_WORKER" }) || []);
+    // Turning the opt-in off also stops corrections queued while it was on. They stay queued and can be cancelled.
+    const queued = (await store.listRunSubmissions({ status: "PENDING_WORKER" }) || []);
+    const pending = goalCorrection ? queued : queued.filter((row) => !row.correction);
+    pausedCorrections = Object.freeze(queued.filter((row) => !pending.includes(row)).map((row) => row.id));
     await recoverGoals();
     if (stopping) return { claimed: 0, outcomes: [] };
     const slots = Math.max(0, concurrency - inFlight.size);
@@ -259,7 +263,7 @@ function createSubmissionWorker({
       await Promise.allSettled([...inFlight]);
     },
     diagnostics() {
-      return Object.freeze({ workerId, stopping, inFlightCount: inFlight.size,
+      return Object.freeze({ workerId, stopping, inFlightCount: inFlight.size, pausedCorrections,
         health: consecutiveUnhealthyPolls > 0 ? "DEGRADED" : lastSuccessfulPollAt ? "HEALTHY" : "UNKNOWN",
         consecutivePollErrors, consecutiveUnhealthyPolls, operationalErrors,
         lastCompletedPollAt, lastSuccessfulPollAt, lastPollError, lastOperationalError });

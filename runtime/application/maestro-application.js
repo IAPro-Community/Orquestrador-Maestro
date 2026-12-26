@@ -16,7 +16,7 @@ const { VerificationEngine, inferCommands } = require("../verification/engine");
 const { compactContext } = require("../planner/context-compactor");
 const { buildEngineeringContract, detectQualityFindings } = require("../governance/engineering-quality");
 const { isTaskCompletionEligible, isRiskExecutionEligible, evaluateCognitiveBudget, classifyChange } = require("../governance/change-governance");
-const { reviewRequired, buildReviewPrompt, parseReviewResult } = require("../governance/independent-review");
+const { reviewRequired, reviewRequiredForRisk, buildReviewPrompt, parseReviewResult } = require("../governance/independent-review");
 const { mergeConfig, loadGovernanceConfig, writeGovernanceConfig, buildGovernance } = require("../governance/compatibility");
 const { resolveProjectMaestroRoot } = require("../config/maestro-paths");
 const { resolveInteractionProfile, interactionContract } = require("../interaction");
@@ -460,9 +460,7 @@ class MaestroApplication {
 
   // Whether this project's governance demands an independent review for a change described like this.
   independentReviewRequired(description) {
-    if (!this.governance.features.independentReview) return false;
-    const { changeClass, highRisk } = classifyChange({ text: description });
-    return reviewRequired(evaluateCognitiveBudget({ changeClass, risk: highRisk ? "high" : undefined }, this.governance.cognitiveBudget));
+    return reviewRequiredForRisk(this.governance, classifyChange({ text: description }));
   }
 
   async createRun(request) {

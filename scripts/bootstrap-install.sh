@@ -25,6 +25,13 @@ if [ "$NODE_SUPPORTED" != "yes" ]; then
   exit 1
 fi
 
+# Antes de alterar prefixo ou PATH: um clone pode pedir uma versão que ainda não foi publicada.
+if [ "$(npm view "$PACKAGE@$PACKAGE_VERSION" version 2>/dev/null || true)" != "$PACKAGE_VERSION" ]; then
+  echo "Erro: $PACKAGE@$PACKAGE_VERSION não está disponível no npm. Nada foi alterado." >&2
+  echo "Confira a conexão. Se esta versão ainda não foi publicada, use: npm install -g $PACKAGE@latest" >&2
+  exit 1
+fi
+
 CURRENT_PREFIX="$(npm config get prefix 2>/dev/null || true)"
 CURRENT_BIN="$CURRENT_PREFIX/bin"
 CURRENT_ROOT="$(npm root -g 2>/dev/null || true)"

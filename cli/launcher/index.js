@@ -8,6 +8,7 @@ const { spawnSync, spawn } = require("node:child_process");
 
 const root = path.resolve(__dirname, "../..");
 const { maestroHome } = require("../../runtime/config/maestro-paths");
+const { resolveCommand } = require("../../runtime/providers/windows-command");
 const compat = require("../extensions/omp/compat.json");
 const extensionFile = path.join(root, "cli/extensions/omp/maestro.mjs");
 const hostModelFile = path.join(root, "cli/extensions/omp/host-model.mjs");
@@ -41,7 +42,8 @@ function dataDir(env = process.env) {
 }
 
 function run(command, args, { env, timeout = 15000, cwd } = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout, shell: false, env: { ...process.env, ...env }, cwd, windowsHide: true });
+  const native = resolveCommand(command);
+  const result = spawnSync(native.command, [...native.prefix, ...args], { encoding: "utf8", timeout, shell: false, env: { ...process.env, ...env }, cwd, windowsHide: true });
   return { ok: !result.error && result.status === 0, status: result.status, stdout: String(result.stdout || ""), stderr: String(result.stderr || ""), error: result.error };
 }
 
@@ -196,4 +198,4 @@ function uninstall({ env = process.env, dryRun = false } = {}) {
   return { ok: true, removed: true, dir };
 }
 
-module.exports = { compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, ownsHost, MARKER, root };
+module.exports = { resolveCommand, compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, ownsHost, MARKER, root };

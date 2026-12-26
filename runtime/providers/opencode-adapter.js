@@ -4,9 +4,10 @@ const { wrapWithAccount } = require("../accounts/nexus");
 const { capabilities } = require("../core");
 const { ProviderAdapter } = require("./provider-adapter");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { detectExecutable, startProcess, runProbe } = require("./process-execution");
-const { QUALIFIED_MODEL, checkModelLock, opencodeSessionId, checkOpenCodeExport } = require("./model-lock");
+const { QUALIFIED_MODEL, toolMajor, checkModelLock, opencodeSessionId, checkOpenCodeExport } = require("./model-lock");
 const { assertSandboxHonourable } = require("./sandbox-contract");
 
 // OpenCode v2 documents project .opencode/opencode.json as a configuration
@@ -53,6 +54,33 @@ function withV2Policy(workspacePath, config, launch) {
     return cleanup() ? result : Object.freeze({ ...result, exitCode: 1, sessionPolicyChanged: true,
       error: "OPENCODE_POLICY_CHANGED" });
   }, error => { cleanup(); throw error; }) });
+}
+
+// The interview and the planning of the classic commands happen before anything is approved. 2.x only takes its policy
+// from a file, and the user's checkout is not ours to write to: the call starts in an empty private folder, from which
+// the project can be read but nothing can be edited or executed.
+function planReadOnly(request, major, launch) {
+  const project = path.resolve(request.workspacePath || process.cwd());
+  if (major === 1) {
+    const permission = { "*": "deny", read: "allow", glob: "allow", grep: "allow", edit: "deny",
+      external_directory: "deny", bash: "deny", task: "deny" };
+    return launch({ ...request, environment: { ...request.environment,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission, formatter: false }), OPENCODE_PERMISSION: JSON.stringify(permission) } });
+  }
+  const permissions = [
+    { action: "*", resource: "*", effect: "deny" },
+    ...["read", "glob", "grep"].map(action => ({ action, resource: "*", effect: "allow" })),
+    { action: "external_directory", resource: project + "/*", effect: "allow" },
+    ...["edit", "shell", "subagent"].map(action => ({ action, resource: "*", effect: "deny" }))
+  ];
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-plan-"));
+  const remove = () => { try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* the system cleans its temporary folder */ } };
+  try {
+    const handle = withV2Policy(directory, { permissions, policies: [{ permissions }] }, () => launch({ ...request, workspacePath: directory,
+      prompt: "Project folder (read-only): " + project + "\n\n" + request.prompt,
+      environment: { ...request.environment, OPENCODE_CONFIG_CONTENT: "", OPENCODE_PERMISSION: "" } }));
+    return Object.freeze({ ...handle, result: handle.result.finally(remove) });
+  } catch (error) { remove(); throw error; }
 }
 
 class OpenCodeAdapter extends ProviderAdapter {
@@ -111,6 +139,11 @@ class OpenCodeAdapter extends ProviderAdapter {
       providerId: this.id,
       supported: false
     });
+    if (request.sessionStage === "plan") {
+      const major = request.sessionToolMajor || toolMajor((await this.detect()).version);
+      if (![1, 2].includes(major)) throw new Error("OPENCODE_PERMISSION_VERSION_UNSUPPORTED");
+      return planReadOnly(request, major, limited => startProcess({ executable: this.executable, args, request: limited, providerId: this.id }));
+    }
     if (request.sessionStage === "implement") {
       const major = request.sessionToolMajor;
       if (![1, 2].includes(major)) throw new Error("OPENCODE_PERMISSION_VERSION_UNSUPPORTED");

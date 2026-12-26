@@ -549,6 +549,19 @@ function Test-SyncMirrorSelected {
   return $false
 }
 
+# Of the managed skills found in a mirror, the ones uninstall must leave alone: customized by the user or not installed by
+# Maestro. Without an answer, all of them.
+function Get-KeptMirrorNames {
+  param([string]$MirrorRoot, [string[]]$Present, [string]$Relative)
+  if ($Present.Count -eq 0) { return @() }
+  $kept = @(& node (Join-Path $RepoRoot "scripts/install-profile-state.js") keep-mirrors $MirrorRoot $RepoRoot @Present)
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not check the skills in ~/$Relative; they were preserved."
+    return $Present
+  }
+  return $kept
+}
+
 function Uninstall-SyncedMirrorDirectory {
   param([string]$DestinationDir, [string]$Label)
   if (-not (Test-Path -LiteralPath $DestinationDir)) { return }
@@ -739,12 +752,13 @@ if ($ListTargets -or $DryRun) {
     foreach ($spec in Get-SyncMirrorSpecs) {
       if (-not (Test-SyncMirrorSelected -Program $spec.Program)) { continue }
       $dryRunMirrorRoot = Join-Path $HomePath $spec.Relative
-      foreach ($managedName in $dryRunManagedNames) {
+      $dryRunPresent = @($dryRunManagedNames | Where-Object { Test-Path -LiteralPath (Join-Path $dryRunMirrorRoot $_) })
+      $dryRunKept = @(Get-KeptMirrorNames -MirrorRoot $dryRunMirrorRoot -Present $dryRunPresent -Relative $spec.Relative)
+      foreach ($managedName in $dryRunPresent) {
         $dryRunCandidate = Join-Path $dryRunMirrorRoot $managedName
-        if (Test-Path -LiteralPath $dryRunCandidate) {
-          $dryRunDisplay = if ($VerbosePaths) { $dryRunCandidate } else { "$($spec.LabelPrefix)__$managedName" }
-          Write-Output "- Would remove synced mirror: $dryRunDisplay"
-        }
+        $dryRunDisplay = if ($VerbosePaths) { $dryRunCandidate } else { "$($spec.LabelPrefix)__$managedName" }
+        if ($dryRunKept -ccontains $managedName) { Write-Output "- Would keep skill not managed by Maestro or customized: $dryRunDisplay" }
+        else { Write-Output "- Would remove synced mirror: $dryRunDisplay" }
       }
     }
   }
@@ -806,9 +820,13 @@ if ($Uninstall) {
     if (-not (Test-SyncMirrorSelected -Program $spec.Program)) { continue }
     $mirrorRoot = Join-Path $HomePath $spec.Relative
     if (-not (Test-Path -LiteralPath $mirrorRoot)) { continue }
-    foreach ($managedName in $managedMirrorNames) {
+    $present = @($managedMirrorNames | Where-Object { Test-Path -LiteralPath (Join-Path $mirrorRoot $_) })
+    $kept = @(Get-KeptMirrorNames -MirrorRoot $mirrorRoot -Present $present -Relative $spec.Relative)
+    foreach ($managedName in $present) {
       $candidate = Join-Path $mirrorRoot $managedName
-      if (Test-Path -LiteralPath $candidate) {
+      if ($kept -ccontains $managedName) {
+        Write-Host "Preserved skill not managed by Maestro or customized: ~/$($spec.Relative)/$managedName"
+      } else {
         Uninstall-SyncedMirrorDirectory -DestinationDir $candidate -Label "$($spec.LabelPrefix)__$managedName"
       }
     }

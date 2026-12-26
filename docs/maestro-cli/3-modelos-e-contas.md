@@ -9,6 +9,8 @@ Para definir papéis em uma única conversa, use [`/orquestrar`](6-orquestrar.md
 | Com revisor | Claude Opus | Claude Haiku | Mudanças delicadas; o Codex Luna revisa as arriscadas |
 | Personalizar | você escolhe | você escolhe | Combinar Claude, Codex, OpenCode e Antigravity |
 
+O OpenCode só pode editar. Para planejar ou revisar, escolha outro programa.
+
 O Maestro confirma qual modelo realmente respondeu. Se não conseguir confirmar, descarta o resultado. Ele nunca troca de modelo sozinho.
 
 Para usar Claude, confira em `claude --help` se a sua versão oferece `--restricted`, `--safe-mode` e `--strict-mcp-config`. O Maestro usa essas opções para limitar as ferramentas à cópia do projeto e ignorar permissões extras das configurações locais. Se o Claude recusar uma opção, atualize o CLI antes de repetir a tarefa.

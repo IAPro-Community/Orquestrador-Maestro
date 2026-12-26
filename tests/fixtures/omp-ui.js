@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { fixture } = require("./interactive-session/setup");
+const { isolationTool } = require("../../runtime/verification/session-command");
 const dir = path.resolve(__dirname, "../../cli/extensions/omp");
 
 // answers: strings or functions; each decision consumes the next one and must match an offered label.
@@ -38,6 +39,10 @@ async function openUi(t, { scenario = "success", answers = [], profile = "haiku-
   const ctx = { cwd: f.root, sessionManager: { getSessionId: () => "fixture-chat" }, hasUI: true, mode: "tui", agent: { kind: "main" }, isIdle: () => true, hasPendingMessages: () => false, sessionModes: { getState: () => modes },
     ui: {
       select: async (title, options) => {
+        // Without bubblewrap (Windows, macOS, some CI hosts) every plan is confirmed first. Flows that are not about that
+        // confirmation answer it here, so they read the same on every system.
+        const run = /Revise o plano/.test(title) && options.find(option => option.startsWith("Executar"));
+        if (run && !isolationTool() && !String(answers[0]).startsWith("Executar")) return run;
         dialogs.push({ title, options });
         let want = answers.shift();
         if (typeof want === "function") want = await want({ title, options, f });

@@ -24,6 +24,14 @@ if ($nodeMajor -lt 20 -or ($nodeMajor -eq 20 -and $nodeMinor -lt 19)) {
   throw "Node.js 20.19 ou superior é necessário. Versão atual: $(& node --version)."
 }
 
+# Antes de alterar prefixo ou PATH: um clone pode pedir uma versão que ainda não foi publicada.
+$ErrorActionPreference = "Continue"
+$available = [string](& npm view "$package@$packageVersion" version 2>$null)
+$ErrorActionPreference = "Stop"
+if ($available.Trim() -ne $packageVersion) {
+  throw "$package@$packageVersion não está disponível no npm. Nada foi alterado. Confira a conexão. Se esta versão ainda não foi publicada, use: npm install -g $package@latest"
+}
+
 $prefix = if ($env:ORQUESTRADOR_NPM_PREFIX) {
   $env:ORQUESTRADOR_NPM_PREFIX
 } else {

@@ -68,6 +68,8 @@ function restoreInteractionSettings(legacy, staged) {
     fs.chmodSync(target, 0o600);
   };
   for (const file of ["interaction-state.json", "models.json"]) restore(file);
+  // Integrations the user enabled with `targets add`. An unreadable record is not carried over.
+  if (require("../orquestrador/lib/install-state").readState(legacy)) restore("install-state.json");
   for (const [dir, allowed] of [["profiles", /^[a-z0-9-]{1,64}\.json$/], ["orchestration", /^[a-f0-9]{64}\.json$/]]) {
     const source = path.join(legacy, dir);
     const destination = stat(path.join(staged, dir));

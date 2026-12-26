@@ -76,8 +76,8 @@ export async function pickAccount(ctx, catalog, { provider, title } = {}) {
 }
 
 async function newProfile(ctx, catalog) {
-  const pickRole = async (name, optional) => {
-    const provider = await ctx.ui.select("Programa do " + name, optional ? ["(nenhum)", ...HARNESSES] : HARNESSES);
+  const pickRole = async (name, optional, harnesses = HARNESSES.filter(id => id !== "opencode")) => {
+    const provider = await ctx.ui.select("Programa do " + name, optional ? ["(nenhum)", ...harnesses] : harnesses);
     if (!provider) return undefined;
     if (provider === "(nenhum)") return null;
     const { models } = await catalog(["models", provider], { cwd: ctx.cwd });
@@ -86,7 +86,7 @@ async function newProfile(ctx, catalog) {
     return model ? { provider, model } : undefined;
   };
   const planner = await pickRole("planejador"); if (!planner) return null;
-  const executor = await pickRole("implementador"); if (!executor) return null;
+  const executor = await pickRole("implementador", false, HARNESSES); if (!executor) return null;
   const reviewer = await pickRole("revisor (opcional)", true); if (reviewer === undefined) return null;
   const id = (await ctx.ui.input("Nome para salvar", "letras minúsculas, números e hífen"))?.trim();
   if (!id) return null;
@@ -101,7 +101,7 @@ export async function openMenu({ ctx, catalog, key, state, details, actions }) {
   const c = s.current;
   const choice = await ask(ctx, {
     title: "Maestro",
-    lines: s.settings ? ["Orquestrar · só nesta conversa", ...settingLines(s.settings)] : ["Modelos: " + clean(c.planner) + " → " + clean(c.executor) + (c.reviewer ? " · revisor " + clean(c.reviewer) : ""), "Modo: " + MODES[s.active.mode]],
+    lines: s.settings ? ["Orquestrar · só nesta conversa", ...settingLines(s.settings)] : [!c ? clean(s.profileError) : "Modelos: " + clean(c.planner) + " → " + clean(c.executor) + (c.reviewer ? " · revisor " + clean(c.reviewer) : ""), "Modo: " + MODES[s.active.mode]],
     options: [...(s.pending ? [{ key: "pending", label: s.pending.invalid ? "Registro pendente inválido" : "Resultado pendente (" + s.pending.files.length + " arquivo(s))" }] : []),
       ...(s.settings ? [{ key: "configure", label: "Modelos desta conversa" }, { key: "off", label: "Desativar orquestração" }]
         : [{ key: "models", label: "Modelos" }, { key: "account", label: "Conta" }, { key: "mode", label: "Modo" }]), { key: "undo", label: "Desfazer última alteração aplicada" },

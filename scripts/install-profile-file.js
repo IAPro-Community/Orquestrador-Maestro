@@ -73,6 +73,14 @@ function warn(message) {
   process.stderr.write(`Warning: ${message}\n`);
 }
 
+// Does this TOML declare the key or table? A comment or a value that only mentions the word does not count. Multi-line
+// strings are refused by the caller; when a key is written in an unusual way the answer is yes, and the file is kept.
+function declaresToml(text, name) {
+  const key = `(?:${name}|"${name}"|'${name}')`;
+  const declaration = new RegExp(`^\\s*(?:\\[{1,2}\\s*${key}\\s*[.\\]]|${key}\\s*[.=]|\\[*\\s*"[^"=]*\\\\)`);
+  return text.split(/\r?\n/).some(line => declaration.test(line));
+}
+
 function assertSafeDestination(target) {
   const stats = lstatOrNull(target);
   if (stats && stats.isSymbolicLink()) {
@@ -123,7 +131,7 @@ function main(argv) {
     const before = fs.readFileSync(destination, "utf8");
     const kimi = /^extra_skill_dirs\s*=/m.test(template);
     const grok = /^\[skills\]$/m.test(template);
-    if ((!kimi && !grok) || /"""|'''|^\uFEFF/.test(before) || (kimi ? /extra_skill_dirs/ : /\bskills\b/).test(before)) {
+    if ((!kimi && !grok) || /"""|'''|^\uFEFF/.test(before) || declaresToml(before, kimi ? "extra_skill_dirs" : "skills")) {
       if (!before.includes(template.trim())) warn("Existing config.toml preserved. Check the skill paths in your configuration.");
       return;
     }

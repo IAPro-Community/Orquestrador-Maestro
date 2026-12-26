@@ -47,6 +47,7 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Com `--dry-r
 | `MODEL_LOCK_MISMATCH` | O &lt;harness&gt; usou um modelo diferente do pedido, então o resultado foi descartado. | Confira o modelo do perfil com /maestro → Detalhes. |
 | `MODEL_LOCK_UNVERIFIED` | Não foi possível confirmar qual modelo o &lt;harness&gt; usou, então o resultado foi descartado. | Tente de novo; se repetir, escolha outro perfil. |
 | `MODEL_LOCK_DISPATCH_UNSUPPORTED` | Este harness não permite confirmar o modelo usado. | Escolha outro perfil com /maestro → Modelos. |
+| `PROVIDER_ROLE_UNSUPPORTED` | O OpenCode só pode ser o executor, e o perfil o usa para planejar ou revisar. | Escolha outro programa para esse papel em /maestro → Modelos. |
 | `OPENCODE_PERMISSION_VERSION_UNSUPPORTED` | Esta versão do OpenCode não é suportada. | Atualize o OpenCode ou escolha outro perfil. |
 | `OPENCODE_POLICY_CHANGED` | O OpenCode alterou as próprias permissões durante a tarefa; o resultado foi descartado. | Tente de novo. |
 | `OPENCODE_POLICY_CONFLICT` | O projeto já tem uma configuração do OpenCode que conflita com a do Maestro. | Remova o .opencode/opencode.json do projeto ou use outro perfil. |
@@ -75,6 +76,7 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Com `--dry-r
 | `APPLY_STALE` | A proposta, a branch ou o commit mudou desde o início da tarefa. A aplicação foi bloqueada. | Volte à branch e ao commit de origem ou descarte a proposta e refaça o pedido. |
 | `APPLY_INCOMPLETE_DIFF` | Não foi possível exibir o diff completo como texto UTF-8. | Descarte o resultado ou peça um ajuste menor, apenas com arquivos de texto. |
 | `APPLY_VERIFICATION_FAILED` | A verificação falhou. A aplicação foi bloqueada. | Corrija a alteração ou descarte a proposta. |
+| `APPLY_REVIEW_REQUIRED` | Este projeto passou a exigir revisão independente e o resultado não foi revisado. A aplicação foi bloqueada. | Escolha um perfil com revisor em /maestro → Modelos e peça um ajuste, ou descarte o resultado. |
 | `APPLY_LOCAL_CHANGES` | Você alterou os mesmos arquivos enquanto a tarefa rodava, então o resultado não foi aplicado. | O resultado ficou guardado: /maestro → Resultado pendente. Para usar a sua versão, descarte-o e peça de novo. |
 | `APPLY_CONFLICT` | O projeto mudou desde o início da tarefa e a alteração não se encaixa mais. | Abra /maestro → Resultado pendente, descarte e peça de novo. |
 | `APPLY_DECLINED` | Resultado descartado; nada mudou no seu projeto. | Peça de novo quando quiser. |

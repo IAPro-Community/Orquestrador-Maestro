@@ -17,6 +17,7 @@ const { MODEL, QUALIFIED_MODEL, toolMajor } = require("../providers/model-lock")
 const { createNexusAccounts, parseAccountRef } = require("../accounts/nexus");
 const { sessionUsage, addUsage } = require("../telemetry/session-usage");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
+const { classifyChange } = require("../governance/change-governance");
 
 const V2_PROVIDERS = ["agy", "claude", "codex", "opencode"];
 const V2_ROLES = ["planner", "executor", "reviewer"];
@@ -258,13 +259,32 @@ function resultReason(result) {
     (result?.execution?.exitCode !== 0 ? "PROVIDER_EXECUTION_FAILED" : "RUN_NOT_COMPLETED");
 }
 
-async function preflight(app, profile, { accounts, roles = ["plan", "implement"] } = {}) {
+// Stops waiting as soon as the user cancels, even when the external program being asked does not answer.
+function untilCancelled(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(blocked("SESSION_CANCELLED"));
+    if (signal.aborted) { promise.catch(() => {}); return cancel(); }
+    signal.addEventListener("abort", cancel, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+// OpenCode has no read-only sandbox to request and its answer format is not read back, so it only implements.
+const EXECUTOR_ONLY = new Set(["opencode"]);
+
+async function preflight(app, profile, { accounts, signal, roles = ["plan", "implement"] } = {}) {
   const tools = { accounts: {} };
   const specs = Object.fromEntries(Object.entries({ plan: profile.planner, implement: profile.executor, review: profile.reviewer }).filter(([stage, spec]) => roles.includes(stage) && spec));
+  // Every role is checked first: a reviewer that can never run must not be discovered after paying for the edit.
+  for (const [stage, spec] of Object.entries(specs)) {
+    if (stage !== "implement" && EXECUTOR_ONLY.has(spec.provider)) throw blocked("PROVIDER_ROLE_UNSUPPORTED",
+      spec.provider + " só pode ser o executor. Escolha outro programa para " + (stage === "plan" ? "planejar." : "revisar."));
+  }
   for (const [stage, spec] of Object.entries(specs)) {
     const adapter = app.providers.get(spec.provider);
     if (!supportsModelLock(adapter, spec.model)) throw blocked("MODEL_LOCK_DISPATCH_UNSUPPORTED", spec.provider + ": modelo não verificável por este harness.");
-    const detected = await adapter.detect();
+    const detected = await untilCancelled(adapter.detect(), signal);
     if (!detected.installed) throw blocked("PROVIDER_NOT_INSTALLED", spec.provider + ": ferramenta oficial ausente ou indisponível.");
     if (stage === "implement" && spec.provider === "opencode") {
       const major = toolMajor(detected.version);
@@ -273,7 +293,7 @@ async function preflight(app, profile, { accounts, roles = ["plan", "implement"]
     }
     if (spec.account) {
       // Resolved before anything runs, so a missing/exhausted account blocks early and never swaps silently.
-      try { tools.accounts[stage] = await (accounts || createNexusAccounts()).resolve(spec.account, { expectedProvider: spec.provider }); }
+      try { tools.accounts[stage] = await untilCancelled((accounts || createNexusAccounts()).resolve(spec.account, { expectedProvider: spec.provider, signal }), signal); }
       catch (error) { error.provider = spec.provider; throw error; }
     }
   }
@@ -301,7 +321,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
   assertLocalGit();
   if (approvedPlannerUse !== true) throw blocked("MODEL_USE_NOT_APPROVED");
   if (typeof task !== "string" || !task.trim() || task.length > 4000) throw blocked("INVALID_TASK");
-  const tools = await preflight(app, profile, { accounts, roles: [...(presetPlan ? [] : ["plan"]), ...(stopAfterPlan ? [] : ["implement"]), ...(!stopAfterPlan && profile.reviewer && profile.review !== "never" ? ["review"] : [])] });
+  const tools = await preflight(app, profile, { accounts, signal, roles: [...(presetPlan ? [] : ["plan"]), ...(stopAfterPlan ? [] : ["implement"]), ...(!stopAfterPlan && profile.reviewer && profile.review !== "never" ? ["review"] : [])] });
   const repo = git(projectPath, "rev-parse", "--show-toplevel").trim();
   if (!sameRealPath(repo, projectPath)) throw blocked("PROJECT_ROOT_REQUIRED", "Abra a raiz Git do projeto.");
   excludeMaestroState(repo);
@@ -321,6 +341,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
     if (previous.resultHead && headOf(previous.workspace) !== previous.resultHead) throw blocked("APPLY_STALE");
     from = previous.resultHead || commitResult(previous.workspace, previous.paths || []);
   }
+  if (signal?.aborted) throw blocked("SESSION_CANCELLED");
   const workspace = await manager.createSessionWorktree({ repositoryPath: repo, projectId: project.id,
     sessionId, ref: from, includeWorkingTree: base === "project", branch });
   let start = base === "project" || workspace.filtered ? commitBase(workspace.path) : from;
@@ -441,7 +462,13 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
   // AI review only when the profile asks for it and the change is risky or wide: deterministic checks already passed.
   const reviewer = profile.reviewer && profile.review !== "never";
   // Project governance may demand an independent review of high-risk changes. Refuse before the plan is approved.
-  const required = app.independentReviewRequired?.([task, repair, JSON.stringify(state.planArtifact)].join("\n")) === true;
+  const described = [task, repair, JSON.stringify(state.planArtifact)].join("\n");
+  // Kept with a pending result, so the policy in force when it is applied can still be checked. A continued result
+  // carries the risk of what it already contains.
+  const { changeClass, highRisk } = classifyChange({ text: described });
+  state.risk = previous?.risk?.highRisk && !highRisk ? previous.risk : { changeClass, highRisk };
+  const required = app.independentReviewRequired?.(described) === true ||
+    (previous?.risk?.highRisk === true && app.independentReviewRequired?.(previous.risk.changeClass) === true);
   if (required && !reviewer) throw blocked("INDEPENDENT_REVIEW_UNAVAILABLE", "Este projeto exige revisão independente em mudanças de alto risco e o perfil não tem revisor.");
   const wanted = reviewer &&
     (required || orchestration?.requireReview || profile.review === "always" || ["COMPLEX", "DEEP"].includes(riskLevel) || state.planArtifact.files.length >= 3);

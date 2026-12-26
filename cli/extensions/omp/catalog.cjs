@@ -24,8 +24,11 @@ async function main() {
     const history = require("../../../runtime/interaction/conversation").forConversation(settings || settingsError ? a : null);
     const broken = history.brokenPending(process.cwd());
     const pending = broken ? null : history.getPending(process.cwd());
-    return out({ active, firstRun, settings, settingsError, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), pending: broken ? { invalid: true, files: [], workspace: broken.workspace } : pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(),
-      current: profiles.describe(profiles.getProfile(active.profile)) });
+    // A deleted or broken profile must not close the very menu that offers another one.
+    let current = null, profileError;
+    try { current = profiles.describe(profiles.getProfile(active.profile)); }
+    catch (error) { profileError = "O perfil ativo (" + active.profile + ") não pôde ser lido. Escolha outro em /maestro → Modelos."; }
+    return out({ profileError, active, firstRun, settings, settingsError, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), pending: broken ? { invalid: true, files: [], workspace: broken.workspace } : pending ? { failed: Boolean(pending.repair), files: pending.paths } : null, modes: USER_MODES, profiles: profiles.listProfiles(), current });
   }
   if (command === "set-aside-pending") {
     const release = require("../../../runtime/interaction/result-lifecycle").lockProject(process.cwd());

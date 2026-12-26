@@ -73,4 +73,4 @@ function signalManagedProcess(child, signal) {
   }
   try { child.kill(signal); } catch {}
 }
-module.exports = { ownProcessGroup, signalManagedProcess };
+module.exports = { ownProcessGroup, signalManagedProcess, collectEscaped, signalEscaped };

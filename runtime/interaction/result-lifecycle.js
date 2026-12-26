@@ -9,6 +9,9 @@ const { isTestPath } = require("../verification/input-integrity");
 const { blocked } = require("./task-session");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { commitResult, contentId, editedSince, ownsSession, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
+const { loadGovernanceConfig } = require("../governance/compatibility");
+const { reviewRequiredForRisk } = require("../governance/independent-review");
+const { classifyChange } = require("../governance/change-governance");
 const { excludeMaestroState } = require("./session-scope");
 const { summarizeChange, readPatch, applyChange } = require("./apply-result");
 
@@ -27,7 +30,9 @@ function recordPending(projectPath, { last, pending, state, task, extra, history
     workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths,
     // What each worktree held when the result was ready: later edits by the user are recognised and never deleted.
     sessions: sessionsOf(pending, state).map(session => session.content ? session : { ...session, content: contentId(session.workspace) }),
-    task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)), ...extra };
+    task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)),
+    // The review covers the whole difference from `origin`, which `resultHead` pins.
+    ...(last.risk ? { risk: last.risk } : {}), reviewed: last.review?.verdict === "approve", ...extra };
   history.setPending(projectPath, value);
   return value;
 }
@@ -42,6 +47,13 @@ function finish(projectPath, result, history, outcome) {
   return kept.length ? { kept: kept.map(session => session.workspace) } : {};
 }
 
+// The project may have started to require an independent review after this result was recorded.
+function reviewMissing(projectPath, result) {
+  if (result.reviewed === true) return false;
+  const risk = result.risk || classifyChange({ text: String(result.task || ""), paths: result.paths });
+  return reviewRequiredForRisk(loadGovernanceConfig({ cwd: projectPath }).config, risk);
+}
+
 // Offers a finished result through `ask`. Until the user decides, it stays recorded as pending and the next request continues it.
 async function settleResult(projectPath, result, ask, history = conversation) {
   const files = summarizeChange(result.workspace, { origin: result.origin });
@@ -50,11 +62,13 @@ async function settleResult(projectPath, result, ask, history = conversation) {
   const patch = expectedPatch.toString("utf8");
   const patchTruncated = expectedPatch.length > MAX_PATCH || files.some(file => file.added === null) ||
     !Buffer.from(patch, "utf8").equals(expectedPatch);
-  const action = await ask({ files, verified: result.verified, failed: Boolean(result.repair), testsChanged: result.testsChanged === true,
+  const action = await ask({ files, reviewMissing: reviewMissing(projectPath, result), verified: result.verified, failed: Boolean(result.repair), testsChanged: result.testsChanged === true,
     workspace: result.workspace, patch: patch.slice(0, MAX_PATCH), patchTruncated });
   if (action === "apply") {
     if (patchTruncated) return { ok: false, code: "APPLY_INCOMPLETE_DIFF" };
     if (result.repair) return { ok: false, code: "APPLY_VERIFICATION_FAILED" };
+    // Read again: the rule may have changed while the question was open.
+    if (reviewMissing(projectPath, result)) return { ok: false, code: "APPLY_REVIEW_REQUIRED" };
     try {
       if (result.resultHead && result.resultHead !== headOf(result.workspace)) return { ok: false, code: "APPLY_STALE" };
       applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
