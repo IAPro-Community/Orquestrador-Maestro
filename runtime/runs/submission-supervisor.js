@@ -222,11 +222,12 @@ async function superviseSubmissionOnce({
       }
 
       // The approved Goal limits cover the first attempt too, not only its corrections.
-      let remainingMs;
+      let remainingMs, remainingCalls;
       if (manifest.goalPolicy) {
         const usage = await goalUsage(store, latest);
         remainingMs = manifest.goalPolicy.maxDurationMs - usage.elapsedMs;
-        if (remainingMs <= 0 || usage.providerCalls >= manifest.goalPolicy.maxProviderCalls) {
+        remainingCalls = manifest.goalPolicy.maxProviderCalls - usage.providerCalls;
+        if (remainingMs <= 0 || remainingCalls <= 0) {
           if (!dispatchedAny) {
             // Nothing ran: a correction that waited past the deadline is cancelled, which ends the chain.
             await store.requestRunSubmissionCancellation(submissionId);
@@ -240,7 +241,7 @@ async function superviseSubmissionOnce({
       const prepared = await prepareRun({
         submission: Object.freeze({ ...claimed }), task, signal: controller.signal,
         completedTaskIds: Object.freeze([...outcomes].filter(([, status]) => status === "completed").map(([id]) => id)),
-        ...(remainingMs === undefined ? {} : { remainingMs })
+        ...(remainingMs === undefined ? {} : { remainingMs, remainingCalls })
       });
       if (typeof prepared?.runId !== "string") {
         throw bad("prepareRun must return a persisted Maestro Run ID", "RUN_PROVENANCE_MISMATCH");

@@ -9,7 +9,7 @@ const { stripVTControlCharacters } = require("node:util");
 const { wrapWithAccount } = require("../accounts/nexus");
 const { detectExecutable } = require("../providers/process-execution");
 const { toolMajor, MODEL, QUALIFIED_MODEL } = require("../providers/model-lock");
-const { dependencyMounts, hideDockerHome } = require("../verification/session-command");
+const { dependencyMounts, hideDockerHome, hidePrivateHome } = require("../verification/session-command");
 const { mountLogin } = require("./chat-login");
 const { fault } = require("./chat-workspace");
 
@@ -59,7 +59,7 @@ function sandbox(loc, spec, { check = false, capture = false, login = null, read
   // preferences on the host. Project checks receive an empty home and no network.
   // Read-only mounts and a private network do not stop connections to host sockets (session bus, Docker), so
   // their folders are hidden. A new session also takes away the user's terminal, where a script could type commands.
-  if (check) args.push("--new-session", "--tmpfs", "/run", ...hideDockerHome(), "--unshare-net", "--dir", "/tmp/home", "--setenv", "HOME", "/tmp/home", "--setenv", "CI", "true");
+  if (check) args.push("--new-session", "--tmpfs", "/run", ...hideDockerHome(), ...hidePrivateHome(), "--unshare-net", "--dir", "/tmp/home", "--setenv", "HOME", "/tmp/home", "--setenv", "CI", "true");
   else for (const root of roots) args.push("--overlay-src", root, "--tmp-overlay", root);
   if (login && !check) args.push(...mountLogin(loc, login));
   args.push("--tmpfs", loc.project, "--remount-ro", loc.project, "--tmpfs", loc.dir);

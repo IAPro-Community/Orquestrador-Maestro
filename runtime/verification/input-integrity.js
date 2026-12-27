@@ -29,7 +29,33 @@ const TEST_CLASS = /Tests?\.[^/]+$/;
 const isTestName = relative => TEST_NAME.test(relative) || TEST_CLASS.test(relative);
 // scripts/ and tools/ hold verifier code at the root of the project or of a package, not inside its source folder.
 const SCRIPT_DIR = /^(?:(?!(?:src|lib|source)\/)[^/]+\/)*(?:scripts|tools)(?:\/|$)/;
+// npm also runs the pre and post scripts of the checks Maestro calls.
+const LINT_OR_BUILD = /^(?:pre|post)?(?:lint|build)$/;
+const RUNNER = /^(?:.*[/\\])?(?:node|bun|deno|tsx|ts-node|python[\d.]*|py|bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
 const CHECK_SCRIPT = /test|check|verif/i, NAMED_CHECK = /(?:tests?|specs?|checks?|verify)\.[^.]+$/i;
+const LINT_FILE = /(?:^|[._-])lint\.[^.]+$/i;
+// The commands of a script, each split like the shell does: a quoted path with spaces is one word. An open quote runs to
+// the end, so a long malformed script is still read once.
+const scriptCommands = script => (script.match(/(?:"(?:\\.|[^"\\])*"?|'[^']*'?|[^"';&|()\n])+/g) || []).map(parseShellCommand);
+// Files that decide the result of a script and are named like a check. Other names, such as src/index.js, may be the
+// product itself. In lint and build a file may be only an argument (build src/healthcheck.js), so there it must be run.
+function namedChecks(name, script) {
+  const all = CHECK_SCRIPT.test(name), found = [];
+  if (!all && !LINT_OR_BUILD.test(name)) return found;
+  const add = (word, pattern = NAMED_CHECK) => {
+    const file = path.posix.normalize(word.replaceAll("\\", "/"));
+    if (pattern.test(path.posix.basename(file)) && FILE.test(file) && !/^(?:\.\.?(?:\/|$)|\/)|:/.test(file) && !/[*?{}$<>]/.test(file)) found.push(file);
+  };
+  if (all) for (const word of script.split(/[\s"'=;&|()]+/)) add(word);
+  for (const words of scriptCommands(script)) {
+    if (all) { for (const word of words) add(word.startsWith("-") ? word.split("=").slice(1).join("=") : word); continue; }
+    const start = words.findIndex(word => !/^[A-Za-z_]\w*=/.test(word) && !/^(?:npx|cross-env|env)$/.test(word));
+    if (start < 0) continue;
+    const executed = RUNNER.test(words[start]) ? words.slice(start + 1).find(word => !word.startsWith("-") && FILE.test(word)) : words[start];
+    if (executed) for (const pattern of [NAMED_CHECK, ...(name.endsWith("lint") ? [LINT_FILE] : [])]) add(executed, pattern);
+  }
+  return found;
+}
 function collectInputs(workspacePath, paths) {
   let count = 0;
   const visit = relative => {
@@ -112,12 +138,8 @@ function verifierConfigSnapshot(workspacePath, { exclude = [] } = {}) {
       const pkg = JSON.parse(readBounded(workspacePath, "package.json", MAX_VERIFIER_INPUT_BYTES).toString("utf8"));
       for (const [name, script] of Object.entries(pkg?.scripts || {})) {
         if (typeof script !== "string") continue;
-        // A test named directly by a test script is protected wherever it is and however it is named
-        // (src/integrationtest.js). Other names there, such as src/index.js, may be the product itself.
-        if (CHECK_SCRIPT.test(name)) for (const token of script.split(/[\s"'=;&|()]+/)) {
-          const file = path.posix.normalize(token.replaceAll("\\", "/"));
-          if (NAMED_CHECK.test(path.posix.basename(file)) && FILE.test(file) && !/^(?:\.\.?(?:\/|$)|\/|[a-z]:)/i.test(file) && !/[*?{}$<>]/.test(file)) paths.add(file);
-        }
+        // A check named directly by a script is protected wherever it is and however it is named (src/integrationtest.js).
+        for (const file of namedChecks(name, script)) paths.add(file);
         // Only local paths inside fixed script directories. This is deliberately
         // not a shell parser; ambiguous/unrecognized indirection must not be
         // advertised as fully protected by this guard.

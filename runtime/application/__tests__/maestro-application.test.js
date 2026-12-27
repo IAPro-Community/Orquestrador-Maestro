@@ -120,6 +120,43 @@ test("independent review is opt-in, risk based, and uses a fresh read-only execu
   assert.equal(provider.prompts[1].includes(provider.prompts[0]), false);
 });
 
+test("an approved Goal budget also limits the checks and the reviewer", async (t) => {
+  const run = async (goalBudget, command = "process.exit(0)") => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-goal-budget-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", args, { cwd: root });
+    git("init", "-q"); git("config", "user.email", "test@example.invalid"); git("config", "user.name", "test");
+    fs.writeFileSync(path.join(root, "tracked.js"), "before\n");
+    git("add", "."); git("commit", "-qm", "initial");
+    fs.writeFileSync(path.join(root, "tracked.js"), "changed\n");
+    const provider = new ReviewAdapter(), timeouts = [];
+    const execute = provider.execute.bind(provider);
+    provider.execute = (request) => { timeouts.push(request.timeoutMs); return execute(request); };
+    const app = new MaestroApplication({ projectRoot: root, governance: { features: { independentReview: true } },
+      store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }), providers: new ProviderRegistry([provider]), skills: { get: () => null } });
+    const started = Date.now();
+    const outcome = await app.executeRun({ providerId: "fake", description: "Alterar autenticação", goalBudget,
+      semanticTask: { id: "auth", objective: "Alterar autenticação", title: "Auth", risk: "high", complexity: "complex", changeClass: "security-compliance", acceptanceCriteria: ["tests pass"] },
+      verificationCommands: ["one", "two"].map((name) => ({ name, command: `${process.execPath} -e "${command}"` })) });
+    return { outcome, timeouts, elapsed: Date.now() - started };
+  };
+  const enough = await run({ deadline: Date.now() + 60000, calls: 2 });
+  assert.equal(enough.outcome.review.status, "approved");
+  assert.equal(enough.timeouts.length, 2);
+  assert.ok(enough.timeouts.every((ms) => ms > 0 && ms <= 60000), String(enough.timeouts));
+
+  const lastCall = await run({ deadline: Date.now() + 60000, calls: 1 });
+  assert.equal(lastCall.timeouts.length, 1, "no reviewer call beyond the approved number");
+  assert.equal(lastCall.outcome.review.reason, "REVIEW_CALL_BUDGET_EXHAUSTED");
+  assert.notEqual(lastCall.outcome.run.status, "completed");
+
+  const slow = await run({ deadline: Date.now() + 5000, calls: 5 }, "setTimeout(()=>{},30000)");
+  assert.equal(slow.outcome.verification.status, "failed");
+  assert.deepEqual(slow.outcome.verification.checks.map((check) => check.failureCode), ["VERIFICATION_TIMEOUT", "VERIFICATION_TIMEOUT"]);
+  assert.ok(slow.elapsed < 20000, `took ${slow.elapsed} ms`);
+  assert.equal(slow.timeouts.length, 1, "nothing is reviewed after the deadline");
+});
+
 test("independent review fails closed when the patch is incomplete", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-incomplete-review-"));
   const provider = new ReviewAdapter();

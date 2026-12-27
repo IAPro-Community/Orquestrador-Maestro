@@ -824,6 +824,7 @@ class MaestroApplication {
     }
     const executionTimeoutMs = request.executionTimeoutMs === undefined ? policy.timeoutMs : Math.min(policy.timeoutMs, request.executionTimeoutMs);
     if (!Number.isSafeInteger(executionTimeoutMs) || executionTimeoutMs < 1) throw new TypeError("Invalid execution timeout");
+    const goalDeadline = request.goalBudget?.deadline ?? Infinity;
     const cognitiveBudget = run.metadata?.cognitiveBudget || evaluateCognitiveBudget(request.semanticTask || {}, this.governance.cognitiveBudget);
     const execution = core.createExecution({ id: id("execution"), runId: run.id, stepId: step.id, providerId: provider.id, status: "running", startedAt: new Date().toISOString() });
     const runningRun = { ...run, status: "running", startedAt: execution.startedAt };
@@ -914,7 +915,7 @@ class MaestroApplication {
       }
       handle = await provider.execute({ account: request.account, maxTurns: request.maxTurns, sessionStage: request.interactiveScope?.stage,
         sessionAllowedPaths: request.interactiveScope?.allowedPaths,
-        sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: executionTimeoutMs, onEvent: (event) => this.record(run.id, event.type, event) });
+        sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: Math.max(1, Math.min(executionTimeoutMs, goalDeadline - Date.now())), onEvent: (event) => this.record(run.id, event.type, event) });
       this.activeRuns.set(run.id, handle);
       // Cancellation may race with provider.execute() returning the handle.
       // Register first, then inspect aborted, so neither ordering is missed.
@@ -1101,6 +1102,7 @@ class MaestroApplication {
       commands: verifierConfigDrift || (request.interactiveScope && (stageBlock || executionStatus !== "completed")) ? [] : commands,
       cwd: workspacePath,
       timeoutMs: executionTimeoutMs,
+      deadline: goalDeadline,
       signal,
       notApplicable: !verifierConfigDrift && !stageBlock && verificationApplicability,
       notApplicableReason: verificationReason
@@ -1457,10 +1459,17 @@ class MaestroApplication {
     if (!changes?.available || !changes.patchComplete || !prompt.diffIncluded || prompt.truncated) {
       return Object.freeze({ status: "inconclusive", verdict: "inconclusive", findings: [{ code: "REVIEW_CONTEXT_INCOMPLETE" }], summary: "The reviewer did not receive a complete patch and context.", calls: 0, contextTruncated: prompt.truncated });
     }
+    // The approved Goal limits hold here too. Without the review the Run is not accepted.
+    const { deadline = Infinity, calls = Infinity } = request.goalBudget || {};
+    const timeoutMs = Math.min(getPolicy(request.policyId || "standard")?.timeoutMs ?? Infinity, deadline - Date.now());
+    if (calls < 2 || timeoutMs < 1) { // the implementation already used one call
+      const code = calls < 2 ? "REVIEW_CALL_BUDGET_EXHAUSTED" : "REVIEW_DURATION_BUDGET_EXHAUSTED";
+      return Object.freeze({ status: "inconclusive", verdict: "inconclusive", findings: [{ code }], summary: "The approved Goal limits left no room for the review.", calls: 0, reason: code });
+    }
     const execution = core.createExecution({ id: id("review-execution"), runId: run.id, stepId: step.id, providerId: provider.id, status: "running", startedAt: new Date().toISOString(), metadata: { role: "independent-reviewer", sourceRunId: run.id, contextTruncated: prompt.truncated, reviewBudget: prompt.budget } });
     await this.store.saveExecution(execution); await this.record(run.id, "review.started", { executionId: execution.id });
     try {
-      const handle = await provider.execute({ prompt: prompt.prompt, workspacePath, model: request.reviewerModel || request.model, sandbox: "read-only", sessionId: `review-${crypto.randomUUID()}`, freshSession: true, timeoutMs: getPolicy(request.policyId || "standard")?.timeoutMs, onEvent: (event) => this.record(run.id, event.type, event) });
+      const handle = await provider.execute({ prompt: prompt.prompt, workspacePath, model: request.reviewerModel || request.model, sandbox: "read-only", sessionId: `review-${crypto.randomUUID()}`, freshSession: true, timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined, onEvent: (event) => this.record(run.id, event.type, event) });
       const raw = await handle.result;
       // Reviewer process output is untrusted for persistence: a failed
       // reviewer stderr (or a model summary echoing workspace content) is

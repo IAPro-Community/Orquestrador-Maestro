@@ -101,6 +101,8 @@ test("catalog undo keeps working for a legacy applied record with a conversation
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /"files":\["form\.js","lib\/helper\.js"\]/);
   assert.equal(s.exists("lib/helper.js"), false);
+  const history = JSON.parse(s.read(".orquestrador/runtime/conversation.json"));
+  assert.equal(history.turns.at(-1).outcome, "undone", "the classic history that applied it knows it was undone");
 });
 
 test("the models confirmed on screen are the ones that run, even if another window changes the profile", O, async t => {

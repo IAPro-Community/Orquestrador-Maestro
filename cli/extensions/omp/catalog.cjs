@@ -79,7 +79,8 @@ async function main() {
     const release = require("../../../runtime/interaction/result-lifecycle").lockProject(process.cwd());
     let undone;
     try { undone = undoLastApply(process.cwd(), a || undefined, b); } finally { release(); }
-    const conversation = undone.conversationKey === "legacy" ? a || null : undone.conversationKey;
+    // "legacy" is the classic history, which the Automatic mode also uses, whatever conversation asked for the undo.
+    const conversation = undone.conversationKey === "legacy" ? null : undone.conversationKey;
     require("../../../runtime/interaction/conversation").forConversation(conversation).setLastOutcome(process.cwd(), "undone");
     return out({ files: undone.files });
   }

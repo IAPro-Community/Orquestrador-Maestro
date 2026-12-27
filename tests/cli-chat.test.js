@@ -95,6 +95,25 @@ test("chat uses the selected client, never auto-approves and validates model and
   assert.throws(()=>choose("other"),{code:"CHAT_HOST"});
 });
 
+test("chat checks do not see the folders where credentials are kept", {
+  skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap with overlay, set MAESTRO_CHAT_E2E=1" : false
+}, t => {
+  const {loc} = project(t);
+  // Outside /tmp, which the sandbox always replaces.
+  const user = fs.mkdtempSync("/var/tmp/maestro-chat-home-");
+  t.after(()=>fs.rmSync(user,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(user,".ssh"));
+  fs.writeFileSync(path.join(user,".ssh/id"),"synthetic-key"); fs.writeFileSync(path.join(user,"notes.txt"),"visible");
+  const orig = process.env;
+  process.env = {...orig,NEXUS_REAL_HOME:user};
+  t.after(()=>{process.env=orig;});
+  createCopy(loc);
+  const read = name => sandbox(loc,{executable:"/bin/cat",args:[path.join(user,name)]},{check:true});
+  assert.deepEqual([read("notes.txt").ok,read("notes.txt").diagnostic],[true,"visible"]);
+  const secret = read(".ssh/id");
+  assert.equal(secret.ok,false); assert.doesNotMatch(secret.diagnostic,/synthetic-key/);
+});
+
 test("native sandbox hides checkout, protects Git and user settings, and discards test output", {
   skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap with overlay, set MAESTRO_CHAT_E2E=1" : false
 }, t => {
