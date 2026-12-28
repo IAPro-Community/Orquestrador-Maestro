@@ -86,7 +86,11 @@ Cada tarefa do plano pode declarar `checks`, um comando por critério de aceite:
 "budget": { "maxCostUSD": 5 }
 ```
 
-A correção só é admitida por um worker iniciado com `MAESTRO_GOAL_LOOP=bounded` (desligado por padrão). Um worker sem essa variável também não executa correções que já estavam na fila: elas continuam `PENDING_WORKER`, aparecem em `diagnostics.pausedCorrections` e podem ser canceladas. Cada tentativa é uma nova submissão ligada à anterior, com o mesmo manifesto e recibo; repete apenas as tarefas afetadas e envia ao provider a saída redigida dos checks que falharam.
+A correção só é admitida por um worker iniciado com `MAESTRO_GOAL_LOOP=bounded` (desligado por padrão). Um worker sem essa variável também não executa correções que já estavam na fila: no primeiro polling ele grava a pausa no RunStore (`RECONCILIATION_REQUIRED` com `pause.reason=GOAL_LOOP_PAUSED`). Elas aparecem em `diagnostics.pausedCorrections`, mantêm a reserva do workspace e podem ser canceladas. Um worker iniciado com `bounded` as retoma e reivindica em uma única escrita. Cada tentativa é uma nova submissão ligada à anterior, com o mesmo manifesto e recibo; repete apenas as tarefas afetadas e envia ao provider a saída redigida dos checks que falharam.
+
+**Rollback e versões misturadas:** workers anteriores a esta pausa reivindicam qualquer `PENDING_WORKER`, com ou sem o opt-in, mas nunca `RECONCILIATION_REQUIRED`; por isso a pausa usa esse status em vez de um novo, que faria a versão antiga recusar o RunStore inteiro. A garantia começa quando a pausa é gravada: antes de voltar a versão, rode `runs worker --once` sem `MAESTRO_GOAL_LOOP` e confira `pauseReason` em `runs admissions`. A versão antiga não retoma nem cancela uma correção pausada; faça isso com a versão atual.
+
+`goalPolicy.maxDurationMs` conta desde a primeira submissão, inclusive durante a pausa, e é conferido de novo imediatamente antes de lançar o provider ou o revisor. Vencido o prazo, a chamada não é feita: o Run termina com `GOAL_DEADLINE_EXPIRED` e o Goal com `DURATION_BUDGET_EXHAUSTED`; uma correção que venceu na fila é cancelada com esse mesmo código em `cancelReason`.
 
 A cadeia para quando: passa; a mesma falha se repete; acaba um limite (correções, chamadas, duração ou custo); o verificador ou seus insumos mudaram; a falha não veio de um check; o resultado é incerto (`RECONCILIATION_REQUIRED`); ou a submissão em curso é cancelada. Custo não informado pelo provider fica `desconhecido` e é limitado só por correções, chamadas e duração; custo informado precisa caber em `budget.maxCostUSD` (o padrão 0 bloqueia qualquer custo maior que zero). `maestro run report RUN_ID` mostra tentativas, veredito, motivo de parada e custo.
 
@@ -220,9 +224,9 @@ Bloqueios de admissão são fail-closed e usam códigos estáveis, por exemplo `
 | `COMPLETED` | Todos os Runs de tarefa terminaram; isso não é aprovação do Goal. |
 | `FAILED` / `BLOCKED` / `TIMED_OUT` | Terminal não aprovado; o Goal Loop avalia a correção. |
 | `CANCELLED` | Cancelamento confirmado antes de qualquer dispatch. |
-| `RECONCILIATION_REQUIRED` | Lease expirado ou estado ambíguo; exige inspeção humana. |
+| `RECONCILIATION_REQUIRED` | Lease expirado ou estado ambíguo; exige inspeção humana. Com `pauseReason=GOAL_LOOP_PAUSED`, é só uma correção pausada antes de qualquer dispatch. |
 
-- `PENDING_WORKER` transita atomicamente para `CANCELLED`, sem dispatch.
+- `PENDING_WORKER` e correção pausada transitam atomicamente para `CANCELLED`, sem dispatch.
 - `CLAIMED`, `DISPATCHED` e `CANCEL_REQUESTED` aceitam apenas uma **solicitação** de cancelamento. Efeitos externos podem já ter ocorrido.
 - Cancelamento tardio com resultados mistos permanece `CANCEL_REQUESTED` para revisão operacional; o Maestro não fabrica um terminal.
 - Repetições de cancelamento devolvem o estado atual e não alcançam submissões de outro projeto.

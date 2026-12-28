@@ -1,6 +1,6 @@
 "use strict";
 
-const { validateID, bad } = require("./submission-admission");
+const { validateID, isPausedCorrection, bad } = require("./submission-admission");
 const { superviseSubmissionOnce } = require("./submission-supervisor");
 const { withWorkerLifetime } = require("./provider-lifetime");
 const { createApplicationSubmissionPorts } = require("./application-submission-ports");
@@ -22,7 +22,8 @@ function diagnosticCode(error, fallback) {
  *
  * A crashed or expired claim is never replayed here: the reconciler
  * quarantines it (`RECONCILIATION_REQUIRED`) and a human decides. The worker
- * therefore only ever claims fresh `PENDING_WORKER` entries.
+ * therefore only ever claims fresh `PENDING_WORKER` entries, plus corrections
+ * paused before any dispatch, and those only with the correction opt-in.
  */
 
 function createSubmissionWorker({
@@ -38,6 +39,9 @@ function createSubmissionWorker({
   }
   if (!store?.listRunSubmissions || !store?.getRunSubmission || !store?.claimRunSubmission) {
     throw bad("canonical Maestro RunStore is required", "SUBMISSION_WORKER_UNAVAILABLE");
+  }
+  if (!goalCorrection && !store.pauseRunSubmissionCorrection) {
+    throw bad("the RunStore cannot pause corrections", "SUBMISSION_WORKER_UNAVAILABLE");
   }
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
     throw bad("concurrency must be between 1 and 8", "INVALID_SUBMISSION_WORKER");
@@ -147,10 +151,18 @@ function createSubmissionWorker({
 
   async function performStep() {
     if (stopping) return { claimed: 0, outcomes: [] };
-    // Turning the opt-in off also stops corrections queued while it was on. They stay queued and can be cancelled.
     const queued = (await store.listRunSubmissions({ status: "PENDING_WORKER" }) || []);
-    const pending = goalCorrection ? queued : queued.filter((row) => !row.correction);
-    pausedCorrections = Object.freeze(queued.filter((row) => !pending.includes(row)).map((row) => row.id));
+    const paused = (await store.listRunSubmissions({ status: "RECONCILIATION_REQUIRED" }) || []).filter(isPausedCorrection);
+    // Turning the opt-in off also stops corrections queued while it was on. The pause is written to the store, so a
+    // worker of an older version on the same queue cannot claim them either. Turning it on again resumes them.
+    if (!goalCorrection) {
+      for (const row of queued.filter((item) => item.correction)) {
+        const result = await store.pauseRunSubmissionCorrection(row.id);
+        if (isPausedCorrection(result)) paused.push(result);
+      }
+    }
+    pausedCorrections = Object.freeze(goalCorrection ? [] : paused.map((row) => row.id));
+    const pending = goalCorrection ? [...queued, ...paused] : queued.filter((row) => !row.correction);
     await recoverGoals();
     if (stopping) return { claimed: 0, outcomes: [] };
     const slots = Math.max(0, concurrency - inFlight.size);
@@ -162,7 +174,7 @@ function createSubmissionWorker({
     let claimed = 0;
     const executions = batch.map((row) => {
       const execution = superviseSubmissionOnce({
-        store, submissionId: row.id, workerId,
+        store, submissionId: row.id, workerId, resumePaused: goalCorrection,
         verifyApproval: ports.verifyApproval,
         prepareRun: ports.prepareRun,
         dispatchRun: args => withWorkerLifetime(() => ports.dispatchRun(args)),

@@ -81,3 +81,23 @@ test("checks run by npm scripts are watched, including quoted paths and lint or 
   watched({lint:"'"+'"\\'.repeat(200000),build:'\\"'.repeat(200000)},"src/index.js");
   assert.ok(Date.now()-started<5000,"a malformed script is read in linear time");
 });
+
+test("inline runner programs do not turn data arguments into executed verifier files", t => {
+  const {checkInputsDigest} = require("../input-integrity");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"maestro-inline-verifier-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync("git",args,{cwd:root,stdio:"pipe"});
+  git("init","-q"); git("config","user.name","Fixture"); git("config","user.email","fixture@example.invalid");
+  fs.mkdirSync(path.join(root,"src"));
+  const input=path.join(root,"src","healthcheck.js");
+  fs.writeFileSync(input,"before");
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts:{build:'node -e "console.log(process.argv[1])" src/healthcheck.js'}}));
+  git("add","."); git("commit","-qm","initial");
+  const before=verifierConfigSnapshot(root);
+  assert.equal(before.unsafe,false);
+  assert.equal(before.digest,verifierConfigSnapshot(root).digest);
+  fs.writeFileSync(input,"after");
+  assert.equal(verifierConfigSnapshot(root).digest,before.digest,"a data argument is not the executed verifier");
+  assert.equal(checkInputsDigest(root,[{command:'node -e "' + "console.log('".repeat(30) + 'x' + "')".repeat(30) + '" src/healthcheck.js'}]),
+    checkInputsDigest(root,[{command:'node -e "' + "console.log('".repeat(30) + 'x' + "')".repeat(30) + '" src/healthcheck.js'}]));
+});

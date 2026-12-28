@@ -680,18 +680,80 @@ test("no correction without an approved policy or with the flag off", async (t) 
   assert.equal(off.prompts.length, 1);
 });
 
-test("a correction queued while the opt-in was on waits when the worker restarts without it", async (t) => {
-  const { f, rows, prompts } = await goalChainRun(t, { key: "submit-goal-pause-1", outputs: ["bad", "ok"], goalPolicy: POLICY, steps: 1 });
-  const queued = rows.find((row) => row.correction);
+const startWorker = (f, workerId, goalCorrection) => createSubmissionWorker({ application: f.app, store: f.store,
+  projectRoot: f.projectRoot, workerId, pollIntervalMs: 50, goalCorrection });
+
+// What a worker released before the pause does with the shared file: it knows only these statuses, refuses the whole
+// store on any other, ignores unknown fields, and claims every PENDING_WORKER row whatever the correction opt-in says.
+function olderWorkerClaimable(store) {
+  const known = new Set(["PENDING_WORKER", "CLAIMED", "DISPATCHED", "CANCEL_REQUESTED", "COMPLETED", "FAILED",
+    "BLOCKED", "TIMED_OUT", "CANCELLED", "RECONCILIATION_REQUIRED"]);
+  const rows = JSON.parse(fs.readFileSync(store.filePath, "utf8")).runSubmissions;
+  for (const row of rows) assert.ok(known.has(row.status), `an older worker cannot read ${row.status}`);
+  return rows.filter((row) => row.status === "PENDING_WORKER").map((row) => row.id);
+}
+
+async function queuedCorrection(t, key) {
+  const run = await goalChainRun(t, { key, outputs: ["bad", "ok"], goalPolicy: POLICY, steps: 1 });
+  const queued = run.rows.find((row) => row.correction);
   assert.equal(queued.status, "PENDING_WORKER");
-  const start = (id, goalCorrection) => createSubmissionWorker({ application: f.app, store: f.store, projectRoot: f.projectRoot,
-    workerId: id, pollIntervalMs: 50, goalCorrection });
-  const off = start("worker-goal-off-1", false);
+  return { ...run, queued };
+}
+
+test("a correction queued while the opt-in was on is not claimed when the worker restarts without it", async (t) => {
+  const { f, prompts, queued } = await queuedCorrection(t, "submit-goal-pause-1");
+  const off = startWorker(f, "worker-goal-off-1", false);
   for (let i = 0; i < 2; i++) assert.equal((await off.step()).claimed, 0);
   assert.equal(prompts.length, 1, "no paid call");
   assert.deepEqual(off.diagnostics().pausedCorrections, [queued.id]);
-  assert.equal((await f.store.getRunSubmission(queued.id)).status, "PENDING_WORKER");
-  assert.equal((await start("worker-goal-on-01", true).step()).claimed, 1, "turning it on again resumes");
+  await assert.rejects(f.store.claimRunSubmission(queued.id, { workerId: "worker-direct-01" }), { code: "SUBMISSION_NOT_CLAIMABLE" });
+});
+
+test("a worker of an older version cannot claim a paused correction after a rollback", async (t) => {
+  const { f, prompts, queued } = await queuedCorrection(t, "submit-goal-pause-2");
+  assert.deepEqual(olderWorkerClaimable(f.store), [queued.id], "before the pause an older worker would run it");
+  await startWorker(f, "worker-goal-off-2", false).step();
+  assert.deepEqual(olderWorkerClaimable(f.store), []);
+  const row = await f.store.getRunSubmission(queued.id);
+  assert.equal(row.fence, 0);
+  assert.equal(row.pause.reason, "GOAL_LOOP_PAUSED");
+  assert.equal(prompts.length, 1);
+});
+
+test("a resumed correction runs exactly once even with two workers", async (t) => {
+  const { f, prompts, queued } = await queuedCorrection(t, "submit-goal-pause-3");
+  await startWorker(f, "worker-goal-off-3", false).step();
+  const steps = await Promise.all(["worker-goal-on-03", "worker-goal-on-04"].map((id) => startWorker(f, id, true).step()));
+  assert.equal(steps.reduce((sum, step) => sum + step.claimed, 0), 1);
+  const row = await f.store.getRunSubmission(queued.id);
+  assert.equal(row.status, "COMPLETED");
+  assert.equal(row.fence, 1);
+  assert.equal(row.pause, undefined);
+  assert.equal((await startWorker(f, "worker-goal-on-05", true).step()).claimed, 0);
+  assert.equal(prompts.length, 2);
+  assert.equal((await f.store.listRunSubmissions({})).length, 2, "no second correction was admitted");
+});
+
+test("a paused correction is visible, can be cancelled and never resumes afterwards", async (t) => {
+  const { f, rows, prompts, queued } = await queuedCorrection(t, "submit-goal-pause-4");
+  await startWorker(f, "worker-goal-off-4", false).step();
+  const report = await buildRunReport({ store: f.store, runId: rows[0].runId, projectId: rows[0].projectId });
+  assert.equal(report.goal.stopReason, "GOAL_LOOP_PAUSED");
+  assert.equal((await f.store.requestRunSubmissionCancellation(queued.id)).status, "CANCELLED");
+  assert.equal((await startWorker(f, "worker-goal-on-06", true).step()).claimed, 0);
+  assert.equal(prompts.length, 1);
+});
+
+test("a pause touches neither first attempts nor quarantined work", async (t) => {
+  const { f, queued } = await queuedCorrection(t, "submit-goal-pause-5");
+  const [first] = (await f.store.listRunSubmissions({})).filter((row) => !row.correction);
+  assert.equal((await f.store.pauseRunSubmissionCorrection(first.id)).status, first.status);
+  await f.store.claimRunSubmission(queued.id, { workerId: "worker-crashed-1", leaseMs: 1000 });
+  assert.equal((await f.store.pauseRunSubmissionCorrection(queued.id)).status, "CLAIMED");
+  await new Promise((resolve) => setTimeout(resolve, 1050));
+  await f.store.quarantineExpiredRunSubmission(queued.id);
+  await assert.rejects(f.store.claimRunSubmission(queued.id, { workerId: "worker-goal-on-07", resumePaused: true }),
+    { code: "SUBMISSION_NOT_CLAIMABLE" });
 });
 
 test("a corrected DAG keeps the validated task and re-runs only the failed one", async (t) => {
@@ -734,4 +796,57 @@ test("no task starts after the approved deadline, and a task never gets more tim
   assert.equal(run.prompts.length, 1);
   assert.equal(run.rows[0].status, "BLOCKED");
   assert.ok(timeout <= 60000, String(timeout));
+});
+
+// Moves the clock forward, as if the approved time had passed at that exact moment.
+function clock(t) {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  return (ms) => t.mock.timers.setTime(Date.now() + ms);
+}
+
+test("a deadline that expires between approval and launch blocks the provider call and is recorded", async (t) => {
+  const advance = clock(t);
+  const original = MaestroApplication.prototype.createRun;
+  t.after(() => { MaestroApplication.prototype.createRun = original; });
+  MaestroApplication.prototype.createRun = async function (request) {
+    const prepared = await original.call(this, request);
+    advance(6000); // less than the lease, more than what was left of the Goal
+    return prepared;
+  };
+  const run = await goalChainRun(t, { key: "submit-goal-expire-1", outputs: ["ok"], goalPolicy: { ...POLICY, maxDurationMs: 5000 }, steps: 1 });
+  assert.equal(run.prompts.length, 0, "no provider call after the deadline");
+  assert.equal(run.rows[0].status, "FAILED");
+  assert.equal(run.decision, "BLOCKED_NEEDS_USER");
+  assert.equal(run.report.goal.stopReason, "DURATION_BUDGET_EXHAUSTED");
+  assert.match(run.report.resolution.reason, /GOAL_DEADLINE_EXPIRED/);
+});
+
+test("slow preparation does not extend the approved deadline", async (t) => {
+  const advance = clock(t);
+  const original = JsonFileRunStore.prototype.getExecutableManifest;
+  t.after(() => { JsonFileRunStore.prototype.getExecutableManifest = original; });
+  let launchedAt, timeout;
+  JsonFileRunStore.prototype.getExecutableManifest = async function (id) {
+    advance(2000); // every read of the approved plan is slow, also the ones after the time was sampled
+    return original.call(this, id);
+  };
+  const run = await goalChainRun(t, { key: "submit-goal-expire-2", outputs: ["ok"], goalPolicy: { ...POLICY, maxDurationMs: 60000 }, steps: 1,
+    onExecute: (request) => { timeout = request.timeoutMs; launchedAt = Date.now(); } });
+  const left = Date.parse(run.rows[0].createdAt) + 60000 - launchedAt;
+  assert.equal(run.prompts.length, 1, "a valid deadline launches normally");
+  assert.equal(run.decision, "PASS");
+  assert.ok(timeout > 0 && timeout <= left, `the provider got ${timeout} ms of ${left}`);
+});
+
+test("a Goal that expired while queued is cancelled with a readable reason", async (t) => {
+  const advance = clock(t);
+  const { f, rows, prompts, queued } = await queuedCorrection(t, "submit-goal-expire-3");
+  advance(POLICY.maxDurationMs);
+  await startWorker(f, "worker-goal-on-08", true).step();
+  assert.equal(prompts.length, 1);
+  const row = await f.store.getRunSubmission(queued.id);
+  assert.equal(row.status, "CANCELLED");
+  assert.equal(row.cancelReason, "DURATION_BUDGET_EXHAUSTED");
+  const report = await buildRunReport({ store: f.store, runId: rows[0].runId, projectId: rows[0].projectId });
+  assert.equal(report.goal.stopReason, "DURATION_BUDGET_EXHAUSTED");
 });

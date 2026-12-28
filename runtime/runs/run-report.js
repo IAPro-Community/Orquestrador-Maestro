@@ -45,7 +45,7 @@ async function buildRunReport({ store, runId, projectId }) {
   const attempts = chain.map(row => {
     const record = decisions.find(item => item.submissionId === row.id);
     return {submissionId:safe(row.id), status:safe(row.status), decision:safe(record?.decision),
-      stopReason:safe(record?.reason), totalCostUSD:record?.usage?.totalCostUSD ?? "desconhecido"};
+      stopReason:safe(record?.reason || row.cancelReason || row.pause?.reason), totalCostUSD:record?.usage?.totalCostUSD ?? "desconhecido"};
   });
   return Object.freeze({
     goal: attempts.some(item => item.decision) ? {attempts, verdict:attempts.at(-1).decision,

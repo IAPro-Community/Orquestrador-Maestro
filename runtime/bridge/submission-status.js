@@ -43,6 +43,8 @@ function project(row) {
     owner: "MAESTRO",
     submissionId: row.id,
     status: row.status,
+    ...(row.pause ? { pauseReason: row.pause.reason } : {}),
+    ...(row.cancelReason ? { cancelReason: row.cancelReason } : {}),
     runId: row.runId || null,
     manifestId: row.manifestId || null,
     taskCount: row.taskCount,

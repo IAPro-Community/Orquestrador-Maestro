@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { normalizeAdmission, validateID, validateTaskID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
+const { normalizeAdmission, validateID, validateTaskID, validateWorker, isWorkspaceOccupied, isPausedCorrection, validateAdmissionLedger, bad } = require("../runs/submission-admission");
 const { RunStore } = require("./run-store");
 const { matchesDurableTask } = require("../core/task-identity");
 const { normalizeExecutableManifest, validateStoredExecutableManifest } = require("../runs/executable-manifest");
@@ -259,15 +259,32 @@ class JsonFileRunStore extends RunStore {
     return this._list("runSubmissions", filters, ["projectId", "status"]);
   }
 
-  async claimRunSubmission(submissionId, { workerId, leaseMs = 30000 } = {}) {
+  // Durable pause of a queued correction: no worker, whatever its version, claims it until one resumes it on purpose.
+  async pauseRunSubmissionCorrection(submissionId) {
+    validateID(submissionId, "submissionId");
+    return this._mutate(async () => {
+      const row = this._state.runSubmissions.find((record) => record.id === submissionId);
+      if (!row) return null;
+      if (row.status !== "PENDING_WORKER" || !row.correction) return clone(row);
+      row.status = "RECONCILIATION_REQUIRED";
+      row.updatedAt = new Date().toISOString();
+      row.pause = { reason: "GOAL_LOOP_PAUSED", at: row.updatedAt };
+      await this._flush();
+      return clone(row);
+    });
+  }
+
+  // resumePaused resumes and claims in one write, so a paused correction is never left claimable in between.
+  async claimRunSubmission(submissionId, { workerId, leaseMs = 30000, resumePaused = false } = {}) {
     validateID(submissionId, "submissionId");
     validateWorker(workerId, undefined, leaseMs);
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       if (!row) return null;
-      if (row.status !== "PENDING_WORKER") {
+      if (row.status !== "PENDING_WORKER" && !(resumePaused === true && isPausedCorrection(row))) {
         throw bad("submission cannot be claimed from status " + row.status, "SUBMISSION_NOT_CLAIMABLE");
       }
+      delete row.pause;
       row.fence += 1;
       row.status = "CLAIMED";
       row.workerId = workerId;
@@ -513,18 +530,20 @@ class JsonFileRunStore extends RunStore {
     });
   }
 
-  async requestRunSubmissionCancellation(submissionId) {
+  async requestRunSubmissionCancellation(submissionId, { reason } = {}) {
     validateID(submissionId, "submissionId");
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       if (!row) return null;
-      if (row.status === "PENDING_WORKER") {
+      if (row.status === "PENDING_WORKER" || isPausedCorrection(row)) {
+        delete row.pause;
         row.status = "CANCELLED";
       } else if (row.status === "CLAIMED" || row.status === "DISPATCHED") {
         row.status = "CANCEL_REQUESTED"; // only worker can confirm actual cancellation
       } else {
         return clone(row); // completed, already cancelling, or reconciliation required
       }
+      if (/^[A-Z][A-Z0-9_]{1,63}$/.test(reason || "")) row.cancelReason = reason;
       row.updatedAt = new Date().toISOString();
       await this._flush();
       return clone(row);

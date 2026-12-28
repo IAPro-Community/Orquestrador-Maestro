@@ -34,6 +34,33 @@ const LINT_OR_BUILD = /^(?:pre|post)?(?:lint|build)$/;
 const RUNNER = /^(?:.*[/\\])?(?:node|bun|deno|tsx|ts-node|python[\d.]*|py|bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
 const CHECK_SCRIPT = /test|check|verif/i, NAMED_CHECK = /(?:tests?|specs?|checks?|verify)\.[^.]+$/i;
 const LINT_FILE = /(?:^|[._-])lint\.[^.]+$/i;
+const INLINE_FLAGS = new Map([
+  ["node", new Set(["-e", "--eval", "-p", "--print"])],
+  ["bun", new Set(["-e", "--eval", "-p", "--print"])],
+  ["deno", new Set(["eval"])],
+  ["python", new Set(["-c"])],
+  ["python3", new Set(["-c"])],
+  ["py", new Set(["-c"])],
+  ["bash", new Set(["-c"])],
+  ["sh", new Set(["-c"])],
+  ["zsh", new Set(["-c"])],
+  ["pwsh", new Set(["-command", "-c"])],
+  ["powershell", new Set(["-command", "-c"])]
+]);
+function inlineProgramIndex(words) {
+  const runnerIndex = words.findIndex(word => RUNNER.test(word));
+  if (runnerIndex < 0) return -1;
+  const runner = path.posix.basename(words[runnerIndex].replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase();
+  const flags = INLINE_FLAGS.get(runner);
+  if (!flags) return -1;
+  return words.findIndex((word, index) => index > runnerIndex && flags.has(word.toLowerCase()));
+}
+function commandInputs(words) {
+  const inlineIndex = inlineProgramIndex(words);
+  if (inlineIndex < 0) return words;
+  // The inline program and all later argv entries are code/data, not executed file paths.
+  return words.slice(0, inlineIndex);
+}
 // The commands of a script, each split like the shell does: a quoted path with spaces is one word. An open quote runs to
 // the end, so a long malformed script is still read once.
 const scriptCommands = script => (script.match(/(?:"(?:\\.|[^"\\])*"?|'[^']*'?|[^"';&|()\n])+/g) || []).map(parseShellCommand);
@@ -51,7 +78,9 @@ function namedChecks(name, script) {
     if (all) { for (const word of words) add(word.startsWith("-") ? word.split("=").slice(1).join("=") : word); continue; }
     const start = words.findIndex(word => !/^[A-Za-z_]\w*=/.test(word) && !/^(?:npx|cross-env|env)$/.test(word));
     if (start < 0) continue;
-    const executed = RUNNER.test(words[start]) ? words.slice(start + 1).find(word => !word.startsWith("-") && FILE.test(word)) : words[start];
+    const runnerWords = words.slice(start);
+    if (inlineProgramIndex(runnerWords) >= 0) continue;
+    const executed = RUNNER.test(words[start]) ? runnerWords.slice(1).find(word => !word.startsWith("-") && FILE.test(word)) : words[start];
     if (executed) for (const pattern of [NAMED_CHECK, ...(name.endsWith("lint") ? [LINT_FILE] : [])]) add(executed, pattern);
   }
   return found;
@@ -198,7 +227,7 @@ function checkInputsDigest(workspacePath, checks = []) {
   const root = path.resolve(workspacePath);
   const hash = crypto.createHash("sha256");
   // Same parser that runs the command, so a quoted path with spaces is the file that is really executed.
-  const names = checks.flatMap((check) => parseShellCommand(check.command))
+  const names = checks.flatMap((check) => commandInputs(parseShellCommand(check.command)))
     .map((token) => token.startsWith("-") ? token.split("=").slice(1).join("=") : token)
     .filter((token) => token && /[./\\]/.test(token));
   for (const name of [...new Set(names)].sort()) {

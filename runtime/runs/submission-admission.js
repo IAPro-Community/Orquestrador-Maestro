@@ -122,6 +122,12 @@ function validateWorker(ownerId, fence, leaseMs) {
     throw bad("leaseMs must be between 1000 and 600000");
   }
 }
+// A paused correction is stored as RECONCILIATION_REQUIRED plus this marker. Workers of older versions refuse the whole
+// store on an unknown status and ignore unknown fields, but none of them ever claims this status.
+function isPausedCorrection(row) {
+  return Boolean(row?.pause && row.correction && row.status === "RECONCILIATION_REQUIRED" &&
+    row.runId === null && row.preparedRunId == null && row.taskRuns === undefined);
+}
 function isTerminal(status) { return TERMINAL.has(status); }
 function isWorkspaceOccupied(status) { return ACTIVE.has(status); }
 
@@ -236,5 +242,5 @@ function validateAdmissionLedger(rows) {
   return rows;
 }
 
-module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal,
+module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal, isPausedCorrection,
   isWorkspaceOccupied, validateAdmissionLedger, bad };

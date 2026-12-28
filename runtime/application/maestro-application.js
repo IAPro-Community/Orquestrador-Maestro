@@ -43,6 +43,7 @@ const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { resolveGitContext } = require("../../orquestrador/lib/git-context");
 const { samePhysicalPath } = require("../runs/workspace-authority");
 const { supportsModelLock, toolMajor } = require("../providers/model-lock");
+const { assertBeforeDeadline } = require("../providers/process-execution");
 const { checkSessionScope, editedInputs } = require("../interaction/session-scope");
 
 // A run may execute in any live, attached Git worktree of the registered
@@ -913,9 +914,10 @@ class MaestroApplication {
         if (request.interactiveScope.stage === "implement" && !preDispatchCommands?.length && request.verificationNotApplicable !== true)
           throw new Error("VERIFICATION_COMMANDS_MISSING");
       }
+      assertBeforeDeadline(goalDeadline);
       handle = await provider.execute({ account: request.account, maxTurns: request.maxTurns, sessionStage: request.interactiveScope?.stage,
         sessionAllowedPaths: request.interactiveScope?.allowedPaths,
-        sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: Math.max(1, Math.min(executionTimeoutMs, goalDeadline - Date.now())), onEvent: (event) => this.record(run.id, event.type, event) });
+        sessionToolMajor: request.interactiveScope?.toolMajor, prompt: promptEnvelope.prompt, workspacePath, model: request.model, sandbox: request.sandbox, permissionMode: request.permissionMode, mode: request.mode, agent: request.agent, sessionId: request.sessionId, continue: request.continue, timeoutMs: Math.max(1, Math.min(executionTimeoutMs, goalDeadline - Date.now())), ...(goalDeadline === Infinity ? {} : { deadline: goalDeadline }), onEvent: (event) => this.record(run.id, event.type, event) });
       this.activeRuns.set(run.id, handle);
       // Cancellation may race with provider.execute() returning the handle.
       // Register first, then inspect aborted, so neither ordering is missed.
@@ -998,9 +1000,10 @@ class MaestroApplication {
           maestroPromptManifest: promptEnvelope.manifest.manifestHash
         }
       });
+      const notLaunched = error?.code === "GOAL_DEADLINE_EXPIRED";
       const committedReservation = commitBudgetReservation(run.metadata.resolution.budget.reservation, {
         providerTokens: null,
-        calls: 1,
+        calls: notLaunched ? 0 : 1,
         agentsObserved: null,
         retries: 0,
         escalations: 0,
@@ -1026,7 +1029,7 @@ class MaestroApplication {
       await this._recordTaskOutcomeTransition(task.id, run.id, failedResolution.outcome);
       await this.record(run.id, "budget.committed", { reservationId: committedReservation.id, actual: committedReservation.actual });
       await this.record(run.id, "run.failed", { reason: cleanReason });
-      return { run: await this.store.getRun(run.id), execution: { exitCode: 1, error: cleanReason }, changes: failedChanges, verification: null, review: { status: "disabled", verdict: "not-requested", calls: 0 }, failureClass: "provider-failure", failureKind: "provider", failureCode: "PROVIDER_EXECUTION_FAILED", governanceWarnings: [], governanceBlocking: [], recommendations: [] };
+      return { run: await this.store.getRun(run.id), execution: { exitCode: 1, error: cleanReason }, changes: failedChanges, verification: null, review: { status: "disabled", verdict: "not-requested", calls: 0 }, failureClass: "provider-failure", failureKind: "provider", failureCode: notLaunched ? "GOAL_DEADLINE_EXPIRED" : "PROVIDER_EXECUTION_FAILED", governanceWarnings: [], governanceBlocking: [], recommendations: [] };
     }
     this.activeRuns.delete(run.id);
     if (result?.terminationUncertain) {
@@ -1469,7 +1472,8 @@ class MaestroApplication {
     const execution = core.createExecution({ id: id("review-execution"), runId: run.id, stepId: step.id, providerId: provider.id, status: "running", startedAt: new Date().toISOString(), metadata: { role: "independent-reviewer", sourceRunId: run.id, contextTruncated: prompt.truncated, reviewBudget: prompt.budget } });
     await this.store.saveExecution(execution); await this.record(run.id, "review.started", { executionId: execution.id });
     try {
-      const handle = await provider.execute({ prompt: prompt.prompt, workspacePath, model: request.reviewerModel || request.model, sandbox: "read-only", sessionId: `review-${crypto.randomUUID()}`, freshSession: true, timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined, onEvent: (event) => this.record(run.id, event.type, event) });
+      assertBeforeDeadline(deadline);
+      const handle = await provider.execute({ prompt: prompt.prompt, workspacePath, model: request.reviewerModel || request.model, sandbox: "read-only", sessionId: `review-${crypto.randomUUID()}`, freshSession: true, timeoutMs: Number.isFinite(timeoutMs) ? Math.max(1, Math.min(timeoutMs, deadline - Date.now())) : undefined, ...(deadline === Infinity ? {} : { deadline }), onEvent: (event) => this.record(run.id, event.type, event) });
       const raw = await handle.result;
       // Reviewer process output is untrusted for persistence: a failed
       // reviewer stderr (or a model summary echoing workspace content) is
@@ -1497,6 +1501,10 @@ class MaestroApplication {
       const cleanReviewReason = sanitizeDiagnostic(error && error.message ? error.message : String(error));
       await this.store.saveExecution({ ...execution, status: "failed", completedAt: new Date().toISOString(), metadata: { role: "independent-reviewer", error: cleanReviewReason } });
       await this.record(run.id, "review.failed", { executionId: execution.id, reason: cleanReviewReason });
+      if (error?.code === "GOAL_DEADLINE_EXPIRED") {
+        const code = "REVIEW_DURATION_BUDGET_EXHAUSTED";
+        return Object.freeze({ status: "inconclusive", verdict: "inconclusive", findings: [{ code }], summary: cleanReviewReason, calls: 0, reason: code });
+      }
       return Object.freeze({ status: "inconclusive", verdict: "inconclusive", calls: 1, reason: cleanReviewReason });
     }
   }

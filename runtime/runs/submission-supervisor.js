@@ -1,6 +1,6 @@
 "use strict";
 
-const { validateID, bad } = require("./submission-admission");
+const { validateID, isPausedCorrection, bad } = require("./submission-admission");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
 const { goalUsage } = require("./goal-loop-driver");
 
@@ -66,7 +66,7 @@ function topoOrder(tasks) {
  */
 async function superviseSubmissionOnce({
   store, submissionId, workerId, verifyApproval, prepareRun, dispatchRun,
-  releasePreparedRun, onClaim, leaseMs = 30000, heartbeatMs = 5000
+  releasePreparedRun, onClaim, resumePaused = false, leaseMs = 30000, heartbeatMs = 5000
 } = {}) {
   validateID(submissionId, "submissionId");
   validateID(workerId, "workerId");
@@ -84,7 +84,7 @@ async function superviseSubmissionOnce({
     throw bad("heartbeat must be positive and less than half the lease", "INVALID_SUPERVISOR_LEASE");
   }
   const pending = await store.getRunSubmission(submissionId);
-  if (!pending || pending.status !== "PENDING_WORKER") {
+  if (!pending || (pending.status !== "PENDING_WORKER" && !(resumePaused === true && isPausedCorrection(pending)))) {
     throw bad("only fresh pending submissions may be dispatched", "SUBMISSION_NOT_CLAIMABLE");
   }
   if (await verifyApproval(approvalSubject(pending)) !== true) {
@@ -92,7 +92,7 @@ async function superviseSubmissionOnce({
   }
   // The storage lock is the authoritative concurrency gate. Two processes
   // racing here cannot claim/dispatch the same submission.
-  const claimed = await store.claimRunSubmission(submissionId, { workerId, leaseMs });
+  const claimed = await store.claimRunSubmission(submissionId, { workerId, leaseMs, resumePaused });
   if (!claimed) throw bad("submission disappeared", "SUBMISSION_NOT_CLAIMABLE");
 
   const controller = new AbortController();
@@ -222,15 +222,19 @@ async function superviseSubmissionOnce({
       }
 
       // The approved Goal limits cover the first attempt too, not only its corrections.
-      let remainingMs, remainingCalls;
+      let goalDeadline, remainingCalls;
       if (manifest.goalPolicy) {
-        const usage = await goalUsage(store, latest);
-        remainingMs = manifest.goalPolicy.maxDurationMs - usage.elapsedMs;
+        const sampledAt = Date.now();
+        const usage = await goalUsage(store, latest, sampledAt);
+        const remainingMs = manifest.goalPolicy.maxDurationMs - usage.elapsedMs;
+        // A fixed instant: whatever the preparation takes still counts against the approved time.
+        goalDeadline = sampledAt + remainingMs;
         remainingCalls = manifest.goalPolicy.maxProviderCalls - usage.providerCalls;
         if (remainingMs <= 0 || remainingCalls <= 0) {
           if (!dispatchedAny) {
             // Nothing ran: a correction that waited past the deadline is cancelled, which ends the chain.
-            await store.requestRunSubmissionCancellation(submissionId);
+            await store.requestRunSubmissionCancellation(submissionId, {
+              reason: remainingMs <= 0 ? "DURATION_BUDGET_EXHAUSTED" : "PROVIDER_CALL_BUDGET_EXHAUSTED" });
             return await cancelBeforeDispatch();
           }
           outcomes.set(task.taskId, "blocked");
@@ -241,7 +245,7 @@ async function superviseSubmissionOnce({
       const prepared = await prepareRun({
         submission: Object.freeze({ ...claimed }), task, signal: controller.signal,
         completedTaskIds: Object.freeze([...outcomes].filter(([, status]) => status === "completed").map(([id]) => id)),
-        ...(remainingMs === undefined ? {} : { remainingMs, remainingCalls })
+        ...(goalDeadline === undefined ? {} : { goalDeadline, remainingCalls })
       });
       if (typeof prepared?.runId !== "string") {
         throw bad("prepareRun must return a persisted Maestro Run ID", "RUN_PROVENANCE_MISMATCH");

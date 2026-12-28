@@ -121,7 +121,7 @@ test("independent review is opt-in, risk based, and uses a fresh read-only execu
 });
 
 test("an approved Goal budget also limits the checks and the reviewer", async (t) => {
-  const run = async (goalBudget, command = "process.exit(0)") => {
+  const run = async (goalBudget, command = "process.exit(0)", onRecord = null) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-goal-budget-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const git = (...args) => execFileSync("git", args, { cwd: root });
@@ -134,10 +134,12 @@ test("an approved Goal budget also limits the checks and the reviewer", async (t
     provider.execute = (request) => { timeouts.push(request.timeoutMs); return execute(request); };
     const app = new MaestroApplication({ projectRoot: root, governance: { features: { independentReview: true } },
       store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }), providers: new ProviderRegistry([provider]), skills: { get: () => null } });
+    const record = app.record.bind(app);
+    app.record = async (runId, type, data) => { onRecord?.(type); return record(runId, type, data); };
     const started = Date.now();
     const outcome = await app.executeRun({ providerId: "fake", description: "Alterar autenticação", goalBudget,
       semanticTask: { id: "auth", objective: "Alterar autenticação", title: "Auth", risk: "high", complexity: "complex", changeClass: "security-compliance", acceptanceCriteria: ["tests pass"] },
-      verificationCommands: ["one", "two"].map((name) => ({ name, command: `${process.execPath} -e "${command}"` })) });
+      verificationCommands: ["one", "two"].map((name) => ({ name, command: `"${process.execPath}" -e "${command}"` })) });
     return { outcome, timeouts, elapsed: Date.now() - started };
   };
   const enough = await run({ deadline: Date.now() + 60000, calls: 2 });
@@ -155,6 +157,20 @@ test("an approved Goal budget also limits the checks and the reviewer", async (t
   assert.deepEqual(slow.outcome.verification.checks.map((check) => check.failureCode), ["VERIFICATION_TIMEOUT", "VERIFICATION_TIMEOUT"]);
   assert.ok(slow.elapsed < 20000, `took ${slow.elapsed} ms`);
   assert.equal(slow.timeouts.length, 1, "nothing is reviewed after the deadline");
+
+  const now = Date.now;
+  t.after(() => { Date.now = now; });
+  const expireAt = (event) => (type) => { if (type === event) Date.now = () => now() + 60000; };
+  const beforeLaunch = await run({ deadline: now() + 60000, calls: 2 }, undefined, expireAt("run.started"));
+  Date.now = now;
+  assert.equal(beforeLaunch.timeouts.length, 0, "the implementation is not launched after the deadline");
+  assert.equal(beforeLaunch.outcome.failureCode, "GOAL_DEADLINE_EXPIRED");
+  const beforeReview = await run({ deadline: now() + 60000, calls: 2 }, undefined, expireAt("review.started"));
+  Date.now = now;
+  assert.equal(beforeReview.timeouts.length, 1, "the reviewer is not launched after the deadline");
+  assert.equal(beforeReview.outcome.review.calls, 0);
+  assert.equal(beforeReview.outcome.review.reason, "REVIEW_DURATION_BUDGET_EXHAUSTED");
+  assert.notEqual(beforeReview.outcome.run.status, "completed");
 });
 
 test("independent review fails closed when the patch is incomplete", async () => {

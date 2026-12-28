@@ -54,6 +54,14 @@ function emit(onEvent, type, data) {
   }
 }
 
+// The approved Goal deadline is checked where the call really starts: everything awaited before may have used it up.
+function assertBeforeDeadline(deadline) {
+  if (deadline === undefined || deadline === Infinity || Date.now() < deadline) return;
+  const error = new Error(`GOAL_DEADLINE_EXPIRED: the approved Goal time ended at ${new Date(deadline).toISOString()}, before the provider was launched. No call was made.`);
+  error.code = "GOAL_DEADLINE_EXPIRED";
+  throw error;
+}
+
 function startProcess({ executable: nativeExecutable, args: nativeArgs, request, providerId }) {
   const prompt = requiredPrompt(request);
   // A resolved Nexus account runs the same official CLI inside that account's profile.
@@ -74,6 +82,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     throw error;
   }
   const native = resolveCommand(executable);
+  assertBeforeDeadline(request.deadline);
   const child = spawnProvider(native.command, [...native.prefix, ...commandArgs], {
     cwd: request.workspacePath,
     env: safeEnvironment(request.environment),
@@ -179,7 +188,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     timeout = setTimeout(() => {
       timedOut = true;
       terminate();
-    }, timeoutMs);
+    }, request.deadline === undefined ? timeoutMs : Math.max(1, Math.min(timeoutMs, request.deadline - Date.now())));
   }
 
   emit(request.onEvent, "provider.started", { providerId, pid: child.pid, command: executable });
@@ -253,4 +262,4 @@ function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 102
   });
 }
 
-module.exports = { detectExecutable, startProcess, safeEnvironment, runProbe };
+module.exports = { detectExecutable, startProcess, assertBeforeDeadline, safeEnvironment, runProbe };

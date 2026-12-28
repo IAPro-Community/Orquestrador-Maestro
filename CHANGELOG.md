@@ -103,7 +103,8 @@
 
 - Cada critério de aceite pode declarar um comando de verificação aprovado; só ele prova o critério (#67).
 - Correção automática limitada por `goalPolicy`, opt-in via `MAESTRO_GOAL_LOOP=bounded` (#67).
-- Um worker sem o opt-in não executa correções deixadas na fila por outro que o tinha.
+- Um worker sem o opt-in não executa correções deixadas na fila por outro que o tinha. A pausa fica gravada no RunStore e vale também para workers de versões anteriores.
+- O prazo aprovado do Goal é conferido imediatamente antes de lançar o provider; vencido, nada é chamado e o motivo fica registrado.
 - Se o worker morre, processos do provider que saíram do grupo também são encerrados no Linux.
 - Corrigidos: id curto de tarefa corrompia o ledger; OpenCode 2.x travava headless; processos descendentes sobreviviam ao cancelamento (#48).
 
