@@ -47,15 +47,63 @@ const INLINE_FLAGS = new Map([
   ["pwsh", new Set(["-command", "-c"])],
   ["powershell", new Set(["-command", "-c"])]
 ]);
+const runnerName = word => path.posix.basename(word.replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase();
 function inlineProgramIndex(words) {
   const runnerIndex = words.findIndex(word => RUNNER.test(word));
   if (runnerIndex < 0) return -1;
-  const runner = path.posix.basename(words[runnerIndex].replaceAll("\\", "/")).replace(/\.exe$/i, "").toLowerCase();
-  const flags = INLINE_FLAGS.get(runner);
+  const flags = INLINE_FLAGS.get(runnerName(words[runnerIndex]));
   if (!flags) return -1;
   return words.findIndex((word, index) => index > runnerIndex && flags.has(word.toLowerCase()));
 }
+// Node keeps parsing options after an inline program: `node -e "" --require ./check.js` runs the preload,
+// while the first data argument (or --) ends option parsing, and an -e after the script path is its argument.
+// Only long options take an attached =value; -r=... and -e=... are bad options. A -p/--print program is only
+// the word right after it, so `node -p --require ./check.js main.js` still runs main.js as the script.
+const NODE_PRELOAD_FLAGS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader"]);
+const NODE_VALUE_FLAGS = new Set([
+  "-C", "--conditions", "--input-type", "--env-file", "--env-file-if-exists", "--experimental-config-file",
+  "--experimental-package-map", "--experimental-sea-config", "--build-snapshot-config", "--snapshot-blob",
+  "--openssl-config", "--icu-data-dir", "--localstorage-file", "--redirect-warnings", "--diagnostic-dir",
+  "--report-dir", "--report-directory", "--report-filename", "--tls-keylog", "--allow-fs-read", "--allow-fs-write",
+  "--watch-path", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--disable-warning",
+  "--title", "--inspect-port", "--debug-port", "--dns-result-order", "--disable-proto", "--unhandled-rejections",
+  "--trace-event-categories", "--trace-event-file-pattern", "--trace-require-module", "--test-name-pattern",
+  "--test-skip-pattern", "--experimental-test-tag-filter", "--test-isolation", "--run", "--max-old-space-size",
+  "--stack-trace-limit", "--v8-pool-size", "--max-http-header-size", "--test-concurrency", "--test-timeout"
+]);
+function nodeCommand(words, runnerIndex) {
+  const inputs = words.slice(0, runnerIndex + 1), preloads = [];
+  let inline = false, script = null;
+  for (let index = runnerIndex + 1; index < words.length; index++) {
+    const word = words[index];
+    if (word === "--") { if (!inline) script = words[index + 1] ?? null; break; }
+    if (!word.startsWith("-") || word === "-") { if (!inline) script = word; break; }
+    const equals = word.indexOf("="), attached = equals >= 0 && word.startsWith("--") ? word.slice(equals + 1) : null;
+    const rawName = equals >= 0 ? word.slice(0, equals) : word;
+    const name = rawName.startsWith("--") ? rawName.toLowerCase() : rawName; // -C takes a value, -c does not
+    const next = words[index + 1], separate = equals < 0 && next !== undefined && !next.startsWith("-") ? next : null;
+    if (name === "-e" || name === "--eval" || name === "-p" || name === "--print") {
+      // The inline program itself is code, not an executed file path; --print=... sets no program at all.
+      if (attached !== null) { if (name === "--eval") inline = true; }
+      else if (separate !== null) { inline = true; inputs.push(word); index++; }
+      else inputs.push(word);
+    } else if (NODE_PRELOAD_FLAGS.has(name) || NODE_VALUE_FLAGS.has(name)) {
+      const value = attached ?? separate;
+      if (value && NODE_PRELOAD_FLAGS.has(name)) preloads.push(value);
+      inputs.push(word);
+      if (separate !== null) { inputs.push(separate); index++; }
+    } else inputs.push(word);
+  }
+  return { inline, script, preloads, inputs };
+}
 function commandInputs(words) {
+  const runnerIndex = words.findIndex(word => RUNNER.test(word));
+  if (runnerIndex >= 0 && runnerName(words[runnerIndex]) === "node") {
+    const command = nodeCommand(words, runnerIndex);
+    // Without an inline program every word stays, as before; with one, only the option
+    // region (preloads included) is kept and the program and its data arguments are not.
+    return command.inline ? command.inputs : words;
+  }
   const inlineIndex = inlineProgramIndex(words);
   if (inlineIndex < 0) return words;
   // The inline program and all later argv entries are code/data, not executed file paths.
@@ -79,9 +127,17 @@ function namedChecks(name, script) {
     const start = words.findIndex(word => !/^[A-Za-z_]\w*=/.test(word) && !/^(?:npx|cross-env|env)$/.test(word));
     if (start < 0) continue;
     const runnerWords = words.slice(start);
+    const patterns = [NAMED_CHECK, ...(name.endsWith("lint") ? [LINT_FILE] : [])];
+    if (runnerName(words[start]) === "node") {
+      // Preloads run even beside an inline program; the script is the first positional word.
+      const command = nodeCommand(runnerWords, 0);
+      for (const executed of [...command.preloads, ...(command.script ? [command.script] : [])])
+        for (const pattern of patterns) add(executed, pattern);
+      continue;
+    }
     if (inlineProgramIndex(runnerWords) >= 0) continue;
     const executed = RUNNER.test(words[start]) ? runnerWords.slice(1).find(word => !word.startsWith("-") && FILE.test(word)) : words[start];
-    if (executed) for (const pattern of [NAMED_CHECK, ...(name.endsWith("lint") ? [LINT_FILE] : [])]) add(executed, pattern);
+    if (executed) for (const pattern of patterns) add(executed, pattern);
   }
   return found;
 }
@@ -223,13 +279,19 @@ function isTestPath(relative) {
 // Workspace files named by approved check commands (e.g. `node check.js`).
 // Changing or creating one during the Run invalidates the proof; files they
 // import indirectly are not covered.
+// File names a check command cites, by the same token rule the digest
+// freezes: flag values and executed preloads count, an inline program and
+// its data arguments do not.
+function checkInputNames(command) {
+  return commandInputs(parseShellCommand(command))
+    .map((token) => token.startsWith("-") ? token.split("=").slice(1).join("=") : token)
+    .filter((token) => token && /[./\\]/.test(token));
+}
 function checkInputsDigest(workspacePath, checks = []) {
   const root = path.resolve(workspacePath);
   const hash = crypto.createHash("sha256");
   // Same parser that runs the command, so a quoted path with spaces is the file that is really executed.
-  const names = checks.flatMap((check) => commandInputs(parseShellCommand(check.command)))
-    .map((token) => token.startsWith("-") ? token.split("=").slice(1).join("=") : token)
-    .filter((token) => token && /[./\\]/.test(token));
+  const names = checks.flatMap((check) => checkInputNames(check.command));
   for (const name of [...new Set(names)].sort()) {
     const file = path.resolve(root, name);
     if (!file.startsWith(root + path.sep)) continue;
@@ -243,4 +305,4 @@ function checkInputsDigest(workspacePath, checks = []) {
   return hash.digest("hex");
 }
 
-module.exports = { verifierConfigSnapshot, isVerifierPath, isTestPath, checkInputsDigest };
+module.exports = { verifierConfigSnapshot, isVerifierPath, isTestPath, checkInputsDigest, checkInputNames };

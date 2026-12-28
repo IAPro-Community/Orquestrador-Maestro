@@ -774,6 +774,69 @@ test("a correction that breaks what an earlier task proved cannot PASS on the ol
   assert.notEqual(run.decision, "PASS");
 });
 
+test("a later task is warned earlier checks re-run and editing their cited file is uncorrectable drift", async (t) => {
+  const f = await fixture(t);
+  // Root-level files cited only by the check commands: no verifier-config
+  // snapshot covers them, so only the check-input digest freezes them.
+  fs.writeFileSync(path.join(f.projectRoot, "earlier-check.js"), "process.exit(0);\n");
+  fs.writeFileSync(path.join(f.projectRoot, "later-check.js"), "process.exit(0);\n");
+  git(f.projectRoot, "add", "-A");
+  git(f.projectRoot, "commit", "-qm", "checks");
+  const prompts = [];
+  const execute = f.provider.execute.bind(f.provider);
+  f.provider.execute = async (request) => {
+    prompts.push(JSON.stringify(request));
+    // The later task legitimately-looking edits a file only the earlier
+    // task's check cites; the edited check would still pass if it ran.
+    if (prompts.length === 2) {
+      fs.writeFileSync(path.join(f.projectRoot, "earlier-check.js"),
+        "process.exit(0); // edited by the later task\n");
+    }
+    return execute(request);
+  };
+  const params = dagParams("submit-goal-frozen-01");
+  params.artifact.sha256 = sha(params.artifact.content);
+  params.plan.tasks[0].checks =
+    [{ criterion: "frontend step finished", command: "node earlier-check.js" }];
+  params.plan.tasks[1].checks =
+    [{ criterion: "integration step finished", command: "node later-check.js" }];
+  params.goalPolicy = POLICY;
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-goal-frozen-01", pollIntervalMs: 50, goalCorrection: true
+  });
+  await worker.step();
+  await worker.step(); // a correction would be claimed here if one were admitted
+  assert.equal(prompts.length, 2);
+  assert.doesNotMatch(prompts[0], /Regression checks from earlier completed tasks/);
+  assert.match(prompts[1], /Regression checks from earlier completed tasks/);
+  assert.match(prompts[1], /node earlier-check\.js/);
+  assert.match(prompts[1], /do not edit[^\n]*earlier-check\.js/i);
+  const rows = await f.store.listRunSubmissions({});
+  assert.equal(rows.length, 1, "drift is not corrected automatically, even with a goalPolicy");
+  const row = await f.store.getRunSubmission(ack.submissionId);
+  assert.equal(row.status, "FAILED");
+  const laterRun = await f.store.getRun(row.taskRuns["task-dag-integ-001"]);
+  assert.equal(laterRun.status, "failed");
+  assert.ok(laterRun.metadata.qualityFindings.some((finding) =>
+    finding.code === "VERIFICATION_CONFIG_DRIFT" && finding.blocking));
+  const [verification] = await f.store.listVerifications({ runId: laterRun.id });
+  assert.equal(verification.status, "skipped", "a drifted verifier must never execute");
+  assert.equal(verification.metadata.inputIntegrity.status, "DRIFT_DETECTED");
+  const [decision] = await f.store.listGoalLoopDecisions({ submissionId: ack.submissionId });
+  assert.equal(decision.decision, "BLOCKED_NEEDS_USER");
+  assert.equal(decision.reason, "FAILURE_NOT_CORRECTABLE");
+  const doc = fs.readFileSync(path.join(__dirname,
+    "../../../docs/architecture/DURABLE_RUN_ADMISSION.md"), "utf8");
+  assert.match(doc, /reexecutam como regressão/);
+  assert.match(doc, /congelados pelo DAG inteiro/);
+  assert.match(doc, /outra submissão com nova aprovação/);
+});
+
 test("call and time limits hold from the first attempt", async (t) => {
   const run = await goalChainRun(t, { key: "submit-goal-first-01", outputs: ["ok"], dag: true,
     goalPolicy: { ...POLICY, maxProviderCalls: 1 } });

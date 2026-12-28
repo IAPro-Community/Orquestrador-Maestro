@@ -173,6 +173,28 @@ test("an approved Goal budget also limits the checks and the reviewer", async (t
   assert.notEqual(beforeReview.outcome.run.status, "completed");
 });
 
+test("a Goal deadline that prevents launch persists zero primary calls", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-deadline-no-launch-"));
+  const provider = new FakeAdapter();
+  const app = new MaestroApplication({
+    projectRoot: root,
+    store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }),
+    providers: new ProviderRegistry([provider]),
+    skills: { get: () => null }
+  });
+  const outcome = await app.executeRun({
+    providerId: "fake",
+    description: "Run after the Goal deadline",
+    goalBudget: { deadline: Date.now() - 1, calls: 2 },
+    verificationCommands: []
+  });
+  assert.equal(outcome.failureCode, "GOAL_DEADLINE_EXPIRED");
+  assert.equal(provider.prompts.length, 0, "the provider is not launched");
+  const persisted = await app.store.getRun(outcome.run.id);
+  assert.equal(persisted.metadata.resolution.budget.reservation.actual.calls, 0);
+  assert.equal(persisted.metadata.cognitiveTelemetry.primaryCalls, 0);
+});
+
 test("independent review fails closed when the patch is incomplete", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-incomplete-review-"));
   const provider = new ReviewAdapter();

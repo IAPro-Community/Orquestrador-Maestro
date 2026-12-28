@@ -958,13 +958,16 @@ class MaestroApplication {
       await this.record(run.id, "artifact.created", { artifactId: failedArtifact.id, type: failedArtifact.type });
       await this.store.saveExecution({ ...execution, status: "failed", completedAt, metadata: { error: cleanReason, engineeringContract: executionPackage.engineeringContract } });
       const failedStepRecord = { ...step, status: "failed", completedAt };
-      // Failed-run telemetry: minimal but coherent. The provider call was
-      // attempted (execute and/or result rejected), so primaryCalls is 1;
-      // tokens are null (never invented), source unavailable, scope unknown.
+      // Failed-run telemetry: minimal but coherent. A real attempt
+      // (execute and/or result rejected) counts one primary call; a Goal
+      // deadline that prevented launch counts zero, matching the budget
+      // reservation below. Tokens are null (never invented), source
+      // unavailable, scope unknown.
+      const notLaunched = error?.code === "GOAL_DEADLINE_EXPIRED";
       const failedIdentity = gitIdentityForTelemetry(workspacePath);
       const failedStartedMs = Date.parse(execution.startedAt) || null;
       const failedCompletedMs = Date.parse(completedAt) || null;
-      const failedTelemetry = buildCognitiveTelemetry({
+      const builtFailedTelemetry = buildCognitiveTelemetry({
         budget: cognitiveBudget,
         primaryUsage: {
           tool: provider.id,
@@ -1000,7 +1003,12 @@ class MaestroApplication {
           maestroPromptManifest: promptEnvelope.manifest.manifestHash
         }
       });
-      const notLaunched = error?.code === "GOAL_DEADLINE_EXPIRED";
+      // buildCognitiveTelemetry counts any failure as an attempt; correct
+      // it when nothing was launched so persisted telemetry agrees with
+      // the reservation's calls: 0.
+      const failedTelemetry = notLaunched
+        ? { ...builtFailedTelemetry, primaryCalls: 0 }
+        : builtFailedTelemetry;
       const committedReservation = commitBudgetReservation(run.metadata.resolution.budget.reservation, {
         providerTokens: null,
         calls: notLaunched ? 0 : 1,
