@@ -9,15 +9,15 @@ const { stripVTControlCharacters } = require("node:util");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
 
 const CONFIGURED = Object.freeze({
-  claude: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+  claude: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5"], // 5.5: kept for saved choices
   agy: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]
 });
 const HOMOLOGATED = Object.freeze({ "claude-haiku-5-5": "real", "gpt-6-luna": "real", "gemini-4-neon-medium": "simulated", "opencode/deepseek-v4.1-flash": "simulated" });
 
 // Preference order inside each tier. Strong models plan, light ones edit: a weak plan wastes every call after it.
 const TIERS = Object.freeze({
-  strong: Object.freeze(["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-neon-xhigh", "gemini-4-neon-high"]),
-  medium: Object.freeze(["claude-sonnet-5-5", "gpt-6.2-sol", "gemini-4-neon-medium"]),
+  strong: Object.freeze(["claude-opus-5-6", "gpt-6.3-astra", "gemini-4-neon-xhigh", "gemini-4-neon-high"]),
+  medium: Object.freeze(["claude-sonnet-5-6", "gpt-6.2-sol", "gemini-4-neon-medium"]),
   light: Object.freeze(["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"])
 });
 // Other versions of the same families keep their tier; anything else is unknown (null), never assumed strong or light.

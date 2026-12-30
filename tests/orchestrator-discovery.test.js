@@ -40,9 +40,9 @@ test("balanced discovery adjusts planning effort to the request, explicit prefer
   const simple = await choose("Corrija o texto em form.js");
   const standard = await choose("Validar o nome");
   const complex = await choose("Migração de banco de dados");
-  assert.equal(simple.profile.planner.model, "claude-sonnet-5-5");
-  assert.equal(standard.profile.planner.model, "claude-opus-5-5");
-  assert.equal(complex.profile.planner.model, "claude-opus-5-5");
+  assert.equal(simple.profile.planner.model, "claude-sonnet-5-6");
+  assert.equal(standard.profile.planner.model, "claude-opus-5-6");
+  assert.equal(complex.profile.planner.model, "claude-opus-5-6");
   assert.equal(complex.profile.executor.model, simple.profile.executor.model);
   const selected = complex.routingDecision?.selected;
   assert.ok(selected, "routing decision must expose a selected model");
@@ -146,8 +146,8 @@ test("a preferred eligible Nexus login scopes model listing to that same account
 
 test("routing explains risk, respects a pinned worker and never substitutes an unavailable fixed model", async t => {
   const opts = fixture(t, ["claude"]);
-  const executor = { provider: "claude", model: "claude-sonnet-5-5" };
-  const reviewer = { provider: "claude", model: "claude-opus-5-5" };
+  const executor = { provider: "claude", model: "claude-sonnet-5-6" };
+  const reviewer = { provider: "claude", model: "claude-opus-5-6" };
   const info = await discoverOrchestration({ ...opts, task: "Ajuste de autenticação", settings: { executor, reviewer, review: "auto" } });
   assert.match(info.routing.assessment, /risco.*autenticação/);
   assert.deepEqual(info.profile.executor, executor);
@@ -170,7 +170,7 @@ test("routing evidence does not double count the same run from history and RunSt
   };
   t.mock.method(require("../runtime/interaction/routing-evidence"), "loadRoutingEvidence", async () => history);
   const result = await discoverOrchestration({ ...options, task: "fix typo", store: { listRuns: async () => [run] }, projectId: "project-1" });
-  assert.equal(result.profile.planner.model, "claude-sonnet-5-5", "success as a worker never promotes a light planner");
+  assert.equal(result.profile.planner.model, "claude-sonnet-5-6", "success as a worker never promotes a light planner");
   assert.equal(result.profile.executor.model, "claude-haiku-5-5");
   assert.equal(result.routingDecision.selected.stats.samples, 1);
 });
@@ -294,7 +294,7 @@ test("light models never plan and strong models never edit unless the user pins 
     ? { ok: true, stdout: JSON.stringify({ models: slugs.map(slug => ({ slug, visibility: "list" })) }) } : { ok: false, stdout: "" };
   const run = list(["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]);
   const proven = (model, provider = "claude") => ({ provider, model, samples: 50, validatedSamples: 50, failures: 0, successRate: 1 });
-  const evidence = [[], [proven("claude-haiku-5-5"), proven("gpt-6-luna", "codex")], [proven("claude-opus-5-5")]];
+  const evidence = [[], [proven("claude-haiku-5-5"), proven("gpt-6-luna", "codex")], [proven("claude-opus-5-6")]];
   for (const observed of evidence) for (const preference of ["economy", "balanced", "deep"])
     for (const task of ["Corrija o texto em form.js", "Validar o nome", "Migração de banco de dados"]) {
       const { profile } = await discoverOrchestration({ ...options, run, task, preference, observed });
@@ -318,4 +318,11 @@ test("model tiers cover other versions of known families and leave the rest unkn
   const expected = { "claude-opus-5-6": "strong", "gpt-6-astra": "strong", "gemini-helium-high": "strong", "claude-sonnet-5-6": "medium",
     "gpt-6.1-terra": "medium", "gemini-helium-low": "light", "opencode/deepseek-v4.1-flash-free": "light", "gpt-5.5": null, "local/tiny": null };
   for (const [id, tier] of Object.entries(expected)) assert.equal(modelTier(id), tier, id);
+});
+
+test("the previous Claude generation stays selectable but is never the default", async t => {
+  const options = fixture(t, ["claude"]);
+  const planner = { provider: "claude", model: "claude-opus-5-5" };
+  assert.deepEqual((await discoverOrchestration({ ...options, settings: { planner } })).profile.planner, planner);
+  assert.equal((await discoverOrchestration({ ...options, task: "Validar o nome" })).profile.planner.model, "claude-opus-5-6");
 });

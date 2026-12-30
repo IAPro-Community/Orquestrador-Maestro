@@ -77,7 +77,7 @@ if (kind === "agy") {
   const allowed = (args.find(arg => arg.startsWith("--allowedTools=")) || "").slice(15).split(",");
   const denied = (args.find(arg => arg.startsWith("--disallowedTools=")) || "").slice(18).split(",");
   if (!args.includes("--print") || !args.includes("--model") || !denied.includes("Bash") || args.includes("--dangerously-skip-permissions")) process.exit(21);
-  const reported = scenario === "claude-mismatch" ? "claude-opus-5-5" : model;
+  const reported = scenario === "claude-mismatch" ? "claude-opus-5-6" : model;
   if (process.env.SHIM_NEXUS_PROFILE) fs.appendFileSync(path.join(process.env.HOME, "claude-profiles.log"), process.env.SHIM_NEXUS_PROFILE + "\n");
   emit({ type: "system", subtype: "init", model: reported, session_id: "ses_claude_simulated" });
   if (scenario === "claude-oauth-expired") {

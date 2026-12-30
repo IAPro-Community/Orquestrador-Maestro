@@ -32,7 +32,7 @@ As escolhas personalizadas ficam em `~/.orquestrador/profiles/<nome>.json`:
 
 ```json
 { "version": 2, "id": "meu",
-  "planner":  { "provider": "claude", "model": "claude-opus-5-5", "account": "claude:trabalho" },
+  "planner":  { "provider": "claude", "model": "claude-opus-5-6", "account": "claude:trabalho" },
   "executor": { "provider": "codex",  "model": "gpt-6-luna" },
   "limits": { "planMaxTurns": 8, "implementMaxTurns": 16, "timeoutMs": 600000 } }
 ```

@@ -12,7 +12,7 @@ const profiles = require("./profiles");
 const AUTO_ID = "auto";
 // Strong planner + light executor per harness, in order of preference.
 const CANDIDATES = Object.freeze([
-  Object.freeze({ provider: "claude", planner: "claude-opus-5-5", executor: "claude-haiku-5-5", label: "Claude Opus planeja, Haiku edita" }),
+  Object.freeze({ provider: "claude", planner: "claude-opus-5-6", executor: "claude-haiku-5-5", label: "Claude Opus planeja, Haiku edita" }),
   Object.freeze({ provider: "codex", planner: "gpt-6.3-astra", executor: "gpt-6-luna", label: "Codex Astra planeja, Luna edita" })
 ]);
 

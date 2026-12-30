@@ -16,7 +16,7 @@ describe("OMP orchestration", { concurrency: 3 }, () => {
     const before = fs.readFileSync(path.join(dir, "interaction-state.json"), "utf8");
     assert.equal(JSON.parse(before).mode, "maestro");
     await s.say("corrigir cadastro", "Mudar preferência", "Profundo", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /claude\/claude-opus-5-5/);
+    assert.match(s.dialogs.at(-1).title, /claude\/claude-opus-5-6/);
     assert.equal(s.children.length, 0);
     assert.deepEqual(s.calls(), []);
     assert.deepEqual(s.notes.at(-1), ["editor", "corrigir cadastro"]);

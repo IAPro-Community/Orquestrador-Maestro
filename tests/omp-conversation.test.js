@@ -232,7 +232,7 @@ test("the menu switches models and account; changing models asks for authorisati
   const s = await openUi(t);
   await s.say("onde fica?", "Sim");
   await s.say("", "Modelos", "Recomendado");
-  assert.match(s.status.at(-1), /claude-opus-5-5 \+ claude-haiku-5-5/);
+  assert.match(s.status.at(-1), /claude-opus-5-6 \+ claude-haiku-5-5/);
   await s.say("", "Conta", "claude:spare");
   assert.match(s.status.at(-1), /conta claude:spare/);
   const count = s.dialogs.length;

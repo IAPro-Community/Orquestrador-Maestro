@@ -11,12 +11,13 @@ test("selectModel preserves the legacy matrix when no evidence or explicit targe
 });
 
 test("selectModel honours an explicit target even without observed history", () => {
+  // Not a matrix entry, so only the explicit request can have selected it.
   const selected = selectModel("medium", ["claude"], {
     explicitProvider: "claude",
-    explicitModel: "claude-haiku-5-5"
+    explicitModel: "claude-opus-5-5"
   });
   assert.equal(selected.provider, "claude");
-  assert.equal(selected.model, "claude-haiku-5-5");
+  assert.equal(selected.model, "claude-opus-5-5");
   assert.equal(selected.source, "explicit");
 });
 

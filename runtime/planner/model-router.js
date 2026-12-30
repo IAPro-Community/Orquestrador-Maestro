@@ -44,20 +44,20 @@ const MODEL_MATRIX = Object.freeze({
     preferred: [
       { provider: "opencode", model: "deepseek/deepseek-reasoner-v4", cost: 0.44 },
       { provider: "codex", model: "gpt-4o-mini", cost: 0.15 },
-      { provider: "claude", model: "claude-haiku-4", cost: 1.00 }
+      { provider: "claude", model: "claude-haiku-5-5", cost: 0.10 }
     ]
   },
   complex: {
     preferred: [
-      { provider: "claude", model: "claude-sonnet-4-20250514", cost: 3.00 },
+      { provider: "claude", model: "claude-sonnet-5-6", cost: 2.00 },
       { provider: "codex", model: "o3-mini", cost: 1.10 },
       { provider: "opencode", model: "deepseek/deepseek-reasoner-v4", cost: 0.44 }
     ]
   },
   expert: {
     preferred: [
-      { provider: "claude", model: "claude-opus-4-20250514", cost: 15.00 },
-      { provider: "claude", model: "claude-sonnet-4-20250514", cost: 3.00 },
+      { provider: "claude", model: "claude-opus-5-6", cost: 4.00 },
+      { provider: "claude", model: "claude-sonnet-5-6", cost: 2.00 },
       { provider: "codex", model: "o3", cost: 10.00 }
     ]
   }
