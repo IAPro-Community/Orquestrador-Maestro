@@ -399,7 +399,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
     paths: base === "previous" && previous ? [...(previous.paths || [])] : [] });
   onStage("workspace", state);
   // Freeze verifier commands before the planner receives any task data.
-  const commands = Object.freeze(app.inferProjectVerification(workspace.path).map(command => Object.freeze({ ...command })));
+  const commands = Object.freeze(app.inferProjectVerification(workspace.path, { isolated: true }).map(command => Object.freeze({ ...command })));
   // No test/lint/build scripts: the run still happens, but nothing can prove it. It is recorded as unverified
   // (never "passed") and the caller must show the diff to a human before it reaches the project.
   state.unverified = !commands.length;

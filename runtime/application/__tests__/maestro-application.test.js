@@ -535,5 +535,16 @@ test("project verification ignores symlinked package.json and uses regular stack
   fs.symlinkSync(path.join(outside, "package.json"), path.join(root, "package.json"));
   fs.writeFileSync(path.join(root, "pom.xml"), "<project></project>\n");
   const app = new MaestroApplication({ projectRoot: root, store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }) });
+  const bin = path.join(outside, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, process.platform === "win32" ? "mvn.exe" : "mvn"), "#!/bin/sh\n", { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = bin;
+  t.after(() => { process.env.PATH = previous; });
   assert.deepEqual(app.inferProjectVerification(root), [{ name: "test", command: "mvn test" }]);
+  // Interactive checks run without network or a writable home, where these tools cannot work.
+  assert.deepEqual(app.inferProjectVerification(root, { isolated: true }), []);
+  fs.unlinkSync(path.join(root, "package.json"));
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+  assert.deepEqual(app.inferProjectVerification(root, { isolated: true }), [{ name: "test", command: "npm run test" }]);
 });

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { git } = require("./session-scope");
 const { isSensitivePath } = require("../git/monitor");
-const { inferCommands, inferProjectCommands } = require("../verification/engine");
+const { inferCommands } = require("../verification/engine");
 const { sameRealPath } = require("../path-identity");
 
 const sources = [
@@ -31,8 +31,7 @@ function inspectProject(root, task = "") {
         pkg = parsed;
       } catch { invalidManifest = true; }
     }
-    const npmChecks = inferCommands(pkg).map(check => check.command);
-    const checks = npmChecks.length > 0 ? npmChecks : inferProjectCommands(root).map(check => check.command);
+    const checks = inferCommands(pkg).map(check => check.command);
     const targets = [...new Set([...task.matchAll(/(?:^|\s)@([A-Za-z0-9_][A-Za-z0-9_./-]{0,239})/g)]
       .map(match => match[1]).filter(file => !ignore(file) && !file.split("/").includes("..")))].slice(0, 12);
     const deps = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};

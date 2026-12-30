@@ -766,7 +766,7 @@ class MaestroApplication {
         }
         const outcomeState = result?.run?.metadata?.resolution?.outcome?.state;
         if (result?.run?.status === "cancelled") {
-          return Object.freeze({ ...result, handoff: Object.freeze({ switched: false, providerSwitches: 0, attempts: Object.freeze([Object.freeze({ providerId, model: model || null, runId: result.run.id, status: "cancelled", failureClass: null })]) }) });
+          return Object.freeze({ ...result, handoff: Object.freeze({ switched: attempts.length > 0, providerSwitches: attempts.length, attempts: Object.freeze([...attempts, Object.freeze({ providerId, model: model || null, runId: result.run.id, status: "cancelled", failureClass: null })]) }) });
         }
         if (result?.run?.status === "completed" && (!outcomeState || outcomeState === "validated")) {
           return Object.freeze({
@@ -1035,7 +1035,7 @@ class MaestroApplication {
       });
       await this.store.saveArtifact(failedArtifact);
       await this.record(run.id, "artifact.created", { artifactId: failedArtifact.id, type: failedArtifact.type });
-      await this.store.saveExecution({ ...execution, status: "failed", completedAt, metadata: { error: cleanReason, engineeringContract: executionPackage.engineeringContract } });
+      await this.store.saveExecution({ ...execution, status: cancelledBeforeDispatch ? "cancelled" : "failed", completedAt, metadata: { error: cleanReason, engineeringContract: executionPackage.engineeringContract } });
       const failedStepRecord = { ...step, status: cancelledBeforeDispatch ? "cancelled" : "failed", completedAt };
       // Failed-run telemetry: minimal but coherent. A real attempt
       // (execute and/or result rejected) counts one primary call; a Goal
@@ -1799,7 +1799,9 @@ class MaestroApplication {
     return this.buildPromptEnvelope(executionPackage).prompt;
   }
 
-  inferProjectVerification(workspacePath) {
+  // isolated: checks of an interactive session run without network and with a read-only home. Maven, Gradle and the
+  // others need their caches there and would fail on correct code, so only the project's own npm scripts count.
+  inferProjectVerification(workspacePath, { isolated = false } = {}) {
     const packagePath = path.join(workspacePath, "package.json");
     try {
       const info = fs.lstatSync(packagePath);
@@ -1808,7 +1810,7 @@ class MaestroApplication {
         if (commands.length > 0) return commands;
       }
     } catch { /* missing, symlinked or malformed package.json */ }
-    return inferProjectCommands(workspacePath);
+    return isolated ? [] : inferProjectCommands(workspacePath);
   }
 
   async record(runId, type, data) {

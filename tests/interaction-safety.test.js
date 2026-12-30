@@ -414,6 +414,14 @@ test("project discovery lists checks and mentioned paths without executing scrip
   assert.doesNotMatch(JSON.stringify(info), /env|SYNTHETIC|preinstall|bad/);
 });
 
+test("project discovery announces no check that the isolated session cannot run", t => {
+  const { inspectProject } = require("../runtime/interaction/project-brief");
+  const r = repo(t);
+  fs.rmSync(path.join(r.root, "package.json"), { force: true });
+  fs.writeFileSync(path.join(r.root, "go.mod"), "module x\n");
+  assert.deepEqual(inspectProject(r.root).checks, []);
+});
+
 test("the interactive verifier cannot modify an external or original file on the isolated Linux path", {
   skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap, set MAESTRO_CHAT_E2E=1" : false
 }, async t => {

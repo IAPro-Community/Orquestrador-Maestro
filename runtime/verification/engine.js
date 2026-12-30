@@ -1,6 +1,6 @@
 "use strict";
 
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { sessionCommand } = require("./session-command");
 const { safeEnvironment } = require("../providers/process-execution");
 const { ownProcessGroup, signalManagedProcess } = require("../providers/managed-process");
@@ -10,6 +10,7 @@ const { parseShellCommand } = require("./command-line");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const fs = require("node:fs");
+const os = require("node:os");
 
 const SAFE_SCRIPT_NAMES = new Set(["lint", "typecheck", "test", "tests", "build"]);
 
@@ -27,21 +28,63 @@ function hasRegularMarker(root, file) {
   } catch { return false; }
 }
 
+// Only real executables: runCommand uses no shell, so a Windows .cmd shim cannot start.
+function toolInstalled(name) {
+  const file = process.platform === "win32" ? name + ".exe" : name;
+  return String(process.env.PATH || "").split(path.delimiter).filter(Boolean).some((dir) => {
+    try {
+      fs.accessSync(path.join(dir, file), fs.constants.X_OK);
+      return fs.statSync(path.join(dir, file)).isFile();
+    } catch { return false; }
+  });
+}
+
+const PYTHON_TEST = /^(?:test_.*|.*_test)\.py$/u;
+const NOT_PROJECT_CODE = new Set(["node_modules", "venv", "env", "build", "dist", "site-packages", "__pycache__"]);
+
+// Bounded search for a file pytest collects by default.
+function hasPythonTests(root) {
+  const pending = [[root, 0]];
+  let entries = 0;
+  while (pending.length) {
+    const [directory, depth] = pending.shift();
+    let listed;
+    try { listed = fs.readdirSync(directory, { withFileTypes: true }); } catch { continue; }
+    for (const entry of listed) {
+      if (++entries > 4096) return false;
+      if (entry.isFile() && PYTHON_TEST.test(entry.name)) return true;
+      if (entry.isDirectory() && depth < 6 && !entry.name.startsWith(".") && !NOT_PROJECT_CODE.has(entry.name)) {
+        pending.push([path.join(directory, entry.name), depth + 1]);
+      }
+    }
+  }
+  return false;
+}
+
+// The probe runs outside the project, so a pytest.py in there is never imported.
+function pythonWithPytest() {
+  return ["python3", "python"].find((name) => toolInstalled(name) &&
+    spawnSync(name, ["-c", "import pytest"], { cwd: os.homedir(), env: safeEnvironment(), stdio: "ignore", timeout: 10000, windowsHide: true }).status === 0);
+}
+
 // Stack-agnostic fallback for projects without Node test scripts. The marker
 // files are already covered by verifierConfigSnapshot, so an agent cannot
 // silently replace the build configuration during a durable Run.
+// Nobody declared these commands: one that cannot start here is not inferred,
+// because a missing tool says nothing about the change.
 function inferProjectCommands(workspacePath) {
   if (typeof workspacePath !== "string" || !workspacePath.trim()) return [];
   const root = path.resolve(workspacePath);
-  if (hasRegularMarker(root, "pom.xml")) return [{ name: "test", command: "mvn test" }];
-  if (hasRegularMarker(root, "build.gradle") || hasRegularMarker(root, "build.gradle.kts")) {
-    return [{ name: "test", command: "gradle test" }];
+  const has = (...files) => files.some((file) => hasRegularMarker(root, file));
+  const check = (tool, command) => toolInstalled(tool) ? [{ name: "test", command }] : [];
+  if (has("pom.xml")) return check("mvn", "mvn test");
+  if (has("build.gradle", "build.gradle.kts")) return check("gradle", "gradle test");
+  if (has("pyproject.toml", "requirements.txt")) {
+    const python = hasPythonTests(root) && pythonWithPytest();
+    return python ? [{ name: "test", command: `${python} -m pytest` }] : [];
   }
-  if (hasRegularMarker(root, "pyproject.toml") || hasRegularMarker(root, "requirements.txt")) {
-    return [{ name: "test", command: "python -m pytest" }];
-  }
-  if (hasRegularMarker(root, "go.mod")) return [{ name: "test", command: "go test ./..." }];
-  if (hasRegularMarker(root, "Cargo.toml")) return [{ name: "test", command: "cargo test" }];
+  if (has("go.mod")) return check("go", "go test ./...");
+  if (has("Cargo.toml")) return check("cargo", "cargo test");
   return [];
 }
 function runCommand(command, options = {}) {
