@@ -45,11 +45,8 @@ function addUsage(before, now) {
   // costUSD is additive only when both sides have a known non-negative cost.
   // Optional cache fields stay additive when both are present and otherwise
   // remain unknown rather than becoming zero.
-  const additive = (key, nullable) => {
-    if (before[key] == null || now[key] == null) return nullable ? null : null;
-    return before[key] + now[key];
-  };
-  return Object.freeze({ ...now, ...Object.fromEntries(["inputTokens", "outputTokens", "cachedInputTokens", "cacheWriteTokens", "turns", "costUSD"].map(key => [key, additive(key, true)])) });
+  const additive = key => before[key] == null || now[key] == null ? null : before[key] + now[key];
+  return Object.freeze({ ...now, ...Object.fromEntries(["inputTokens", "outputTokens", "cachedInputTokens", "cacheWriteTokens", "turns", "costUSD"].map(key => [key, additive(key)])) });
 }
 
 const total = usage => usage?.inputTokens != null && usage?.outputTokens != null ? usage.inputTokens + usage.outputTokens : null;
