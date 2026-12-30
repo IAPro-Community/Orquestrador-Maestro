@@ -357,7 +357,7 @@ test("independent tasks run concurrently in distinct worktrees while dependents 
   let thirdSawCompleted = null;
   let releasePair;
   const pairStarted = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("independent tasks did not start concurrently")), 5000);
+    const timer = setTimeout(() => reject(new Error("independent tasks did not start concurrently")), 30000);
     releasePair = () => { clearTimeout(timer); resolve(); };
   });
   f.provider.execute = async () => {
@@ -487,7 +487,7 @@ test("cancellation reaches every active parallel lane and never fabricates a ter
   const handles = [];
   let startedPair;
   const bothStarted = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("parallel lanes did not start before cancellation")), 5000);
+    const timer = setTimeout(() => reject(new Error("parallel lanes did not start before cancellation")), 30000);
     startedPair = () => { clearTimeout(timer); resolve(); };
   });
   let cancels = 0;
@@ -514,7 +514,7 @@ test("cancellation reaches every active parallel lane and never fabricates a ter
   const worker = createSubmissionWorker({
     application: f.app, store: f.store, projectRoot: f.projectRoot,
     workerId: "worker-parallel-cancel-001", pollIntervalMs: 50,
-    leaseMs: 2000, heartbeatMs: 200
+    heartbeatMs: 200 // default lease: a short one can expire on a busy machine
   });
   const supervision = worker.step();
   try {

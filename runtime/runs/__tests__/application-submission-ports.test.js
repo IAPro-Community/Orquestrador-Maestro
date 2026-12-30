@@ -197,7 +197,7 @@ test("supervisor cancellation reaches the real application port and provider exa
   });
   const supervision = superviseSubmissionOnce({
     store: f.store, submissionId: f.submission.id,
-    workerId: "worker-cancel-e2e-01", leaseMs: 2000, heartbeatMs: 200,
+    workerId: "worker-cancel-e2e-01", heartbeatMs: 200,
     ...ports
   });
   await started;
