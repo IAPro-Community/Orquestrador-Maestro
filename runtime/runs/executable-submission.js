@@ -359,12 +359,13 @@ function createTrustedApprovalVerifier({ store }) {
   };
 }
 
-async function resolveProjectIdForRoot({ store, projectRoot }) {
+async function resolveProjectIdForRoot({ store, projectRoot, optional = false }) {
   const projects = await store.listProjects();
   const matches = [];
   for (const project of projects || []) {
     if (project?.path && samePhysicalPath(project.path, projectRoot)) matches.push(project.id);
   }
+  if (matches.length === 0 && optional) return null;
   if (matches.length !== 1) {
     throw bad("project root must match exactly one registered Maestro project",
       "PROJECT_SCOPE_MISMATCH");

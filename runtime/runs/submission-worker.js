@@ -62,10 +62,15 @@ function createSubmissionWorker({
   let stopping = false;
   let stepPending = null;
   let projectIdPromise = null;
+  // undefined: this folder is not a registered project yet, so nothing can be queued for it. Asked again on each poll.
   function workerProjectId() {
     if (typeof store.listProjects !== "function") return Promise.resolve(null);
     if (!projectIdPromise) {
-      projectIdPromise = resolveProjectIdForRoot({ store, projectRoot }).catch((error) => {
+      projectIdPromise = resolveProjectIdForRoot({ store, projectRoot, optional: true }).then((projectId) => {
+        if (projectId !== null) return projectId;
+        projectIdPromise = null;
+        return undefined;
+      }, (error) => {
         projectIdPromise = null;
         throw error;
       });
@@ -166,6 +171,7 @@ function createSubmissionWorker({
   async function performStep() {
     if (stopping) return { claimed: 0, outcomes: [] };
     const projectId = await workerProjectId();
+    if (projectId === undefined) return { claimed: 0, outcomes: [] };
     const allQueued = (await store.listRunSubmissions({ status: "PENDING_WORKER", ...(projectId ? { projectId } : {}) }) || []);
     const queued = projectId ? allQueued.filter((row) => row?.projectId === projectId) : allQueued;
     const allPaused = (await store.listRunSubmissions({ status: "RECONCILIATION_REQUIRED", ...(projectId ? { projectId } : {}) }) || []).filter(isPausedCorrection);

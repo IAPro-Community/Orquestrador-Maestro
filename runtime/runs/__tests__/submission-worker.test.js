@@ -137,6 +137,26 @@ test("worker only claims and recovers submissions for its own project root", asy
   assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "PENDING_WORKER");
 });
 
+test("worker stays idle and healthy until its project is registered", async (t) => {
+  const f = await fixture(t);
+  const root = path.join(path.dirname(f.projectRoot), "new-project");
+  fs.mkdirSync(root);
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: root, workerId: "worker-idle-001", pollIntervalMs: 50
+  });
+  const idle = await worker.step();
+  assert.equal(idle.claimed, 0);
+  assert.equal(idle.healthy, true);
+  await f.store.createProject({ id: "project-worker-new", path: root });
+  assert.equal((await worker.step()).healthy, true);
+  // Two projects for the same folder stay an error: the worker cannot choose one.
+  await f.store.createProject({ id: "project-worker-copy", path: root });
+  const ambiguous = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: root, workerId: "worker-idle-002", pollIntervalMs: 50
+  });
+  await assert.rejects(ambiguous.step(), { code: "PROJECT_SCOPE_MISMATCH" });
+});
+
 test("worker loop drains new pending submissions and stops cleanly", async (t) => {
   const f = await fixture(t);
   const registry = new ProviderRegistry([f.provider]);
