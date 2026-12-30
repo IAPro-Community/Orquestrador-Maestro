@@ -195,7 +195,7 @@ describe("OMP TUI", { concurrency: 3 }, () => {
     await choose(o, /Pronto/);
     await o.waitFor(/Aplicado/);
     o.type("/jobs");
-    const jobs = await o.waitFor(/maestro-implement/);
+    const jobs = await o.waitFor(/Background Jobs[\s\S]*maestro-implement/);
     assert.match(jobs, /agy\/gemini-4-neon-medium/);
     assert.match(jobs, /opencode\/deepseek-v4\.1-flash/);
     assert.doesNotMatch(jobs.slice(jobs.indexOf("Background Jobs")), /TASK_MARKER_E2E|form\.js/);

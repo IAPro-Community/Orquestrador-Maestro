@@ -95,6 +95,21 @@ class OpenCodeAdapter extends ProviderAdapter {
   // reported honestly as false and any explicit sandbox request is refused
   // (fail-closed) instead of being silently ignored.
   async capabilities() { return capabilities({ headless: true, structuredEvents: true, streaming: true, sessionResume: true, modelSelection: true, mcp: true }); }
+  async sessionCapabilities() {
+    const caps = await this.capabilities();
+    return Object.freeze({
+      explicitModelSelection: Boolean(caps.modelSelection && typeof this.supportsExplicitModelLock === "function" && typeof this.observeModelLock === "function"),
+      sessionManagement: false,
+      streamingEvents: caps.streaming && caps.structuredEvents,
+      toolExecution: true,
+      permissionControl: true,
+      interruption: true,
+      contextInjection: true,
+      usageMetrics: true,
+      accountManagement: false,
+      nonInteractiveExecution: caps.headless
+    });
+  }
   supportsExplicitModelLock(model) { return typeof model === "string" && QUALIFIED_MODEL.test(model); }
   async observeModelLock(model, result, { workspacePath, toolMajor, account } = {}) {
     const observed = checkModelLock(this.id, model, result.stdout, result.stdoutTruncated);

@@ -34,17 +34,19 @@ function assertKnownCollection(collection) {
  * Linux, and macOS. Each mutation atomically replaces one private JSON file.
  */
 class JsonFileRunStore extends RunStore {
-  constructor({ filePath, lockTimeoutMs = 60_000, lockStaleMs = 30_000, lockRetryMs = 25 } = {}) {
+  constructor({ filePath, lockTimeoutMs = 60_000, lockStaleMs = 30_000, lockRetryMs = 25, readOnly = false } = {}) {
     super();
     if (typeof filePath !== "string" || filePath.trim() === "") throw new TypeError("filePath must be a non-empty string");
     for (const [name, value] of Object.entries({ lockTimeoutMs, lockStaleMs, lockRetryMs })) {
       if (!Number.isInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive integer`);
     }
+    if (typeof readOnly !== "boolean") throw new TypeError("readOnly must be a boolean");
     this.filePath = path.resolve(filePath);
     this.lockPath = `${this.filePath}.lock`;
     this.lockTimeoutMs = lockTimeoutMs;
     this.lockStaleMs = lockStaleMs;
     this.lockRetryMs = lockRetryMs;
+    this.readOnly = readOnly;
     this._state = null;
     this._mutation = Promise.resolve();
     this._lastWriteMtime = null;
@@ -55,6 +57,10 @@ class JsonFileRunStore extends RunStore {
     if (this._state) return;
     if (this._initializing) return this._initializing;
     this._initializing = (async () => {
+      if (this.readOnly) {
+        await this._reloadFromDisk({ createIfMissing: false });
+        return;
+      }
       await fs.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
       const release = await this._acquireFileLock();
       try {
@@ -671,6 +677,7 @@ class JsonFileRunStore extends RunStore {
   }
 
   async _mutate(operation) {
+    if (this.readOnly) throw new Error("RunStore is read-only");
     const next = this._mutation.then(async () => {
       await this.initialize();
       const release = await this._acquireFileLock();
@@ -746,15 +753,18 @@ class JsonFileRunStore extends RunStore {
     const startedAt = Date.now();
     const token = `${process.pid}-${crypto.randomUUID()}`;
     while (true) {
+      let handle = null;
+      let created = false;
       try {
-        const handle = await fs.open(this.lockPath, "wx", 0o600);
-        try {
-          await handle.writeFile(JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), "utf8");
-        } finally {
-          await handle.close();
-        }
+        handle = await fs.open(this.lockPath, "wx", 0o600);
+        created = true;
+        await handle.writeFile(JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), "utf8");
+        await handle.close();
+        handle = null;
         return async () => this._releaseFileLock(token);
       } catch (error) {
+        if (handle) { try { await handle.close(); } catch { /* best-effort */ } }
+        if (created) { try { await fs.unlink(this.lockPath); } catch { /* best-effort */ } }
         // On Windows, opening an existing/contended lock with "wx" may
         // surface as EPERM or EBUSY instead of EEXIST. Treat EPERM/EBUSY as contention only
         // when the lock path can actually be observed; otherwise preserve the
@@ -874,6 +884,15 @@ class JsonFileRunStore extends RunStore {
       receiptIds.add(row.id);
     }
     validateAdmissionLedger(state.runSubmissions);
+    const decisionIds = new Set();
+    const decisionSubmissions = new Set();
+    for (const row of state.goalLoopDecisions || []) {
+      const decision = validateGoalLoopDecision(row);
+      if (decisionIds.has(decision.id)) throw new Error("RunStore has duplicate goal loop decision");
+      if (decisionSubmissions.has(decision.submissionId)) throw new Error("RunStore has multiple goal loop decisions for one submission");
+      decisionIds.add(decision.id);
+      decisionSubmissions.add(decision.submissionId);
+    }
     for (const collection of COLLECTIONS) {
       if (!Array.isArray(state[collection])) throw new Error(`RunStore data is missing collection: ${collection}`);
     }

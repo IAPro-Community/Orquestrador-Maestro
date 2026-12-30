@@ -15,10 +15,18 @@ class GraphValidator {
       });
     }
 
-    const opts = options || {};
-    const blockers = [...(proposal.blockers || [])];
-    const warnings = [...(proposal.warnings || [])];
-    const tasks = proposal.tasks || [];
+    const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+    const blockers = Array.isArray(proposal.blockers) ? [...proposal.blockers] : [];
+    const warnings = Array.isArray(proposal.warnings) ? [...proposal.warnings] : [];
+    const rawTasks = Array.isArray(proposal.tasks) ? proposal.tasks : [];
+    if (!Array.isArray(proposal.tasks)) {
+      blockers.push({ code: "INVALID_TASK_GRAPH", message: "Proposal tasks must be an array" });
+    }
+    const invalidTaskEntries = rawTasks.filter((task) => !task || typeof task !== "object" || Array.isArray(task));
+    if (invalidTaskEntries.length > 0) {
+      blockers.push({ code: "INVALID_TASK_ENTRY", message: `Proposal contains ${invalidTaskEntries.length} malformed task entries` });
+    }
+    const tasks = rawTasks.filter((task) => task && typeof task === "object" && !Array.isArray(task));
 
     if (tasks.length === 0 && opts.requireTasks !== false) {
       blockers.push({ code: "EMPTY_TASK_GRAPH", message: "Proposal contains no tasks" });
@@ -38,7 +46,7 @@ class GraphValidator {
         blockers.push({ code: "UNJUSTIFIED_REQUIRED_DEPENDENCY", message: `Task "${task.title}" requires a scope justification before execution.`, taskId: task.id });
       }
 
-      if (task.title && GENERIC_TITLES.includes(task.title.trim().toUpperCase())) {
+      if (typeof task.title === "string" && task.title && GENERIC_TITLES.includes(task.title.trim().toUpperCase())) {
         blockers.push({
           code: "GENERIC_TASK_TITLE_REJECTED",
           message: `Task title "${task.title}" is a generic workflow phase. Use a descriptive engineering title.`,
@@ -65,7 +73,7 @@ class GraphValidator {
       }
     }
 
-    for (const assumption of proposal.assumptions || []) {
+    for (const assumption of Array.isArray(proposal.assumptions) ? proposal.assumptions : []) {
       if (assumption && assumption.critical) {
         blockers.push({
           code: "CRITICAL_ASSUMPTION_REQUIRES_REFINEMENT",
@@ -103,11 +111,11 @@ class GraphValidator {
   }
 
   static _normalizeProposal(proposal) {
-    const normalizedTasks = (proposal.tasks || []).map((t) =>
+    const normalizedTasks = (Array.isArray(proposal.tasks) ? proposal.tasks : []).map((t) =>
       createSemanticTask({
         ...t,
-        title: t.title.trim(),
-        objective: t.objective.trim()
+        title: typeof t.title === "string" ? t.title.trim() : "",
+        objective: typeof t.objective === "string" ? t.objective.trim() : ""
       })
     );
 
@@ -138,13 +146,13 @@ class GraphValidator {
     const isBackendOnly = facts.get("project.frontend") === null || facts.get("frontend") === null || facts.get("architecture") === "backend-only";
     const dbType = String(facts.get("database.type") || facts.get("database") || "").toLowerCase();
 
-    const userDecisions = (missionBrief?.userDecisions || []).map((d) => String(d).toLowerCase());
-    const constraints = (missionBrief?.constraints || []).map((c) => String(c).toLowerCase());
+    const userDecisions = (Array.isArray(missionBrief?.userDecisions) ? missionBrief.userDecisions : []).map((d) => String(d).toLowerCase());
+    const constraints = (Array.isArray(missionBrief?.constraints) ? missionBrief.constraints : []).map((c) => String(c).toLowerCase());
     const reusePersistence = userDecisions.some((d) => /\b(reutilizar|reuso|manter|preserve|keep|reuse)\b.*\b(persistencia|persistência|banco|database|db)\b/i.test(d)) ||
       constraints.some((c) => /\b(reutilizar|reuso|manter|preserve|keep|reuse)\b.*\b(persistencia|persistência|banco|database|db)\b/i.test(c));
 
     for (const task of tasks) {
-      const text = `${task.title} ${task.objective}`.toLowerCase();
+      const text = `${typeof task.title === "string" ? task.title : ""} ${typeof task.objective === "string" ? task.objective : ""}`.toLowerCase();
 
       if (isBackendOnly) {
         if ((task.requiredCapabilities || []).includes("frontend") || /\b(react|vue|angular|svelte|frontend|ui form|html template)\b/i.test(text)) {

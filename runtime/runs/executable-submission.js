@@ -177,6 +177,12 @@ function supportedSandbox(adapter, caps, requested) {
   return false;
 }
 
+function supportsCertifiedModel(adapter, model) {
+  if (typeof adapter?.supportsExplicitModelLock !== "function" ||
+      typeof adapter?.observeModelLock !== "function") return false;
+  try { return adapter.supportsExplicitModelLock(model) === true; } catch { return false; }
+}
+
 async function validateAssignment({ raw, taskId, providers, tasks }) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw invalidParams("assignment for task " + taskId + " must be an object");
@@ -215,10 +221,8 @@ async function validateAssignment({ raw, taskId, providers, tasks }) {
     throw bad("provider " + raw.providerId + " does not support the requested sandbox mode",
       "SANDBOX_NOT_SUPPORTED");
   }
-  if (raw.model && raw.model !== "default") {
-    // v1 dispatch is certified for the provider default model only; a
-    // specific model is accepted in previews but not in durable admission.
-    throw bad("model-specific dispatch is not certified by the current adapters",
+  if (raw.model && raw.model !== "default" && !supportsCertifiedModel(adapter, raw.model)) {
+    throw bad("model-specific dispatch is not certified by the current adapter",
       "MODEL_LOCK_DISPATCH_UNSUPPORTED");
   }
   if (!tasks.some((task) => task.id === taskId)) {
@@ -331,11 +335,27 @@ function createTrustedApprovalVerifier({ store }) {
         return false;
       }
     }
-    return receipt.manifestId === subject.manifestId &&
+    if (!(receipt.manifestId === subject.manifestId &&
       receipt.manifestDigest === manifestDigest &&
       receipt.planDigest === subject.planDigest &&
       receipt.artifactDigest === subject.artifactDigest &&
-      receipt.projectId === subject.projectId;
+      receipt.projectId === subject.projectId)) {
+      return false;
+    }
+    if (Array.isArray(subject.executableTasks)) {
+      if (subject.executableTasks.length !== receipt.tasks.length) return false;
+      for (let index = 0; index < subject.executableTasks.length; index++) {
+        const expected = subject.executableTasks[index];
+        const bound = receipt.tasks[index];
+        if (!expected || !bound ||
+            bound.taskId !== expected.taskId ||
+            bound.promptDigest !== expected.promptDigest ||
+            bound.acceptanceDigest !== expected.acceptanceDigest) {
+          return false;
+        }
+      }
+    }
+    return true;
   };
 }
 
@@ -577,6 +597,7 @@ module.exports = {
   createApprovedTaskResolver,
   acceptanceBinding,
   resolveProjectIdForRoot,
+  supportsCertifiedModel,
   submitExecutablePlan,
   validateArtifact,
   validateSubmissionPlan

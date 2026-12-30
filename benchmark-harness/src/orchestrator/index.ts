@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import type { BenchmarkScenario } from '../types/scenario.js';
 import type { BenchmarkRunReport, RunStatus, Condition } from '../types/run.js';
 import type { AgentDriver, DriverExecuteOptions } from '../types/driver.js';
+import { parseCondition, unsupportedConditionMessage, isSafePairId, deterministicArmsPairId } from '../conditions.js';
 import type { TokenUsage } from '../types/tokens.js';
 import { TokenSource, TokenConfidence } from '../types/tokens.js';
 import { createUnavailableTokens } from '../utils/tokens.js';
@@ -97,8 +98,13 @@ export async function orchestrateRun(
     forwardedEnvNames = [],
   } = options;
 
+  const validCondition = parseCondition(condition);
+  if (!validCondition) {
+    throw new Error(unsupportedConditionMessage(condition));
+  }
+
   // Select the appropriate driver based on condition
-  const isMaestroCondition = condition === 'maestro' || condition === 'maestro-focus' || condition === 'maestro-adaptive';
+  const isMaestroCondition = validCondition !== 'vanilla';
   const activeDriver = isMaestroCondition && maestroDriver ? maestroDriver : driver;
 
   const runId = randomUUID();
@@ -131,10 +137,11 @@ export async function orchestrateRun(
       conditionEnv.MAESTRO_BENCHMARK_MARKER_NONCE = markerNonce;
       conditionEnv.MAESTRO_BENCHMARK_USAGE = '1';
     }
-    if (condition === 'maestro-adaptive') {
+    if (validCondition === 'maestro-adaptive') {
       const policyId = env.BENCHMARK_ADAPTIVE_POLICY_ID ?? process.env.BENCHMARK_ADAPTIVE_POLICY_ID;
       const policyFingerprint = env.BENCHMARK_ADAPTIVE_POLICY_FINGERPRINT ?? process.env.BENCHMARK_ADAPTIVE_POLICY_FINGERPRINT;
       if (!pairId) throw new Error('maestro-adaptive requires a pairId');
+      if (!isSafePairId(pairId)) throw new Error('maestro-adaptive pairId must be an opaque non-sensitive identifier');
       if (!policyId || !policyFingerprint) throw new Error('maestro-adaptive requires canonical benchmark policy identity');
       conditionEnv.MAESTRO_ADAPTIVE_POLICY_ID = policyId;
       conditionEnv.MAESTRO_ADAPTIVE_POLICY_FINGERPRINT = policyFingerprint;
@@ -151,11 +158,11 @@ export async function orchestrateRun(
       timeoutMs: timeoutMs ?? scenario.limits.maxTimeMs ?? 300_000,
       model: overrideModel ?? scenario.model ?? process.env.BENCHMARK_MODEL ?? 'deepseek/deepseek-v4-flash',
       env: conditionEnv,
-      condition,
+      condition: validCondition,
       pairId,
     };
 
-    const task = condition === 'maestro-focus'
+    const task = validCondition === 'maestro-focus'
       ? `${scenario.task}\n\nInteraction profile: focus\nCommunication requirements: expose current state; show next action when required; suppress unrelated tangents; completion requires evidence.`
       : scenario.task;
 
@@ -239,7 +246,7 @@ export async function orchestrateRun(
       pairId?: string;
     } | undefined;
     const missionResolution = driverResult.metadata?.missionResolution as BenchmarkRunReport["resolution"] | undefined;
-    const adaptiveIdentityValid = condition !== 'maestro-adaptive'
+    const adaptiveIdentityValid = validCondition !== 'maestro-adaptive'
       || (
         adaptiveMetadata?.confirmed === true
         && adaptiveMetadata.policyId === conditionEnv.MAESTRO_ADAPTIVE_POLICY_ID
@@ -313,7 +320,7 @@ export async function orchestrateRun(
       provider: activeDriver.name,
       scenarioHash: scenario.integrity?.scenarioHash,
       fixtureHash,
-      condition,
+      condition: validCondition,
       driver: {
         name: activeDriver.name,
         version: activeDriver.version,
@@ -391,7 +398,7 @@ export async function orchestrateRun(
       const errorReport: BenchmarkRunReport = {
         runId,
         scenarioId: scenario.id,
-        condition,
+        condition: validCondition,
         driver: { name: activeDriver.name, version: activeDriver.version },
         fixture: { path: scenario.fixture.path, hash: '' },
         status: 'error',
@@ -422,7 +429,7 @@ export async function orchestrateRun(
         report: {
           runId,
           scenarioId: scenario.id,
-          condition,
+          condition: validCondition,
           driver: { name: activeDriver.name, version: activeDriver.version },
           fixture: { path: scenario.fixture.path, hash: '' },
           status: 'error',
@@ -508,6 +515,63 @@ export async function orchestratePair(options: {
   });
 
   return { vanilla, maestro, maestroFocus };
+}
+
+/**
+ * Run an explicit subset of the four canonical conditions (A/B/C/D) for one
+ * scenario. Unlike {@link orchestratePair}, the default here is the full set
+ * and the `maestro-adaptive` identity is never invented: callers must supply
+ * either a safe pairId or accept the deterministic grouping key, and the
+ * runtime policy identity still has to arrive through env.
+ */
+export async function orchestrateArms(options: {
+  scenario: BenchmarkScenario;
+  conditions: Condition[];
+  driver: AgentDriver;
+  maestroDriver?: AgentDriver;
+  evidenceBase: string;
+  model?: string;
+  pairId?: string;
+  useContainer?: boolean;
+  env?: Record<string, string>;
+  timeouts?: Partial<Record<Condition, number>>;
+}): Promise<{
+  pairId: string;
+  results: Partial<Record<Condition, OrchestrateResult>>;
+}> {
+  if (!Array.isArray(options.conditions) || options.conditions.length === 0) {
+    throw new Error('orchestrateArms requires at least one condition');
+  }
+  const conditions: Condition[] = [];
+  for (const candidate of options.conditions) {
+    const parsed = parseCondition(candidate);
+    if (!parsed) throw new Error(unsupportedConditionMessage(candidate));
+    if (!conditions.includes(parsed)) conditions.push(parsed);
+  }
+  if (conditions.includes('maestro-adaptive')) {
+    if (options.pairId !== undefined && !isSafePairId(options.pairId)) {
+      throw new Error('maestro-adaptive pairId must be an opaque non-sensitive identifier');
+    }
+  }
+  const pairId = options.pairId ?? deterministicArmsPairId(options.scenario, conditions);
+  const results: Partial<Record<Condition, OrchestrateResult>> = {};
+  let replicate = 0;
+  for (const condition of conditions) {
+    results[condition] = await orchestrateRun({
+      scenario: options.scenario,
+      condition,
+      driver: options.driver,
+      maestroDriver: options.maestroDriver,
+      evidenceBase: options.evidenceBase,
+      useContainer: options.useContainer ?? true,
+      model: options.model,
+      env: options.env,
+      timeoutMs: options.timeouts?.[condition],
+      pairId,
+      replicate: replicate++,
+    });
+  }
+  return { pairId, results };
 }
 
 // --- Helpers ---

@@ -165,8 +165,12 @@ function assessGoalCorrection({
     }
   }
   if (limits.bounded) {
-    if (failedIds.some((id) => results.get(id)?.error?.startsWith("task run") &&
-        results.get(id).correctable !== true)) return blocked("FAILURE_NOT_CORRECTABLE");
+    if (failedIds.some((id) => {
+      const result = results.get(id);
+      if (result?.correctable === true) return false;
+      const error = result?.error;
+      return typeof error === "string" ? error.startsWith("task run") : error !== undefined;
+    })) return blocked("FAILURE_NOT_CORRECTABLE");
     if (limits.bounded.providerCalls + affected.size > limits.bounded.maxProviderCalls) {
       return blocked("PROVIDER_CALL_BUDGET_EXHAUSTED");
     }

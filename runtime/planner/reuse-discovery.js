@@ -6,14 +6,14 @@ const crypto = require("node:crypto");
 
 // Discovery is advisory and intentionally bounded. Never execute project code,
 // traverse symlinks, claim the candidates are compatible, or persist a second index.
-const ROOTS = Object.freeze(["src", "app", "apps", "packages", "frontend", "web"]);
+const ROOTS = Object.freeze(["src", "app", "apps", "packages", "frontend", "web", "lib", "internal", "pkg", "cmd"]);
 const IGNORED = new Set([
   "node_modules", ".git", ".next", ".nuxt", "dist", "build", "coverage",
   ".cache", ".turbo", "target", ".venv", "__pycache__", "vendor", ".output"
 ]);
-const SOURCE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|vue|svelte|java|kt|py)$/i;
+const SOURCE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|vue|svelte|java|kt|py|go|rs)$/i;
 const TEST_FILE = /(?:^|\/)(?:__tests__|__mocks__|test|tests|fixtures)(?:\/|$)|(?:\.test|\.spec|\.stories)\.[^.]+$/i;
-const EXPORTED = /\bexport\s+(?:default\s+)?(?:function|class|const|let|type|interface|enum|async\s+function|\{)|\bmodule\.exports\b|\bexports\.[a-zA-Z_$]|\bpublic\s+(?:class|interface|enum)\b/;
+const EXPORTED = /\bexport\s+(?:default\s+)?(?:function|class|const|let|type|interface|enum|async\s+function|\{)|\bmodule\.exports\b|\bexports\.[a-zA-Z_$]|\bpublic\s+(?:class|interface|enum|record)\b|\b(?:async\s+)?def\s+[A-Za-z_]|\bclass\s+[A-Za-z_]|\bfunc\s+(?:\([^)]*\)\s*)?[A-Za-z_]|\bpub\s+(?:async\s+)?(?:fn|struct|enum|trait|mod)\b/;
 const MAX_ENTRIES = 768;
 const MAX_SOURCE_FILES = 128;
 const MAX_BYTES_PER_FILE = 65536;
@@ -26,7 +26,7 @@ function roleFor(relative) {
     return "ui-candidate";
   }
   if (/(?:^|\/)(?:api|clients|services)(?:\/|$)/.test(name) ||
-      /(?:api|client|service)\.(?:tsx?|jsx?|java|kt|py)$/.test(name)) {
+      /(?:api|client|service)\.(?:tsx?|jsx?|java|kt|py|go|rs)$/.test(name)) {
     return "service-candidate";
   }
   if (/(?:^|\/)(?:auth|security)(?:\/|$)/.test(name)) return "auth-candidate";

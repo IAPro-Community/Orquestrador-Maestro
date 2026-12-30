@@ -65,6 +65,13 @@ function pickFirst(...values) {
   return null;
 }
 
+function resolvedModel(observed, requested) {
+  const fromEvent = asNonEmptyString(observed);
+  if (fromEvent && fromEvent !== "default") return fromEvent;
+  const fromRequest = asNonEmptyString(requested);
+  return fromRequest && fromRequest !== "default" ? fromRequest : "unknown";
+}
+
 function emptyUsage(tool) {
   return Object.freeze({
     tool: tool || "unknown",
@@ -129,7 +136,7 @@ function parseCodexUsage(stdout, { model: requestModel } = {}) {
   let cachedInputTokens = null;
   let reasoningTokens = null;
   let sessionId = null;
-  let model = asNonEmptyString(requestModel) && requestModel !== "default" ? requestModel : null;
+  let model = null;
   let modelCalls = 0;
   let turnCalls = 0;
   let sawAggregate = false;
@@ -143,7 +150,7 @@ function parseCodexUsage(stdout, { model: requestModel } = {}) {
     const eventModel = asNonEmptyString(event.model)
       || asNonEmptyString(event?.item?.model)
       || asNonEmptyString(event?.turn?.model);
-    if (eventModel && (!model || model === "unknown")) model = eventModel;
+    if (eventModel) model = eventModel;
     const eventCost = pickFirst(
       asNonNegativeNumber(event.total_cost_usd),
       asNonNegativeNumber(event.cost_usd),
@@ -212,7 +219,7 @@ function parseCodexUsage(stdout, { model: requestModel } = {}) {
   // Usage without any per-turn event (thread summary only) still implies one
   // observed generation; report it as such instead of zero.
   if (modelCalls === 0 && sawThreadUsage) modelCalls = 1;
-  return finalize({ tool, provider: "unknown", model: model || "unknown", sessionId, tokenInput, tokenOutput, cachedInputTokens, cachedOutputTokens: null, reasoningTokens, modelCalls, toolCalls: null, usageScope: sawAggregate ? "aggregate" : "unknown", usageComplete: sawThreadUsage, costUSD, source: "stdout-events" });
+  return finalize({ tool, provider: "unknown", model: resolvedModel(model, requestModel), sessionId, tokenInput, tokenOutput, cachedInputTokens, cachedOutputTokens: null, reasoningTokens, modelCalls, toolCalls: null, usageScope: sawAggregate ? "aggregate" : "unknown", usageComplete: sawThreadUsage, costUSD, source: "stdout-events" });
 }
 
 // Claude `--print --output-format stream-json --verbose` (+ agy variant):
@@ -229,7 +236,7 @@ function parseClaudeLikeUsage(stdout, { tool, model: requestModel } = {}) {
   let tokenOutput = null;
   let cachedInputTokens = null;
   let sessionId = null;
-  let model = asNonEmptyString(requestModel) && requestModel !== "default" ? requestModel : null;
+  let model = null;
   let modelCalls = 0;
   let toolCalls = 0;
   let sawToolUse = false;
@@ -243,7 +250,7 @@ function parseClaudeLikeUsage(stdout, { tool, model: requestModel } = {}) {
     const sid = asNonEmptyString(event.session_id) || asNonEmptyString(event.sessionId);
     if (sid && !sessionId) sessionId = sid;
     const eventModel = asNonEmptyString(event.model) || asNonEmptyString(event?.message?.model);
-    if (eventModel && (!model || model === "unknown")) model = eventModel;
+    if (eventModel) model = eventModel;
     const eventCost = pickFirst(
       asNonNegativeNumber(event.total_cost_usd),
       asNonNegativeNumber(event.totalCostUsd),
@@ -290,7 +297,7 @@ function parseClaudeLikeUsage(stdout, { tool, model: requestModel } = {}) {
     }
   }
   return finalize({
-    tool, provider: "unknown", model: model || "unknown", sessionId,
+    tool, provider: "unknown", model: resolvedModel(model, requestModel), sessionId,
     tokenInput, tokenOutput, cachedInputTokens, cachedOutputTokens: null,
     reasoningTokens: null, modelCalls, toolCalls: sawToolUse ? toolCalls : null,
     usageScope: sawAggregate ? "aggregate" : "unknown",
@@ -312,7 +319,7 @@ function parseOpenCodeUsage(stdout, { model: requestModel } = {}) {
   let tokenInput = 0, tokenOutput = 0, cachedInputTokens = 0, cachedOutputTokens = 0, reasoningTokens = 0;
   let sawInput = false, sawOutput = false, sawCacheRead = false, sawCacheWrite = false, sawReasoning = false;
   let sessionId = null;
-  let model = asNonEmptyString(requestModel) && requestModel !== "default" ? requestModel : null;
+  let model = null;
   let provider = "unknown", modelCalls = 0, toolCalls = 0, sawToolCalls = false, lastLifecycleEvent = null;
   // OpenCode reports per-step billed cost on step_finish (`part.cost`). The
   // total is only usable when EVERY completed step reported a number;
@@ -327,7 +334,7 @@ function parseOpenCodeUsage(stdout, { model: requestModel } = {}) {
     const sid = asNonEmptyString(event.sessionID) || asNonEmptyString(event.session_id) || asNonEmptyString(event.sessionId);
     if (sid && !sessionId) sessionId = sid;
     const mid = asNonEmptyString(event.modelID) || asNonEmptyString(event.model) || asNonEmptyString(event?.part?.model) || asNonEmptyString(event?.message?.model);
-    if (mid && (!model || model === "unknown")) model = mid;
+    if (mid) model = mid;
     const pid = asNonEmptyString(event.providerID) || asNonEmptyString(event.provider);
     if (pid) provider = pid;
     const eventType = typeof event.type === "string" ? event.type : "";
@@ -379,7 +386,7 @@ function parseOpenCodeUsage(stdout, { model: requestModel } = {}) {
   const childUsageComplete = !sawSubagent
     || (childSessionIds.size > 0 && [...childSessionIds].every((id) => stepFinishSessionIds.has(id)));
   return finalize({
-    tool, provider, model: model || "unknown", sessionId,
+    tool, provider, model: resolvedModel(model, requestModel), sessionId,
     tokenInput: sawInput ? tokenInput : null,
     tokenOutput: sawOutput ? tokenOutput : null,
     cachedInputTokens: sawCacheRead ? cachedInputTokens : null,
@@ -413,14 +420,14 @@ function parseAgyUsage(stdout, { model: requestModel } = {}) {
   let cachedInputTokens = null;
   let reasoningTokens = null;
   let sessionId = null;
-  let model = asNonEmptyString(requestModel) && requestModel !== "default" ? requestModel : null;
+  let model = null;
   let modelCalls = 0;
   let sawResultUsage = false;
   for (const event of events) {
     const sid = asNonEmptyString(event.conversation_id) || asNonEmptyString(event?.result?.conversation_id);
     if (sid && !sessionId) sessionId = sid;
     const eventModel = asNonEmptyString(event?.result?.model) || asNonEmptyString(event.model);
-    if (eventModel && (!model || model === "unknown")) model = eventModel;
+    if (eventModel) model = eventModel;
     const usage = event?.result?.usage && typeof event.result.usage === "object" ? event.result.usage
       : event?.step_update?.usage && typeof event.step_update.usage === "object" ? event.step_update.usage
         : event?.usage && typeof event.usage === "object" ? event.usage : null;
@@ -441,7 +448,7 @@ function parseAgyUsage(stdout, { model: requestModel } = {}) {
   return finalize({
     tool,
     provider: "unknown",
-    model: model || "unknown",
+    model: resolvedModel(model, requestModel),
     sessionId,
     tokenInput,
     tokenOutput,
@@ -490,7 +497,7 @@ function parseProviderUsage({ providerId, stdout, stderr, model } = {}) {
       }
     }
     void stderr;
-    return finalize({ tool: id || "unknown", provider: "unknown", model: asNonEmptyString(model) && model !== "default" ? model : "unknown", sessionId, tokenInput, tokenOutput, cachedInputTokens: null, cachedOutputTokens: null, reasoningTokens: null, modelCalls: 0, toolCalls: null, costUSD, source: "stdout-events" });
+    return finalize({ tool: id || "unknown", provider: "unknown", model: resolvedModel(model, null), sessionId, tokenInput, tokenOutput, cachedInputTokens: null, cachedOutputTokens: null, reasoningTokens: null, modelCalls: 0, toolCalls: null, costUSD, source: "stdout-events" });
   } catch {
     return emptyUsage(String(providerId || "unknown").toLowerCase() || "unknown");
   }

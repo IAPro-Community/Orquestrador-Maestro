@@ -65,15 +65,48 @@ function applyChange({ workspacePath, projectPath, origin, conversationKey, expe
   } catch { /* only undo becomes unavailable */ }
   try { git(projectPath, ["apply", "--whitespace=nowarn", "-"], patch); }
   catch (error) { if (next) fs.rmSync(next, { force: true }); throw error; }
-  try { if (next) fs.renameSync(next, record); else fs.rmSync(record, { force: true }); }
-  catch { fs.rmSync(record, { force: true }); }
-  return Object.freeze({ files });
+  let undoAvailable = false;
+  try {
+    if (next) {
+      fs.renameSync(next, record);
+      undoAvailable = true;
+    } else {
+      fs.rmSync(record, { force: true });
+    }
+  } catch {
+    fs.rmSync(record, { force: true });
+  }
+  return Object.freeze({ files, undoAvailable });
 }
 
-// The record on disk and an id for exactly that application.
+const MAX_UNDO_RECORD_BYTES = 32 * 1024 * 1024;
+
+// The record on disk and an id for exactly that application. The descriptor
+// is validated with fstat after a no-follow open so symlinks, hardlinks and
+// special files are rejected before parsing or undoing.
 function readLast(projectPath) {
-  const bytes = fs.readFileSync(undoFile(projectPath));
-  return { ...JSON.parse(bytes.toString("utf8")), id: createHash("sha256").update(bytes).digest("hex") };
+  const file = undoFile(projectPath);
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(file, flags);
+  let bytes;
+  try {
+    const info = fs.fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || info.size > MAX_UNDO_RECORD_BYTES) {
+      throw new Error("unsafe undo record");
+    }
+    bytes = fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const last = JSON.parse(bytes.toString("utf8"));
+  const valid = last && typeof last === "object" && !Array.isArray(last)
+    && typeof last.patch === "string"
+    && Array.isArray(last.files) && last.files.every((item) => typeof item === "string")
+    && (last.conversationKey === undefined || typeof last.conversationKey === "string")
+    && (last.encoding === undefined || typeof last.encoding === "string")
+    && (last.ref === undefined || typeof last.ref === "string");
+  if (!valid) throw new Error("malformed undo record");
+  return { ...last, id: createHash("sha256").update(bytes).digest("hex") };
 }
 
 // Reverts the last applied result. Later edits elsewhere in the same files survive; overlapping ones block the undo.

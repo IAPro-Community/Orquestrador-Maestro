@@ -9,6 +9,7 @@ const { createVerification, createVerificationCheck } = require("../core");
 const { parseShellCommand } = require("./command-line");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
+const fs = require("node:fs");
 
 const SAFE_SCRIPT_NAMES = new Set(["lint", "typecheck", "test", "tests", "build"]);
 
@@ -19,12 +20,40 @@ function inferCommands(packageJson) {
     .map(([name]) => ({ name, command: `npm run ${name}` }));
 }
 
+function hasRegularMarker(root, file) {
+  try {
+    const info = fs.lstatSync(path.join(root, file));
+    return info.isFile() && !info.isSymbolicLink();
+  } catch { return false; }
+}
+
+// Stack-agnostic fallback for projects without Node test scripts. The marker
+// files are already covered by verifierConfigSnapshot, so an agent cannot
+// silently replace the build configuration during a durable Run.
+function inferProjectCommands(workspacePath) {
+  if (typeof workspacePath !== "string" || !workspacePath.trim()) return [];
+  const root = path.resolve(workspacePath);
+  if (hasRegularMarker(root, "pom.xml")) return [{ name: "test", command: "mvn test" }];
+  if (hasRegularMarker(root, "build.gradle") || hasRegularMarker(root, "build.gradle.kts")) {
+    return [{ name: "test", command: "gradle test" }];
+  }
+  if (hasRegularMarker(root, "pyproject.toml") || hasRegularMarker(root, "requirements.txt")) {
+    return [{ name: "test", command: "python -m pytest" }];
+  }
+  if (hasRegularMarker(root, "go.mod")) return [{ name: "test", command: "go test ./..." }];
+  if (hasRegularMarker(root, "Cargo.toml")) return [{ name: "test", command: "cargo test" }];
+  return [];
+}
 function runCommand(command, options = {}) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const denial = isDeniedCommand(command);
     if (denial) {
       resolve({ exitCode: 1, stdout: "", stderr: `Denied by ${denial.rule}: ${denial.description}`, durationMs: Date.now() - startedAt, timedOut: false, denied: denial.rule });
+      return;
+    }
+    if (options.signal?.aborted) {
+      resolve({ exitCode: 1, stdout: "", stderr: "", durationMs: Date.now() - startedAt, timedOut: false, truncated: false, error: "VERIFICATION_CANCELLED" });
       return;
     }
     const MAX_OUTPUT = 512 * 1024;
@@ -75,7 +104,10 @@ function runCommand(command, options = {}) {
     let settled = false;
     let escalation, deadline;
     let cancelled = false;
+    let terminating = false;
     const terminate = () => {
+      if (settled || terminating) return;
+      terminating = true;
       signalManagedProcess(child, ownProcessGroup ? "SIGTERM" : "SIGKILL");
       escalation = setTimeout(() => { if (!settled) signalManagedProcess(child,"SIGKILL"); }, 2000);
       deadline = setTimeout(() => {
@@ -84,7 +116,11 @@ function runCommand(command, options = {}) {
         done({exitCode:1,stdout:out.value,stderr:err.value,durationMs:Date.now()-startedAt,timedOut,terminationUncertain:true,error:"PROCESS_TERMINATION_UNCERTAIN"});
       },7000);
     };
-    const killTimer = options.timeoutMs ? setTimeout(() => { timedOut = true; terminate(); }, options.timeoutMs) : null;
+    const killTimer = options.timeoutMs ? setTimeout(() => {
+      if (settled || cancelled) return;
+      timedOut = true;
+      terminate();
+    }, options.timeoutMs) : null;
     const abort = () => { if (!settled && !timedOut) { cancelled = true; terminate(); } };
     options.signal?.addEventListener("abort", abort, { once: true });
     const done = (result) => {
@@ -123,7 +159,7 @@ class VerificationEngine {
         exitCode: result.timedOut || result.error || result.denied ? 1 : result.exitCode,
         timedOut: result.timedOut,
         truncated: result.truncated,
-        failureCode: result.terminationUncertain ? "PROCESS_TERMINATION_UNCERTAIN" : result.timedOut ? "VERIFICATION_TIMEOUT" : result.denied ? "VERIFICATION_DENIED" : result.error ? "VERIFICATION_PROCESS_ERROR" : undefined,
+        failureCode: result.terminationUncertain ? "PROCESS_TERMINATION_UNCERTAIN" : result.timedOut ? "VERIFICATION_TIMEOUT" : result.denied ? "VERIFICATION_DENIED" : result.error === "VERIFICATION_CANCELLED" ? "VERIFICATION_CANCELLED" : result.error ? "VERIFICATION_PROCESS_ERROR" : undefined,
         stdout: sanitizeDiagnostic(result.stdout || "", { maxChars: 8000 }),
         stderr: sanitizeDiagnostic(result.stderr || "", { maxChars: 8000 }),
         durationMs: result.durationMs
@@ -146,4 +182,4 @@ class VerificationEngine {
   }
 }
 
-module.exports = { VerificationEngine, inferCommands, runCommand };
+module.exports = { VerificationEngine, inferCommands, inferProjectCommands, runCommand };

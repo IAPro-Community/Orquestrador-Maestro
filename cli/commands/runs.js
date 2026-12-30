@@ -12,11 +12,14 @@ async function handleRunsCommand(args) {
     if (options.values.length) {
       throw new Error("Uso: maestro runs worker --project-path PATH [--interval MS] [--concurrency N] [--once]");
     }
-    const interval = options.interval === undefined ? 1000 : Number(options.interval);
+    const parseInteger = (raw, fallback) => raw === undefined
+      ? fallback
+      : (/^[0-9]+$/u.test(String(raw)) ? Number(raw) : NaN);
+    const interval = parseInteger(options.interval, 1000);
     if (!Number.isInteger(interval) || interval < 50 || interval > 60000) {
       throw new Error("--interval deve ser um inteiro entre 50 e 60000.");
     }
-    const concurrency = options.concurrency === undefined ? 1 : Number(options.concurrency);
+    const concurrency = parseInteger(options.concurrency, 1);
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
       throw new Error("--concurrency deve ser um inteiro entre 1 e 8.");
     }
@@ -126,7 +129,14 @@ async function handleUsageCommand(args) {
       anonymousAgentEventsObserved: telemetry.anonymousAgentEventsObserved ?? 0,
       topologyExposed: telemetry.topologyExposed ?? "unknown",
       topologyVisibility: telemetry.topologyVisibility || "unavailable",
-      durationMs: telemetry.durationMs ?? null
+      durationMs: telemetry.durationMs ?? null,
+      modelVerified: run.metadata?.modelLock ? run.metadata.modelLock.verified === true : null,
+      modelLockCode: run.metadata?.modelLock?.code || null,
+      routeMatched: run.metadata?.routeOutcome ? run.metadata.routeOutcome.matched === true : null,
+      routingPolicyId: run.metadata?.routeOutcome?.policyId || null,
+      contextEstimatedTokens: telemetry.contextPerformance?.contextEstimatedTokens ?? null,
+      contextTokenEfficiency: telemetry.contextPerformance?.tokenEfficiency ?? null,
+      contextCostUSD: telemetry.costUSD ?? null
     });
   }
   const limited = rows.slice(-limit);
@@ -154,6 +164,8 @@ async function handleUsageCommand(args) {
       `Cached: ${formatTokens(row.cachedInputTokens)}`,
       `Output: ${formatTokens(row.outputTokens)}`,
       `Token source: ${row.tokenSource} (${row.usageScope})`,
+      ...(row.contextTokenEfficiency !== null ? [`Context efficiency: ${row.contextTokenEfficiency}`] : []),
+      ...(row.modelVerified !== null ? [`Model verified: ${row.modelVerified}`] : []),
       ""
     ].join("\n"));
   }

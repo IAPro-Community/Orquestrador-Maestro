@@ -38,7 +38,18 @@ function readManifestDocument(maestroRoot) {
   if (!manifestPath) return { defaults: {}, skills: {} };
   let manifest;
   try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const info = fs.lstatSync(manifestPath);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 2 * 1024 * 1024) {
+      throw new Error("manifest must be a bounded regular file");
+    }
+    const fd = fs.openSync(manifestPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error("manifest must be a bounded regular file");
+      manifest = JSON.parse(fs.readFileSync(fd, "utf8"));
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch (error) {
     throw new Error(`Invalid skill manifest at ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -80,8 +91,15 @@ function readManifestSkills(maestroRoot) {
 function listSkillDirectories(root) {
   if (!isDirectory(root)) return [];
   return fs.readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
-    .map((entry) => ({ id: entry.name, path: path.join(root, entry.name) }));
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+    .map((entry) => path.join(root, entry.name))
+    .filter((directory) => {
+      try {
+        const info = fs.lstatSync(path.join(directory, "SKILL.md"));
+        return info.isFile() && !info.isSymbolicLink() && info.size <= 256 * 1024;
+      } catch { return false; }
+    })
+    .map((directory) => ({ id: path.basename(directory), path: directory }));
 }
 
 function toRecord({

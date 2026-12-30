@@ -51,7 +51,8 @@ test("chat starts at the local working tree, preserves the index and supports sc
   assert.deepEqual(view.files.map(f=>f.path),["a.js","add.js"]);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"local\n");
   assert.equal(openCopy(loc).id,record.id);
-  applyCopy(loc,record,view);
+  const applied = applyCopy(loc,record,view);
+  assert.equal(applied.undoAvailable, true);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"proposed\n");
   assert.equal(run("ls-files","-s"),before);
   assert.throws(()=>undoLastApply(root,"other"),{code:"UNDO_CONFLICT"});

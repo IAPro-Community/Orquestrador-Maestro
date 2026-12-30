@@ -1,6 +1,11 @@
 <#
+STATUS: prepared script — EXECUÇÃO PENDENTE EM HOST ALVO (Windows). Static
+validation only for now (PowerShell parser). No Windows homologation
+evidence exists yet, so no capability claim may be derived from this file.
+
 .SYNOPSIS
 Homologation for issue #44 on Windows with Claude Code.
+
 
 .DESCRIPTION
 Runs the acceptance items against a throwaway home so the real user profile is
@@ -275,6 +280,7 @@ try { $packageVersion = (Get-Content -LiteralPath (Join-Path $RootDir "package.j
 $evidence = [ordered]@{
   schemaVersion = 1
   issue = 44
+  executionStatus = "pendente de execução em host alvo"
   generatedAt = (Get-Date).ToUniversalTime().ToString("o")
   repository = [ordered]@{ sha = $sha; branch = $branch; packageVersion = $packageVersion }
   environment = [ordered]@{

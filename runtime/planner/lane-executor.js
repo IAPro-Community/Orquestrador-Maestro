@@ -1,6 +1,8 @@
 "use strict";
 
 const EventEmitter = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
 const { isScopeExecutionEligible } = require("../governance/change-governance");
 const { classifyResolutionFailure } = require("../resolution");
 
@@ -16,28 +18,52 @@ class LaneExecutor extends EventEmitter {
   constructor({ application, maxParallel = 3, interactionProfile, executionProfile, resolutionMode = "shadow" } = {}) {
     super();
     this.app = application;
+    if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 16) {
+      throw new TypeError("maxParallel must be a positive integer between 1 and 16");
+    }
     this.maxParallel = maxParallel;
     this.interactionProfile = interactionProfile;
     this.executionProfile = executionProfile;
     this.resolutionMode = resolutionMode;
   }
 
-  async execute(tasks, missionId) {
+  async execute(tasks, missionId, { signal = null } = {}) {
     const results = {};
     const pending = [...tasks];
     const running = new Set();
+    const runningWorkspaces = new Set();
     const completed = new Set();
     const failed = new Set();
+    let aborted = false;
 
     let projectId = missionId;
+    let contextContract = null;
+    let defaultWorkspace = typeof this.app?.projectRoot === "string" && this.app.projectRoot.trim()
+      ? path.resolve(this.app.projectRoot)
+      : null;
     try {
       const mission = await this.app.getMission(missionId);
       if (mission && typeof mission.projectId === "string" && mission.projectId.trim() !== "") {
         projectId = mission.projectId;
+        if (typeof this.app?.getProject === "function") {
+          const missionProject = await this.app.getProject(mission.projectId);
+          if (missionProject?.path) defaultWorkspace = path.resolve(missionProject.path);
+        }
       }
+      contextContract = mission?.metadata?.contextContract || null;
     } catch {
       // Mission lookup is best-effort; fall back to the mission id.
     }
+
+    const canonicalWorkspace = (value) => {
+      const resolved = path.resolve(value);
+      try { return fs.realpathSync(resolved); } catch { return resolved; }
+    };
+    const workspacePathOf = (task) => {
+      const value = task?.workspacePath ?? task?.worktreePath;
+      return typeof value === "string" && value.trim() ? path.resolve(value.trim()) : null;
+    };
+    const workspaceKey = (task) => canonicalWorkspace(workspacePathOf(task) || defaultWorkspace || "__default__");
 
     const markFailed = (task, errorMessage, details = {}) => {
       results[task.id] = {
@@ -52,8 +78,22 @@ class LaneExecutor extends EventEmitter {
     };
 
     return new Promise((resolve, reject) => {
+      const onAbort = () => { try { checkNext(); } catch (error) { reject(error); } };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const finish = () => { signal?.removeEventListener("abort", onAbort); resolve(results); };
       const checkNext = () => {
-        if (pending.length === 0 && running.size === 0) return resolve(results);
+        if (signal?.aborted && !aborted) aborted = true;
+        if (pending.length === 0 && running.size === 0) return finish();
+        if (aborted) {
+          for (const task of pending.splice(0)) markFailed(task, "SESSION_CANCELLED", { resolutionState: "cancelled" });
+          if (running.size === 0) finish();
+          return;
+        }
+        if (running.size === 0 && pending.length > 0 && pending.every((task) => (task.dependsOn || []).some((dep) => !completed.has(dep) && !failed.has(dep)))) {
+          for (const task of pending.splice(0)) markFailed(task, "SESSION_CANCELLED", { resolutionState: "cancelled" });
+          finish();
+          return;
+        }
 
         for (let i = pending.length - 1; i >= 0; i--) {
           const task = pending[i];
@@ -66,10 +106,11 @@ class LaneExecutor extends EventEmitter {
 
         while (running.size < this.maxParallel) {
           const nextIndex = pending.findIndex((t) =>
-            (t.dependsOn || []).every((dep) => completed.has(dep))
+            (t.dependsOn || []).every((dep) => completed.has(dep)) &&
+            !runningWorkspaces.has(workspaceKey(t))
           );
 
-          if (nextIndex === -1) break; // No tasks ready
+          if (nextIndex === -1) break; // No tasks ready or every ready workspace is busy
 
           const task = pending.splice(nextIndex, 1)[0];
           const semanticTask = task.semanticMetadata && typeof task.semanticMetadata === "object"
@@ -80,6 +121,7 @@ class LaneExecutor extends EventEmitter {
             continue;
           }
           running.add(task.id);
+          runningWorkspaces.add(workspaceKey(task));
 
           this.emit("task.started", task);
 
@@ -99,9 +141,12 @@ class LaneExecutor extends EventEmitter {
             missionId,
             semanticTaskId: task.id,
             semanticTask,
+            ...(workspacePathOf(task) ? { workspacePath: workspacePathOf(task) } : {}),
+            ...(contextContract ? { contextContract } : {}),
             resolutionMode: this.resolutionMode,
             ...executionOptions,
-            interactionProfile: this.interactionProfile
+            interactionProfile: this.interactionProfile,
+            ...(signal ? { signal } : {})
           })
             .then((result) => {
               const runStatus = result?.run?.status;
@@ -134,6 +179,7 @@ class LaneExecutor extends EventEmitter {
             })
             .finally(() => {
               running.delete(task.id);
+              runningWorkspaces.delete(workspaceKey(task));
               try { checkNext(); } catch (err) { reject(err); }
           });
         }
@@ -149,7 +195,7 @@ class LaneExecutor extends EventEmitter {
           }
         }
 
-        if (pending.length === 0 && running.size === 0) resolve(results);
+        if (pending.length === 0 && running.size === 0) finish();
       };
 
       checkNext();

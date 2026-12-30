@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const { bad } = require("./submission-admission");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
-const { acceptanceBinding } = require("./executable-submission");
+const { acceptanceBinding, supportsCertifiedModel } = require("./executable-submission");
 const { bindingFromRealGitWorktree } = require("./workspace-authority");
 const { checkInputNames } = require("../verification/input-integrity");
 
@@ -17,7 +17,7 @@ const hash = (value) => crypto.createHash("sha256").update(value, "utf8").digest
  *
  * Multi-task manifests dispatch one Maestro Run per task in dependency order
  * (the supervisor owns the ordering); model-specific routing stays locked to
- * the provider default until adapters certify explicit models.
+ * the provider default until adapters certify an explicit model lock.
  */
 function createApplicationSubmissionPorts({
   application, store, projectRoot, workspacePath, verifyApproval, resolveApprovedTask
@@ -33,7 +33,8 @@ function createApplicationSubmissionPorts({
   async function correctionFeedback(submission, taskId) {
     const runId = submission.correction?.feedbackRuns?.[taskId];
     if (!runId) return "";
-    const [verification] = await store.listVerifications({ runId });
+    const verifications = await store.listVerifications({ runId });
+    const verification = Array.isArray(verifications) && verifications.length === 1 && verifications[0]?.runId === runId ? verifications[0] : null;
     const failed = (verification?.checks || []).filter((check) => check.exitCode !== 0).slice(0, 5)
       .map((check) => `$ ${check.command} (exit ${check.exitCode})\n` +
         `${check.stdout || ""}\n${check.stderr || ""}`.trim().slice(-1200));
@@ -98,7 +99,8 @@ function createApplicationSubmissionPorts({
     }
     const target = task ? manifest.tasks.find(item => item.taskId === task.taskId) : manifest.tasks[0];
     if (!target || (task && JSON.stringify(target) !== JSON.stringify(task))) throw bad("Task differs from approved manifest", "EXECUTABLE_MANIFEST_MISMATCH");
-    if (target.modelId !== "default") {
+    if (target.modelId !== "default" &&
+        !supportsCertifiedModel(application.providers?.get?.(target.providerId), target.modelId)) {
       throw bad("model-specific dispatch is not certified by the current adapter",
         "MODEL_LOCK_DISPATCH_UNSUPPORTED");
     }

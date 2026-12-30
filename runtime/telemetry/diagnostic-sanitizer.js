@@ -59,7 +59,7 @@ const PATTERNS = [
   [/(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[caminho local redigido]"]
 ];
 
-function sanitizeDiagnostic(value, { maxChars = MAX_DIAGNOSTIC_CHARS } = {}) {
+function sanitizeDiagnostic(value, { maxChars = MAX_DIAGNOSTIC_CHARS, preserveWhitespace = false } = {}) {
   try {
     let text = typeof value === "string" ? value : String(value ?? "");
     for (const [pattern, replacement] of PATTERNS) {
@@ -67,7 +67,7 @@ function sanitizeDiagnostic(value, { maxChars = MAX_DIAGNOSTIC_CHARS } = {}) {
       pattern.lastIndex = 0;
       text = text.replace(pattern, replacement);
     }
-    text = text.replace(/\s+/g, " ").trim();
+    if (!preserveWhitespace) text = text.replace(/\s+/g, " ").trim();
     const cap = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : MAX_DIAGNOSTIC_CHARS;
     return text.length > cap ? text.slice(0, cap) : text;
   } catch {

@@ -22,8 +22,42 @@ const BUILD_MARKERS = Object.freeze([
 ]);
 
 function isRegularFile(file) {
-  try { return fs.lstatSync(file).isFile(); }
-  catch { return false; }
+  try {
+    const info = fs.lstatSync(file);
+    return info.isFile() && !info.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+// Read at most maxChars without following an escape outside the project root.
+function readProjectText(workspacePath, relative, maxChars) {
+  try {
+    const root = fs.realpathSync(path.resolve(workspacePath));
+    const target = fs.realpathSync(path.resolve(workspacePath, relative));
+    const rel = path.relative(root, target);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    const info = fs.lstatSync(target);
+    if (!info.isFile()) return null;
+    const limit = Math.max(1, Math.min(maxChars * 4, info.size));
+    const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const fstat = fs.fstatSync(fd);
+      if (!fstat.isFile()) return null;
+      const buffer = Buffer.alloc(limit);
+      let length = 0;
+      while (length < limit) {
+        const read = fs.readSync(fd, buffer, length, limit - length, null);
+        if (!read) break;
+        length += read;
+      }
+      return buffer.subarray(0, length).toString("utf8").slice(0, maxChars);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
 }
 
 
@@ -53,13 +87,15 @@ function gatherPreflight(workspacePath, intent, options = {}) {
   };
 
   // 1. Package.json analysis
-  const pkgPath = path.join(workspacePath, "package.json");
-  if (fs.existsSync(pkgPath)) {
+  const pkgText = readProjectText(workspacePath, "package.json", 1024 * 1024);
+  if (pkgText !== null) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-      facts.projectName = pkg.name || facts.projectName;
-      facts.projectNameSourcePath = pkg.name ? "package.json" : null;
-      facts.dependencies = { ...pkg.dependencies, ...pkg.devDependencies };
+      const pkg = JSON.parse(pkgText);
+      if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("package.json must be an object");
+      const dependencies = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+      facts.projectName = typeof pkg.name === "string" && pkg.name ? pkg.name : facts.projectName;
+      facts.projectNameSourcePath = typeof pkg.name === "string" && pkg.name ? "package.json" : null;
+      facts.dependencies = { ...dependencies(pkg.dependencies), ...dependencies(pkg.devDependencies) };
       facts.stack = detectStack(facts.dependencies);
       facts.stackSourcePath = "package.json";
       facts.framework = detectFramework(facts.dependencies);
@@ -88,17 +124,17 @@ function gatherPreflight(workspacePath, intent, options = {}) {
 
   // 3. DEV state (HANDOFF, CONTEXT, SPECS/ACTIVE)
   for (const devFile of ["DEV/HANDOFF.md", "DEV/CONTEXT.md", "DEV/SPECS/ACTIVE.md"]) {
-    const devPath = path.join(workspacePath, devFile);
-    if (fs.existsSync(devPath)) {
+    const content = readProjectText(workspacePath, devFile, 2000);
+    if (content !== null) {
       facts.devState = facts.devState || {};
-      facts.devState[devFile] = fs.readFileSync(devPath, "utf8").slice(0, 2000);
+      facts.devState[devFile] = content;
     }
   }
 
   // 3. AGENTS.md
-  const agentsPath = path.join(workspacePath, "AGENTS.md");
-  if (fs.existsSync(agentsPath)) {
-    facts.agentsContract = fs.readFileSync(agentsPath, "utf8").slice(0, 1500);
+  const agentsContent = readProjectText(workspacePath, "AGENTS.md", 1500);
+  if (agentsContent !== null) {
+    facts.agentsContract = agentsContent;
   }
 
   // 4. Context brief (if available)
@@ -106,7 +142,7 @@ function gatherPreflight(workspacePath, intent, options = {}) {
   if (fs.existsSync(briefScript)) {
     try {
       const briefMaxChars = Number.isInteger(options.briefMaxChars) ? Math.max(1000, Math.min(64000, options.briefMaxChars)) : 8000;
-      const result = execFileSync("node", [briefScript, "brief", "--project-path", workspacePath, "--task", intent, "--json", "--max-chars", String(briefMaxChars)], { encoding: "utf8", timeout: 10000 });
+      const result = execFileSync("node", [briefScript, "brief", "--project-path", workspacePath, "--task", intent, "--json", "--max-chars", String(briefMaxChars)], { encoding: "utf8", timeout: 10000, maxBuffer: 1024 * 1024 });
       facts.contextBrief = JSON.parse(result);
     } catch { /* context-brief unavailable or failed */ }
   }
@@ -146,4 +182,4 @@ function hasPaymentDep(deps) {
   return Boolean(deps.stripe || deps["@stripe/stripe-js"] || deps.abacatepay);
 }
 
-module.exports = { gatherPreflight };
+module.exports = { gatherPreflight, readProjectText };

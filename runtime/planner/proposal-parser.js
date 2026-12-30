@@ -34,7 +34,7 @@ function parseRefinementProposal(rawOutput) {
   }
 
   // Schema validation
-  if (parsed && typeof parsed === "object") {
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
     // Reject provider transport errors (e.g. `opencode run` error events)
     // instead of silently treating them as an empty proposal.
     if (parsed.type === "error" || (parsed.error && typeof parsed.error === "object")) {
@@ -50,14 +50,14 @@ function parseRefinementProposal(rawOutput) {
       throw new StructuredOutputError("detectedUnknowns must be an array.");
     }
 
-    // Default valid shape
+    const updates = parsed.updates && typeof parsed.updates === "object" && !Array.isArray(parsed.updates) ? parsed.updates : {};
     return {
-      updates: parsed.updates || {},
-      addRequirements: parsed.addRequirements || [],
-      addConstraints: parsed.addConstraints || [],
-      detectedUnknowns: parsed.detectedUnknowns || [],
-      question: parsed.question || null,
-      recommendation: parsed.recommendation || null
+      updates,
+      addRequirements: (parsed.addRequirements || []).filter((item) => typeof item === "string"),
+      addConstraints: (parsed.addConstraints || []).filter((item) => typeof item === "string"),
+      detectedUnknowns: (parsed.detectedUnknowns || []).filter((item) => item && typeof item === "object"),
+      question: parsed.question && typeof parsed.question === "object" && !Array.isArray(parsed.question) ? parsed.question : null,
+      recommendation: typeof parsed.recommendation === "string" || (parsed.recommendation && typeof parsed.recommendation === "object") ? parsed.recommendation : null
     };
   }
 

@@ -66,19 +66,33 @@ test("goal chain rejects cyclic ancestor links without silently truncating", asy
   await assert.rejects(() => goalChain(store, rows.get("b")), { code: "RUN_STORE_CORRUPTED" });
 });
 
+test("goal chain rejects a depth beyond the allowed bound", async () => {
+  const { goalChain } = require("../runtime/runs/goal-loop-driver");
+  const rows = new Map();
+  const root = { id: "root" };
+  rows.set("root", root);
+  let parent = root;
+  for (let i = 1; i <= 7; i++) {
+    const row = { id: "row-" + i, correction: { parentSubmissionId: parent.id } };
+    rows.set(row.id, row);
+    parent = row;
+  }
+  await assert.rejects(() => goalChain({ getRunSubmission: async id => rows.get(id) }, parent), { code: "RUN_STORE_CORRUPTED" });
+});
+
 test("goal chain accepts the maximum allowed correction depth", async () => {
   const { goalChain } = require("../runtime/runs/goal-loop-driver");
   const rows = new Map();
   const root = { id: "root" };
   rows.set("root", root);
   let parent = root;
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 6; i++) {
     const row = { id: "row-" + i, correction: { parentSubmissionId: parent.id } };
     rows.set(row.id, row);
     parent = row;
   }
   const chain = await goalChain({ getRunSubmission: async id => rows.get(id) }, parent);
-  assert.equal(chain.length, 6);
+  assert.equal(chain.length, 7);
   assert.equal(chain[0].id, "root");
 });
 
@@ -99,7 +113,8 @@ test("apply and undo keep non UTF-8 bytes intact", t => {
   fs.writeFileSync(path.join(workspace, "latin.txt"), latin1);
   r.git(workspace, "add", "latin.txt");
   r.git(workspace, "commit", "-qm", "x");
-  applyChange({ workspacePath: workspace, projectPath: r.root, origin: r.git(r.root, "rev-parse", "HEAD").trim() });
+  const applied = applyChange({ workspacePath: workspace, projectPath: r.root, origin: r.git(r.root, "rev-parse", "HEAD").trim() });
+  assert.equal(applied.undoAvailable, true);
   assert.deepEqual(fs.readFileSync(path.join(r.root, "latin.txt")), latin1);
   undoLastApply(r.root);
   assert.equal(fs.existsSync(path.join(r.root, "latin.txt")), false);
@@ -153,6 +168,19 @@ test("apply/undo are bound to the conversation that created the last result", t 
   assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
 });
 
+test("malformed undo records fail closed instead of throwing raw state errors", t => {
+  const r = repo(t);
+  const { undoLastApply, lastApplied } = require("../runtime/interaction/apply-result");
+  const file = path.join(r.root, ".orquestrador", "runtime", "last-apply.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ patch: 123, files: "a.txt" }));
+  assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+  assert.throws(() => lastApplied(r.root), { code: "UNDO_NOTHING" });
+  fs.writeFileSync(file, "null");
+  assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+  assert.throws(() => lastApplied(r.root), { code: "UNDO_NOTHING" });
+});
+
 test("if the undo record cannot be written, undo never reverts an older change instead", t => {
   const r = repo(t);
   const { applyChange, undoLastApply } = require("../runtime/interaction/apply-result");
@@ -167,8 +195,26 @@ test("if the undo record cannot be written, undo never reverts an older change i
     if (String(file).includes("last-apply")) throw new Error("ENOSPC");
     return write(file, ...rest);
   });
-  applyChange({ workspacePath: second.workspace, projectPath: r.root });
+  const applied = applyChange({ workspacePath: second.workspace, projectPath: r.root });
+  assert.equal(applied.undoAvailable, false);
   assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+});
+
+test("settleResult reports unavailable automatic undo after applying", async t => {
+  const r = repo(t);
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("13"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "applied\n");
+  const pending = recordPending(r.root, { last, state: last, task: "a" });
+  const write = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (file, ...rest) => {
+    if (String(file).includes("last-apply")) throw new Error("ENOSPC");
+    return write(file, ...rest);
+  });
+  const result = await settleResult(r.root, pending, () => "apply");
+  assert.equal(result.ok, true);
+  assert.equal(result.undoAvailable, false);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "applied\n");
 });
 
 test("a staged .env never reaches the agent's copy", async t => {

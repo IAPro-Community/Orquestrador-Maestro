@@ -4,7 +4,8 @@ const crypto = require("node:crypto");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
 const { createTrustedApprovalVerifier } = require("./executable-submission");
 const { admitManifestBoundSubmission } = require("./manifest-admission");
-const { goalChain } = require("./goal-loop-driver");
+const { goalChain, validateGoalLoopDecision } = require("./goal-loop-driver");
+const { bad } = require("./submission-admission");
 
 /**
  * Admit at most one correction of an assessed submission, under the goalPolicy
@@ -13,9 +14,16 @@ const { goalChain } = require("./goal-loop-driver");
  * workers converge on one row. Cancelling that row ends the chain.
  */
 async function admitGoalCorrection({ store, projectRoot, submissionId, now = new Date() }) {
-  const [record] = await store.listGoalLoopDecisions({ submissionId });
-  if (record?.decision !== "CORRECTIVE_REVIEW") return null;
+  const rows = await store.listGoalLoopDecisions({ submissionId });
+  if (!Array.isArray(rows) || rows.length > 1) throw bad("multiple or unreadable immutable Goal decisions", "GOAL_LOOP_DECISION_CONFLICT");
+  const rawRecord = rows[0];
+  if (!rawRecord || rawRecord.decision !== "CORRECTIVE_REVIEW") return null;
+  const record = validateGoalLoopDecision(rawRecord);
   const parent = await store.getRunSubmission(submissionId);
+  if (!parent || record.submissionId !== parent.id || record.projectId !== parent.projectId ||
+      record.planDigest !== parent.planDigest || record.artifactDigest !== parent.artifactDigest) {
+    throw bad("Goal decision does not match submission identity", "GOAL_LOOP_DECISION_CONFLICT");
+  }
   const manifest = validateStoredExecutableManifest(
     await store.getExecutableManifest(parent.manifestId));
   if (!manifest.goalPolicy) return null;

@@ -13,6 +13,7 @@ const HASH = /^[a-f0-9]{64}$/;
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECISIONS = new Set(["PASS", "CORRECTIVE_REVIEW", "BLOCKED_NEEDS_USER"]);
 const MAX_EVIDENCE_ITEMS = 20;
+const MAX_TASK_IDS = 32;
 
 function diagnosticCode(error, fallback) {
   const code = String(error?.code || "");
@@ -53,8 +54,13 @@ function validateGoalLoopDecision(row) {
       typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt)) ||
       !Array.isArray(row.failedTaskIds) || !Array.isArray(row.affectedTaskIds) ||
       !Array.isArray(row.preservedTaskIds) ||
+      [row.failedTaskIds, row.affectedTaskIds, row.preservedTaskIds]
+        .some((ids) => ids.length > MAX_TASK_IDS || new Set(ids).size !== ids.length) ||
       [...row.failedTaskIds, ...row.affectedTaskIds, ...row.preservedTaskIds]
-        .some((id) => typeof id !== "string" || !SAFE_ID.test(id))) {
+        .some((id) => typeof id !== "string" || !SAFE_ID.test(id)) ||
+      (row.decision === "CORRECTIVE_REVIEW" &&
+        row.failedTaskIds.some((id) => !row.affectedTaskIds.includes(id))) ||
+      row.affectedTaskIds.some((id) => row.preservedTaskIds.includes(id))) {
     throw bad("malformed goal loop decision payload", "RUN_STORE_CORRUPTED");
   }
   if (row.failureFingerprints !== undefined) {
@@ -149,6 +155,7 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
     const preserved = submission.correction?.preserved?.[task.taskId];
     const runId = preserved?.runId || submission.taskRuns?.[task.taskId];
     const owner = preserved ? await store.getRunSubmission(preserved.submissionId) : submission;
+    if (preserved && !owner) throw bad("preserved Run owner submission is missing", "RUN_STORE_CORRUPTED");
     if (!runId) {
       const deps = failedDeps(task.taskId);
       results.set(task.taskId, {
@@ -278,17 +285,27 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
     (best === null || (Number(row?.iteration) || 0) > (Number(best?.iteration) || 0) ? row : best), null);
   const priorTotal = latest ? (latest.usage?.totalCostUSD ?? null) : 0;
   const total = current.usd === null ? null : addCosts([priorTotal, current.usd]);
+  let basis = current.basis;
+  if (latest && current.usd !== null) {
+    const priorBasis = latest.usage?.costBasis ?? null;
+    const priorHasCost = typeof priorTotal === "number" && priorTotal > 0;
+    if (current.invocations === 0) basis = priorBasis || (priorHasCost ? "mixed" : basis);
+    else if (priorBasis ? priorBasis !== current.basis : priorHasCost) basis = "mixed";
+  }
   return Object.freeze({
     currentUSD: current.usd,
     knownUSD,
     totalCostUSD: total,
-    basis: current.basis,
+    basis,
     reason: current.usd === null ? (current.unknown[0]?.reason || "COST_UNAVAILABLE") : null,
     unknown: current.unknown,
     invocations: current.invocations
   });
 }
 
+// Maximum number of corrections; a full chain has the original submission
+// plus up to six corrections (seven links), matching normalizeCorrection's
+// iteration bound.
 const GOAL_CHAIN_DEPTH = 6;
 
 /** The original submission followed by every correction up to this one. */
@@ -369,11 +386,11 @@ async function assessSubmissionGoal({
   // Lineage: every prior decision over the same approved artifact, bounded.
   // Decisions of the submission under assessment are excluded: a replay of
   // the same terminal evidence must not count itself as a new iteration.
-  const chain = manifest.goalPolicy ? await goalChain(store, submission) : null;
+  const chain = await goalChain(store, submission);
   const history = (await store.listGoalLoopDecisions({ projectId: submission.projectId }) || [])
     .filter((row) => row.artifactDigest === submission.artifactDigest &&
       row.submissionId !== submissionId &&
-      (!chain || chain.some((link) => link.id === row.submissionId)))
+      chain.some((link) => link.id === row.submissionId))
     .slice(-100);
   const priorEntries = history.flatMap((row) =>
     Object.entries(row.failureFingerprints || {})
@@ -412,7 +429,7 @@ async function assessSubmissionGoal({
       maxRepeatSameFailure: 2,
       maxTotalCostUSD: submission.maxCostUSD,
       maxDurationMs: manifest.goalPolicy?.maxDurationMs || submission.maxDurationMs,
-      ...(chain ? { bounded: {
+      ...(manifest.goalPolicy ? { bounded: {
         maxProviderCalls: manifest.goalPolicy.maxProviderCalls,
         knownCostUSD,
         providerCalls: await providerCalls(store, chain)

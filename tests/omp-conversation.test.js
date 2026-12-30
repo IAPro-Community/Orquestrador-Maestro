@@ -17,6 +17,7 @@ test("first task: authorise once, decide once; the plan does not stop the flow",
   assert.match(s.dialogs[1].title, /testes do projeto passaram[\s\S]*form\.js \+1 -1/);
   assert.match(s.read("form.js"), /trim\(\)/);
   assert.match(s.last(), /^✔ Aplicado no projeto: form\.js/);
+  assert.match(s.last(), /reversão disponível/);
   assert.ok(s.messages.every(m => m.message.excludeFromContext === true && m.options.triggerTurn === false));
   assert.doesNotMatch(JSON.stringify(s.messages), /TASK_MARKER/);
   assert.equal(s.f.git("log", "--oneline").split("\n").length, 1, "nothing is committed on the user's branch");
@@ -257,5 +258,13 @@ test("credentials and nested repositories never reach the working copy", O, asyn
   let copy;
   await s.say("corrigir cadastro", "Sim", ({ f }) => { copy = JSON.parse(fs.readFileSync(path.join(f.root, ".orquestrador/runtime/pending.json"), "utf8")).workspace; assert.equal(fs.existsSync(path.join(copy, ".env")), false); return "Descartar"; });
   assert.ok(copy && !fs.existsSync(copy));
+});
+
+test("Nova missão asks the objective in the menu before anything runs", O, async t => {
+  const s = await openUi(t);
+  await s.say("", "Nova missão", "corrigir cadastro TASK_MARKER", "Sim", "Aplicar");
+  assert.ok(s.dialogs.some(dialog => /Usar claude-haiku-5-5 nesta sessão/.test(dialog.title)), "the mission goes through the normal authorisation");
+  assert.match(s.read("form.js"), /trim\(\)/);
+  assert.doesNotMatch(JSON.stringify(s.messages), /TASK_MARKER/);
 });
 });

@@ -254,7 +254,7 @@ O Maestro confere: DAG, integridade do artifact, IDs, modelo, instalação/capab
 
 A resposta contém `ready`, `previewOnly=true`, `executable=false`, `approvalRequired=true`, o plano já verificado, atribuições selecionadas com estado `READY_FOR_REVIEW` ou `BLOCKED` e `blockers` específicos (ausência de provider, sandbox incompatível, worktree compartilhado). **Nenhum provider é substituído automaticamente**: AGY ausente não vira Codex; OpenCode indisponível não vira Claude. A ausência de provider bloqueia sua tarefa mas não apaga a seleção das outras.
 
-Isso **não é um scheduler, um GO ou uma autorização real para alterar arquivos**. O método não chama `execute` de adapters, não salva missões ou runs, não fornece leases/reconnect. A admissão e a execução durável de planos aprovados usam `runs.submit` + worker, descritos em [execução durável](DURABLE_RUN_ADMISSION.md). O preview não habilita esse caminho e o paralelismo por lane de worktrees continua pendente em [#53](https://github.com/IAPro-Community/Orquestrador-Maestro/issues/53).
+Isso **não é um scheduler, um GO ou uma autorização real para alterar arquivos**. O método não chama `execute` de adapters, não salva missões ou runs, não fornece leases/reconnect. A admissão e a execução durável de planos aprovados usam `runs.submit` + worker, descritos em [execução durável](DURABLE_RUN_ADMISSION.md). O preview não habilita esse caminho; o worker durável já despacha tarefas independentes em worktrees distintos em paralelo, conforme [execução durável](DURABLE_RUN_ADMISSION.md).
 
 ## Run observation — polling de eventos sanitizados (não é subscribe)
 
@@ -332,16 +332,33 @@ fencing e decide o estado final conforme o resultado real.
 
 ### Campo opcional `usage` nas projeções de submissão
 
-Quando a submissão tem `runId` e o Run persistido no RunStore expõe
-`metadata.cognitiveTelemetry` com `tokenSource` `provider-reported` ou
-`derived` e ao menos um campo de token medido, as projeções de
-`runs.submissions.list/get/poll/cancel` incluem um campo opcional `usage` com
-forma congelada `{ schemaVersion: 1, evidence: "RUN_STORE_OBSERVED",
-tokensInput, tokensOutput, tokensCached, tokensReasoning, durationMs }`.
-Cada campo é `int` quando houve medição real (fonte única:
-`metadata.cognitiveTelemetry`; o commit do reservation orçamentário é derivado
-dela e nunca somado aqui) e `null` quando não houve (nunca `0`); sem uso
-medido, o campo `usage` é omitido por inteiro (clientes antigos continuam
-funcionando) e um RunStore sem `getRun` falha fechado sem `usage`. Como `usage`
-faz parte da projeção serializada, o cursor de snapshot muda quando ele passa a
-existir — polls com cursor antigo retornam `changed=true`.
+Quando a submissão tem Runs vinculados (`runId` e/ou `taskRuns`) e cada Run
+persistido no RunStore expõe `metadata.cognitiveTelemetry` com `tokenSource`
+`provider-reported` ou `derived` e ao menos um campo de token medido, as
+projeções de `runs.submissions.list/get/poll/cancel` incluem um campo opcional
+`usage` com forma congelada `{ schemaVersion: 1, evidence:
+"RUN_STORE_OBSERVED", tokensInput, tokensOutput, tokensCached,
+tokensReasoning, durationMs }`. Em submissões multi-tarefa, cada campo é somado
+entre os Runs vinculados apenas se estiver medido em todos eles; se algum Run
+não tiver telemetria medida, `usage` é omitido por inteiro para não expor um
+total parcial como completo. Cada campo é `int` quando houve medição real
+(fonte única: `metadata.cognitiveTelemetry`; o commit do reservation
+orçamentário é derivado dela e nunca somado aqui) e `null` quando não houve
+(nunca `0`); sem uso medido, o campo `usage` é omitido por inteiro (clientes
+antigos continuam funcionando) e um RunStore sem `getRun` falha fechado sem
+`usage`. Como `usage` faz parte da projeção serializada, o cursor de snapshot
+muda quando ele passa a existir — polls com cursor antigo retornam
+`changed=true`.
+
+### Campo opcional `tasks` nas projeções de submissão
+
+Quando há bindings por tarefa (`taskRuns` e/ou `correction.preserved`) e o
+RunStore pode ler os Runs correspondentes, `runs.submissions.list/get/poll/cancel`
+incluem também `tasks`, ordenado por `taskId` e limitado a 32 entradas:
+`{ taskId, runId, preserved, status }`. `preserved` identifica Runs
+reaproveitados por correção e prevalece sobre `taskRuns`, igual ao runtime;
+`status` é o status persistido do Run, `missing` quando o Run não é legível e
+`unknown` quando o status armazenado não é reconhecido. Sem bindings por tarefa
+ou sem leitor de Runs, o campo é omitido; como entra na projeção serializada,
+muda o cursor de snapshot. Nenhum caminho, comando, prompt ou saída bruta é
+exposto.

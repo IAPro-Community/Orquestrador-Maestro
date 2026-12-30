@@ -60,6 +60,7 @@
     "!docs/architecture/benchmarks/**",
     "!docs/evidence/**",
     "!docs/product-review/**",
+    "!docs/superpowers/**",
     "!docs/research/**",
     "!docs/rfcs/**",
     "!scripts/homologate-real-*.js",

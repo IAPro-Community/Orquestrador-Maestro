@@ -17,13 +17,28 @@ function tokenize(value) {
     .replace(/[\u0300-\u036f]/gu, "")
     .toLowerCase()
     .split(/[^a-z0-9]+/u)
-    .filter((token) => token.length >= 3);
+    .filter((token) => token.length >= 3)
+    .slice(0, 4096);
+}
+
+function safeSerialized(value, maxChars = 2000) {
+  if (typeof value === "string") return value.slice(0, maxChars);
+  try {
+    const serialized = JSON.stringify(value ?? "");
+    return (typeof serialized === "string" ? serialized : String(value ?? "")).slice(0, maxChars);
+  } catch {
+    return String(value ?? "").slice(0, maxChars);
+  }
+}
+
+function itemText(item) {
+  return `${item?.key || ""} ${safeSerialized(item?.value)}`;
 }
 
 function overlapRatio(intent, item) {
   const intentTokens = new Set(tokenize(intent));
   if (intentTokens.size === 0) return 0;
-  const itemTokens = new Set(tokenize(`${item?.key || ""} ${typeof item?.value === "string" ? item.value : JSON.stringify(item?.value ?? "")}`));
+  const itemTokens = new Set(tokenize(itemText(item)));
   let overlap = 0;
   for (const token of intentTokens) if (itemTokens.has(token)) overlap += 1;
   return clamp(overlap / intentTokens.size);
@@ -32,7 +47,7 @@ function overlapRatio(intent, item) {
 function failureRelation(intent, item) {
   const relevantIntent = tokenize(intent).filter((token) => FAILURE_TERMS.has(token));
   if (relevantIntent.length === 0) return 0;
-  const itemTokens = new Set(tokenize(`${item?.key || ""} ${typeof item?.value === "string" ? item.value : JSON.stringify(item?.value ?? "")}`));
+  const itemTokens = new Set(tokenize(itemText(item)));
   return clamp(relevantIntent.filter((token) => itemTokens.has(token)).length / relevantIntent.length);
 }
 

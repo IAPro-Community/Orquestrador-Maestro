@@ -10,16 +10,18 @@ const { getProfile } = require("../../runtime/interaction/profiles");
 const { discoverOrchestration, assertOrchestrationRoles } = require("../../runtime/interaction/orchestrator-discovery");
 const { inspectProject, describeProject } = require("../../runtime/interaction/project-brief");
 const { runMode } = require("../../runtime/interaction/session-modes");
+const { projectIdForPath } = require("../../runtime/application/maestro-application");
 const { git } = require("../../runtime/interaction/session-scope");
 const { sameRealPath } = require("../../runtime/path-identity");
 const { lockProject, dropRun, recordPending, settleResult } = require("../../runtime/interaction/result-lifecycle");
 const { forConversation } = require("../../runtime/interaction/conversation");
 const { conversationKey, readSettings, saveSettings } = require("../../runtime/interaction/orchestration-settings");
 
-const usage = `Uso: orquestrador-maestro orchestrate [--project-path PATH] [--profile ID | --profile-file JSON | --preference economy|balanced|deep] [tarefa]
+const usage = `Uso: orquestrador-maestro orchestrate [--project-path PATH] [--profile ID | --profile-file JSON | --preference economy|balanced|deep] [--benchmark-evidence PATH] [tarefa]
   --conversation NOME   Isola escolhas, contexto e pendência neste projeto. Sem nome, usa a conversa padrão do terminal.
   --configure           Abre a seleção de modelos desta conversa sem iniciar uma tarefa.
   --discover [--json]   Lista ferramentas e recomenda papéis sem chamar modelos ou salvar um perfil.
+  --benchmark-evidence  Usa relatórios sanitizados do Benchmark Harness como evidência de roteamento.
   --review              Reabre o resultado pendente desta conversa sem chamar modelos.
 Sem perfil, a sugestão é recalculada para a tarefa. Aprove cada plano antes da edição e confira o diff antes de aplicar.`;
 const clean = value => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
@@ -100,7 +102,7 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
   createApp = createRuntimeApplication, discover = discoverOrchestration } = {}) {
   const log = text => output.write(clean(text) + "\n");
   if (args.includes("--help") || args.includes("-h")) { log(usage); return 0; }
-  const opt = parseRuntimeArgs(args, ["--project-path", "--profile", "--profile-file", "--preference", "--conversation"], ["--discover", "--json", "--review", "--configure"]);
+  const opt = parseRuntimeArgs(args, ["--project-path", "--profile", "--profile-file", "--preference", "--conversation", "--benchmark-evidence"], ["--discover", "--json", "--review", "--configure"]);
   const explicit = opt.profile || opt.profileFile;
   if ([opt.profile, opt.profileFile, opt.preference].filter(Boolean).length > 1 ||
       (opt.preference && !["economy", "balanced", "deep"].includes(opt.preference)) ||
@@ -121,7 +123,22 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
   catch { if (!opt.configure && !opt.review) { log("Escolhas inválidas. Use " + resume.replace("--review", "--configure") + " para redefinir."); return 1; } }
   // A one-shot planner preference never changes the stored executor or reviewer.
   if (opt.preference) settings = { ...settings, planner: undefined, preference: opt.preference };
-  const route = task => discover({ task, settings: settings || {} });
+  const { loadBenchmarkEvidence } = require("../../runtime/interaction/routing-evidence");
+  const benchmarkRuns = opt.benchmarkEvidence
+    ? loadBenchmarkEvidence({ root: opt.benchmarkEvidence })
+    : [];
+  const discoverWithContext = (settings, task) => discover({
+    task: task || "",
+    routingRoot: projectPath,
+    projectId: projectIdForPath(projectPath),
+    settings: {
+      ...(settings || {}),
+      ...(benchmarkRuns.length ? {
+        benchmarkRuns: [...(Array.isArray(settings?.benchmarkRuns) ? settings.benchmarkRuns : []), ...benchmarkRuns]
+      } : {})
+    }
+  });
+  const route = task => discoverWithContext(settings || {}, task);
   // Discovery deliberately doesn't open a terminal, instantiate the app, lock Git or save a choice.
   if (opt.discover) {
     const project = inspectProject(projectPath, taskArg);
@@ -151,7 +168,15 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
     const line = await lines.next();
     return line.done || controller.signal.aborted ? null : line.value.trim();
   };
-  const approve = async prompt => (await ask(prompt + " [sim/N] ")) === "sim";
+  const approve = async prompt => {
+    const answer = await ask(prompt + " [sim/N] ");
+    if (answer === null && controller.signal.aborted) {
+      const error = new Error("SESSION_CANCELLED");
+      error.code = "SESSION_CANCELLED";
+      throw error;
+    }
+    return answer === "sim";
+  };
   let release, provider;
   const state = {};
   let recorded = false;
@@ -160,12 +185,12 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
       if (!sameRealPath(git(projectPath, "rev-parse", "--show-toplevel").trim(), projectPath)) throw new Error();
     } catch { log("Abra a raiz Git do projeto ou use --project-path."); return 1; }
     if (opt.conversation) log("Conversa · " + opt.conversation);
-    if (opt.configure) { await configure(key, settings, discover, ask, log); return 0; }
+    if (opt.configure) { await configure(key, settings, ({ settings: current, task }) => discoverWithContext(current, task), ask, log); return 0; }
     if (!opt.review && history.getPending(projectPath)) { log("Resultado pendente. Use " + resume + " antes de outra tarefa."); return 1; }
     let task, profile;
     if (!opt.review) {
       task = taskArg || await ask("Tarefa ou pergunta: ");
-      if (!task) return 0;
+      if (!task) return controller.signal.aborted ? 1 : 0;
       if (explicit) profile = opt.profileFile ? loadTaskProfile(opt.profileFile) : getProfile(opt.profile);
       else {
         const info = await route(task);

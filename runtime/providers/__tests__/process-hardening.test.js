@@ -22,3 +22,10 @@ test("a provider process is never spawned after the approved deadline",async t=>
  const r=await launch(Date.now()+20000).result;
  assert.equal(r.exitCode,0);assert.equal(fs.existsSync(marker),true);
 });
+
+
+test("cancellation wins over a later timeout before a stubborn provider exits",{skip:process.platform==="win32"},async()=>{
+ const h=startProcess({executable:process.execPath,args:["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)","--"],providerId:"fixture",request:{prompt:"fixture",timeoutMs:250}});
+ setTimeout(()=>h.cancel(),100);
+ const r=await h.result;assert.equal(r.cancelled,true);assert.equal(r.timedOut,false);
+});

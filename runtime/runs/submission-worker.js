@@ -4,7 +4,7 @@ const { validateID, isPausedCorrection, bad } = require("./submission-admission"
 const { superviseSubmissionOnce } = require("./submission-supervisor");
 const { withWorkerLifetime } = require("./provider-lifetime");
 const { createApplicationSubmissionPorts } = require("./application-submission-ports");
-const { createTrustedApprovalVerifier, createApprovedTaskResolver } = require("./executable-submission");
+const { createTrustedApprovalVerifier, createApprovedTaskResolver, resolveProjectIdForRoot } = require("./executable-submission");
 const { assessSubmissionGoal } = require("./goal-loop-driver");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { admitGoalCorrection } = require("./goal-correction");
@@ -61,6 +61,17 @@ function createSubmissionWorker({
 
   let stopping = false;
   let stepPending = null;
+  let projectIdPromise = null;
+  function workerProjectId() {
+    if (typeof store.listProjects !== "function") return Promise.resolve(null);
+    if (!projectIdPromise) {
+      projectIdPromise = resolveProjectIdForRoot({ store, projectRoot }).catch((error) => {
+        projectIdPromise = null;
+        throw error;
+      });
+    }
+    return projectIdPromise;
+  }
   let pendingCursor = 0;
   let goalCursor = 0;
   const lastReported = new Map();
@@ -123,8 +134,11 @@ function createSubmissionWorker({
   // It never claims a submission or dispatches a provider.
   async function recoverGoals() {
     if (!goalLoop || !store.listGoalLoopDecisions) return;
-    const rows = await store.listRunSubmissions({});
-    const decisions = await store.listGoalLoopDecisions({});
+    const projectId = await workerProjectId();
+    const allRows = await store.listRunSubmissions(projectId ? { projectId } : {});
+    const rows = projectId ? allRows.filter((row) => row?.projectId === projectId) : allRows;
+    const allDecisions = await store.listGoalLoopDecisions(projectId ? { projectId } : {});
+    const decisions = projectId ? allDecisions.filter((row) => row?.projectId === projectId) : allDecisions;
     const existing = new Set(decisions.map((row) => row.submissionId));
     // A crash between decision and admission must not lose the correction.
     const corrected = new Set(rows.map((row) => row.correction?.parentSubmissionId).filter(Boolean));
@@ -151,8 +165,11 @@ function createSubmissionWorker({
 
   async function performStep() {
     if (stopping) return { claimed: 0, outcomes: [] };
-    const queued = (await store.listRunSubmissions({ status: "PENDING_WORKER" }) || []);
-    const paused = (await store.listRunSubmissions({ status: "RECONCILIATION_REQUIRED" }) || []).filter(isPausedCorrection);
+    const projectId = await workerProjectId();
+    const allQueued = (await store.listRunSubmissions({ status: "PENDING_WORKER", ...(projectId ? { projectId } : {}) }) || []);
+    const queued = projectId ? allQueued.filter((row) => row?.projectId === projectId) : allQueued;
+    const allPaused = (await store.listRunSubmissions({ status: "RECONCILIATION_REQUIRED", ...(projectId ? { projectId } : {}) }) || []).filter(isPausedCorrection);
+    const paused = projectId ? allPaused.filter((row) => row?.projectId === projectId) : allPaused;
     // Turning the opt-in off also stops corrections queued while it was on. The pause is written to the store, so a
     // worker of an older version on the same queue cannot claim them either. Turning it on again resumes them.
     if (!goalCorrection) {

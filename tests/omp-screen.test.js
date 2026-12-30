@@ -15,6 +15,8 @@ test("keys: legacy and kitty encodings, releases ignored", async () => {
 });
 test("decision screen: move, open the diff, scroll, go back, choose", async () => {
   const { ask, colorDiff } = await import("../cli/extensions/omp/screen.mjs");
+  const ambient = process.env.NO_COLOR; // the colour expectation below is pinned; restore NO_COLOR after
+  delete process.env.NO_COLOR;
   const patch = "diff --git a/x.js b/x.js\nindex 1..2 100644\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-old\n+new\x1b[2J\n" + "+line\n".repeat(60);
   let view;
   const ctx = { ui: { custom: factory => new Promise(resolve => { view = factory({ requestRender() {}, size: () => ({ rows: 20, columns: 80 }) }, {}, {}, resolve); }) } };
@@ -28,6 +30,7 @@ test("decision screen: move, open the diff, scroll, go back, choose", async () =
   view.handleInput("\x1b"); assert.match(text(), /❯ Ver diff/);
   view.handleInput("\x1b[B"); view.handleInput("\r");
   assert.equal(await picked, "discard");
+  if (ambient !== undefined) process.env.NO_COLOR = ambient;
 });
 test("decision screen fills the terminal and never exceeds its width", async () => {
   const { ask, wrap } = await import("../cli/extensions/omp/screen.mjs");
@@ -145,12 +148,18 @@ test("the model picker describes a user override instead of advertising the ship
 
 test("the diff shows every changed line, even when it looks like a header", async () => {
   const { colorDiff } = await import("../cli/extensions/omp/screen.mjs");
-  const file = name => "diff --git a/" + name + " b/" + name + "\nindex 1..2 100644\n--- a/" + name + "\n+++ b/" + name + "\n";
-  const rows = colorDiff(file("x.js") + "@@ -1,2 +1,2 @@ fn\n same\n--- total;\n+++ total;\n\\ No newline at end of file\n" + file("y.js") + "@@ -0,0 +1 @@\n+index 5\n").join("\n");
-  assert.match(rows, /\x1b\[31m--- total;/);
-  assert.match(rows, /\x1b\[32m\+\+\+ total;/);
-  assert.match(rows, /\+index 5/);
-  assert.doesNotMatch(rows, /a\/x\.js|b\/y\.js|index 1\.\.2/);
+  const ambient = process.env.NO_COLOR;
+  delete process.env.NO_COLOR;
+  try {
+    const file = name => "diff --git a/" + name + " b/" + name + "\nindex 1..2 100644\n--- a/" + name + "\n+++ b/" + name + "\n";
+    const rows = colorDiff(file("x.js") + "@@ -1,2 +1,2 @@ fn\n same\n--- total;\n+++ total;\n\\ No newline at end of file\n" + file("y.js") + "@@ -0,0 +1 @@\n+index 5\n").join("\n");
+    assert.match(rows, /\x1b\[31m--- total;/);
+    assert.match(rows, /\x1b\[32m\+\+\+ total;/);
+    assert.match(rows, /\+index 5/);
+    assert.doesNotMatch(rows, /a\/x\.js|b\/y\.js|index 1\.\.2/);
+  } finally {
+    if (ambient !== undefined) process.env.NO_COLOR = ambient;
+  }
 });
 test("a chosen account also applies to the built-in profile", () => {
   const { withAccounts } = require("../cli/extensions/omp/profile-roles.cjs");

@@ -72,6 +72,66 @@ test("guided engineering quality findings prevent a false completed run", async 
   assert.equal(outcome.run.status, "failed");
 });
 
+test("guided engineering quality review ignores symlinked and oversized sources", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-quality-bounds-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-quality-outside-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: root });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: root });
+    const outsideSource = path.join(outside, "external.js");
+    fs.writeFileSync(outsideSource, `${"const value = 1;\n".repeat(801)}`, "utf8");
+    fs.symlinkSync(outsideSource, path.join(root, "external-link.js"));
+    fs.writeFileSync(path.join(root, "huge.js"), `${"const value = 1;\n".repeat(70000)}`, "utf8");
+    const app = new MaestroApplication({
+      projectRoot: root,
+      store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }),
+      providers: new ProviderRegistry([new FakeAdapter()]),
+      skills: { get: () => null }
+    });
+    const outcome = await app.executeRun({
+      description: "Revisar fontes do projeto",
+      providerId: "fake",
+      profileId: "guided-engineering",
+      verificationCommands: [{ name: "test", command: `${process.execPath} -e "process.exit(0)"` }]
+    });
+    assert.equal(outcome.verification.status, "passed");
+    assert.equal(outcome.qualityFindings.some((finding) => finding.code === "excessive-file-responsibility"), false);
+    assert.equal(outcome.qualityFindings.some((finding) => /external-link\.js|huge\.js/u.test(finding.message)), false);
+    assert.equal(outcome.run.status, "completed");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("guided engineering quality review works through a symlinked project root", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-quality-root-link-"));
+  const root = path.join(base, "project");
+  const link = path.join(base, "project-link");
+  fs.mkdirSync(root);
+  fs.symlinkSync(root, link);
+  try {
+    fs.writeFileSync(path.join(root, "large-module.js"), `${"const value = 1;\n".repeat(801)}`, "utf8");
+    const app = new MaestroApplication({
+      projectRoot: link,
+      store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }),
+      providers: new ProviderRegistry([new FakeAdapter()]),
+      skills: { get: () => null }
+    });
+    const outcome = await app.executeRun({
+      description: "Revisar módulo existente",
+      providerId: "fake",
+      profileId: "guided-engineering",
+      verificationCommands: [{ name: "test", command: `${process.execPath} -e "process.exit(0)"` }]
+    });
+    assert.equal(outcome.qualityFindings.some((finding) => finding.code === "excessive-file-responsibility"), true);
+    assert.equal(outcome.run.status, "failed");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("a skipped verification warns without breaking a compatibility run", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-skipped-verification-"));
   const app = new MaestroApplication({
@@ -422,4 +482,58 @@ test("budget-conflict blocks cleanly with task.projectId instead of throwing Ref
   assert.equal(outcome.run.metadata.preflightBlock, "budget-conflict");
   assert.equal(adapter.prompts.length, 0);
   assert.match(outcome.governanceBlocking[0], /BUDGET_CONFLICT/);
+});
+
+
+test("cancelled provider result never triggers fallback handoff", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-cancel-handoff-"));
+  const first = new FakeAdapter(); first.id = "first";
+  const second = new FakeAdapter(); second.id = "second";
+  first.execute = async () => ({ pid: 1, cancel() {}, result: Promise.resolve({ providerId: "first", pid: 1, exitCode: 1, stdout: "", stderr: "cancelled", durationMs: 1, cancelled: true, timedOut: false }) });
+  const app = new MaestroApplication({ projectRoot: root, store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }), providers: new ProviderRegistry([first, second]), skills: { get: () => null } });
+  const outcome = await app.executeTaskWithHandoff({ description: "cancel test", providerId: "first", providerFallbacks: ["second"], verificationCommands: [] });
+  assert.equal(outcome.run.status, "cancelled");
+  assert.equal(outcome.handoff.providerSwitches, 0);
+  assert.equal(second.prompts.length, 0);
+});
+
+
+test("executeRun releases activeRuns when post-provider execution throws", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-active-run-cleanup-"));
+  const adapter = new FakeAdapter();
+  adapter.execute = async () => ({ pid: 1, cancel() {}, result: Promise.resolve({ providerId: "fake", pid: 1, exitCode: 0, stdout: "ok", stderr: "", durationMs: 1, cancelled: false, timedOut: false, terminationUncertain: true }) });
+  const app = new MaestroApplication({ projectRoot: root, store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }), providers: new ProviderRegistry([adapter]), skills: { get: () => null } });
+  await assert.rejects(() => app.executeRun({ description: "uncertain termination", providerId: "fake", verificationCommands: [] }), { code: "PROCESS_TERMINATION_UNCERTAIN" });
+  assert.equal(app.activeRuns.size, 0);
+});
+
+test("cancelRun aborts verification after provider completion", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-cancel-verification-"));
+  const adapter = new FakeAdapter();
+  const app = new MaestroApplication({ projectRoot: root, store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }), providers: new ProviderRegistry([adapter]), skills: { get: () => null } });
+  let release;
+  let entered;
+  const enteredPromise = new Promise((resolve) => { entered = resolve; });
+  app.verification.verify = async ({ signal }) => {
+    entered();
+    await new Promise((resolve) => { signal?.addEventListener("abort", resolve, { once: true }); setTimeout(resolve, 500); });
+    return { id: "verification-cancel", runId: "run", status: "skipped", checks: [], metadata: {} };
+  };
+  const run = app.executeRun({ description: "cancel verification", providerId: "fake", verificationCommands: [{ name: "test", command: "echo ok" }] });
+  await enteredPromise;
+  const cancelled = await app.cancelRun([...app.activeRuns.keys()][0]);
+  const outcome = await run;
+  assert.equal(cancelled, true);
+  assert.equal(outcome.run.status, "cancelled");
+});
+
+test("project verification ignores symlinked package.json and uses regular stack markers", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-verification-symlink-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-verification-outside-"));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(outside, "package.json"), JSON.stringify({ scripts: { test: "echo external" } }));
+  fs.symlinkSync(path.join(outside, "package.json"), path.join(root, "package.json"));
+  fs.writeFileSync(path.join(root, "pom.xml"), "<project></project>\n");
+  const app = new MaestroApplication({ projectRoot: root, store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }) });
+  assert.deepEqual(app.inferProjectVerification(root), [{ name: "test", command: "mvn test" }]);
 });

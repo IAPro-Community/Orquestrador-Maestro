@@ -53,9 +53,10 @@ test("BatchIntentDiscoverer: builds discovery prompt with context", async () => 
     }
   };
   const discoverer = new BatchIntentDiscoverer({ provider });
-  await discoverer.discover("quero crud", { requirements: [], constraints: [] }, [], {});
+  await discoverer.discover("quero crud", { requirements: [], constraints: [] }, [], { items: [{ key: "backend.framework", value: "Go" }] });
   assert.ok(capturedPrompt.includes("quero crud"));
   assert.ok(capturedPrompt.includes("questions"));
+  assert.ok(capturedPrompt.includes("backend.framework: Go"));
 });
 
 test("BatchIntentDiscoverer: parses questions from AI response", async () => {

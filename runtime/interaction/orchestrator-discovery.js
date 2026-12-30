@@ -9,6 +9,7 @@ const { createNexusAccounts } = require("../accounts/nexus");
 const { classifyComplexity } = require("../planner/complexity-gate");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { discoverModels } = require("./model-catalog");
+const { collectEvidence, summarizeEvidence, routingDecision, explainRoutingDecision } = require("../planner/routing-strategy");
 
 // Stage policies in the adapters, not generic "sandboxControl" or a prompt.
 // AGY denies write/command tools for plan only. OpenCode only scopes implement.
@@ -103,12 +104,60 @@ async function inspect(provider, { root, detect, run, managed }) {
 
 // Ranking is a preference, not a price or quota estimate. Never invent an ID
 // when a catalogue does not contain it. Unknown models keep catalogue order.
-function pick(providers, role, tier, fixed) {
+function pick(providers, role, tier, fixed, { task = "", observed = [], level = "STANDARD", risk = false } = {}) {
   const candidates = providers.filter(p => !p.reason && p.roles.includes(role))
     .flatMap(p => p.models.map(model => ({ provider: p.provider, ...model })));
   if (fixed) {
     const match = candidates.find(c => c.provider === fixed.provider && c.id === fixed.model);
     return match && { ...match, why: "modelo fixado manualmente" };
+  }
+  const observedList = Array.isArray(observed) ? observed : [];
+  const usableObserved = observedList.filter((entry) => entry && typeof entry === "object" && candidates.some((candidate) => candidate.provider === entry.provider && candidate.id === entry.model));
+  const observedModels = new Set(usableObserved.filter((entry) => Number.isInteger(entry.samples) && entry.samples > 0).map((entry) => `${entry.provider}\u0000${entry.model}`));
+  if (observedModels.size === 0) {
+    const priorities = {
+      economy: ["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"],
+      balanced: ["claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6-luna"],
+      deep: ["claude-opus-5-5", "gemini-4-neon-xhigh", "gemini-4-neon-high"]
+    };
+    for (const id of priorities[tier]) {
+      const candidate = candidates.find(model => model.id === id);
+      if (candidate) {
+        const decision = routingDecision({
+          description: task,
+          complexity: ({ economy: "simple", balanced: "medium", deep: "expert" })[tier] || "medium",
+          kind: role === "reviewer" ? "review" : role === "planner" ? "planning" : "implementation",
+          risk: Boolean(risk),
+          observed: [],
+          // The preference-tier branch intentionally chooses this catalogue
+          // entry; keep the explanation bound to the actually chosen model.
+          modelCatalog: [{ provider: candidate.provider, id: candidate.id, source: candidate.source, homologation: candidate.homologation }],
+          preference: tier
+        });
+        return { ...candidate, why: { economy: "prioridade de economia", balanced: "equilíbrio", deep: "análise profunda" }[tier], routingDecision: decision, routingExplanation: explainRoutingDecision(decision) };
+      }
+    }
+  }
+  const decision = routingDecision({
+    description: task,
+    complexity: ({ economy: "simple", balanced: "medium", deep: "expert" })[tier] || "medium",
+    kind: role === "reviewer" ? "review" : role === "planner" ? "planning" : "implementation",
+    risk: Boolean(risk),
+    observed: usableObserved,
+    modelCatalog: candidates.map((candidate) => ({ provider: candidate.provider, id: candidate.id, source: candidate.source, homologation: candidate.homologation })),
+    preference: tier
+  });
+  if (decision.selected) {
+    const chose = candidates.find((candidate) => candidate.provider === decision.selected.provider && candidate.id === decision.selected.model);
+    if (chose) {
+      const hasObserved = Number.isInteger(decision.selected.stats?.samples) && decision.selected.stats.samples > 0;
+      return {
+        ...chose,
+        why: hasObserved ? `evidência observada (${decision.strategy})` : `seleção advisory (${decision.strategy})`,
+        routingDecision: decision,
+        routingExplanation: explainRoutingDecision(decision)
+      };
+    }
   }
   const priorities = {
     economy: ["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"],
@@ -117,12 +166,12 @@ function pick(providers, role, tier, fixed) {
   };
   for (const id of priorities[tier]) {
     const candidate = candidates.find(model => model.id === id);
-    if (candidate) return { ...candidate, why: { economy: "prioridade de economia", balanced: "equilíbrio", deep: "análise aprofundada" }[tier] };
+    if (candidate) return { ...candidate, why: { economy: "prioridade de economia", balanced: "equilíbrio", deep: "análise profunda" }[tier], routingDecision: decision };
   }
-  return candidates.length ? { ...candidates[0], why: "primeiro compatível, desempenho desconhecido" } : null;
+  return candidates.length ? { ...candidates[0], why: "primeiro compatível, desempenho desconhecido", routingDecision: decision } : null;
 }
 
-async function discoverOrchestration({ task = "", root, settings = {}, preference = settings.preference || "balanced", detect = detectExecutable, run = runProbe, nexus, preferredAccounts } = {}) {
+async function discoverOrchestration({ task = "", root, routingRoot = root, settings = {}, preference = settings.preference || "balanced", detect = detectExecutable, run = runProbe, nexus, preferredAccounts, observed = [], store = null, projectId = null } = {}) {
   if (!["economy", "balanced", "deep"].includes(preference)) {
     throw Object.assign(new Error("Escolha economy, balanced ou deep."), { code: "ORCHESTRATION_PREFERENCE_INVALID" });
   }
@@ -133,9 +182,77 @@ async function discoverOrchestration({ task = "", root, settings = {}, preferenc
   const { level, evidence } = classifyComplexity(task, { changedFiles: extractMentions(task) });
   const tier = preference !== "balanced" ? preference :
     ["MICRO", "SIMPLE"].includes(level) ? "economy" : ["COMPLEX", "DEEP"].includes(level) ? "deep" : "balanced";
-  const planner = pick(providers, "planner", tier, settings.planner);
-  const executor = pick(providers, "executor", "economy", settings.executor);
-  const reviewer = settings.reviewer && pick(providers, "reviewer", "balanced", settings.reviewer);
+  let effectiveObserved = Array.isArray(observed) ? observed : [];
+  if (effectiveObserved.length === 0) {
+    const catalog = providers.filter(p => !p.reason).flatMap(p => p.models.map(model => ({
+      provider: p.provider, id: model.id, source: model.source, homologation: model.homologation
+    })));
+    let storedRuns = [];
+    let history = null;
+    if (store && typeof store.listRuns === "function") {
+      try {
+        const listed = await store.listRuns(projectId ? { projectId } : {});
+        storedRuns = Array.isArray(listed) ? listed : [];
+      } catch { storedRuns = []; }
+    }
+    if (routingRoot) {
+      try {
+        history = await require("./routing-evidence").loadRoutingEvidence({ root: routingRoot, projectId });
+      } catch { /* evidence is advisory */ }
+    }
+    const benchmarkRuns = Array.isArray(settings.benchmarkRuns) ? settings.benchmarkRuns : [];
+    const historyRuns = Array.isArray(history?.runs) && history.runs.length > 0 ? history.runs : null;
+    if (historyRuns) {
+      const seen = new Set(historyRuns.map((run) => typeof run?.id === "string" ? run.id : null).filter(Boolean));
+      const uniqueStored = storedRuns.filter((run) => !run?.id || !seen.has(run.id));
+      effectiveObserved = summarizeEvidence(collectEvidence({
+        runs: [...historyRuns, ...uniqueStored],
+        benchmarkRuns,
+        modelCatalog: catalog
+      }));
+    } else {
+      const historySummary = Array.isArray(history?.summary) ? history.summary : [];
+      const observedFromStore = summarizeEvidence(collectEvidence({
+        runs: storedRuns,
+        benchmarkRuns,
+        modelCatalog: catalog
+      }));
+      const mergedObserved = new Map();
+      for (const entry of [...historySummary, ...observedFromStore]) {
+        if (!entry || typeof entry.provider !== "string" || typeof entry.model !== "string") continue;
+        const key = `${entry.provider}\u0000${entry.model}`;
+        const current = mergedObserved.get(key);
+        if (!current) { mergedObserved.set(key, { ...entry }); continue; }
+        const samples = (Number.isFinite(current.samples) ? current.samples : 0) + (Number.isFinite(entry.samples) ? entry.samples : 0);
+        const validatedSamples = (Number.isFinite(current.validatedSamples) ? current.validatedSamples : 0) + (Number.isFinite(entry.validatedSamples) ? entry.validatedSamples : 0);
+        const failures = (Number.isFinite(current.failures) ? current.failures : 0) + (Number.isFinite(entry.failures) ? entry.failures : 0);
+        const average = (left, right, leftWeight, rightWeight) => {
+          const lw = Number.isFinite(leftWeight) ? leftWeight : 0;
+          const rw = Number.isFinite(rightWeight) ? rightWeight : 0;
+          if (!Number.isFinite(left) && !Number.isFinite(right)) return null;
+          if (!Number.isFinite(left)) return right;
+          if (!Number.isFinite(right)) return left;
+          const total = lw + rw;
+          return total > 0 ? (left * lw + right * rw) / total : (left + right) / 2;
+        };
+        mergedObserved.set(key, {
+          ...current, ...entry, samples, validatedSamples, failures,
+          successRate: samples > 0 ? validatedSamples / samples : null,
+          avgTokens: average(current.avgTokens, entry.avgTokens, current.samples, entry.samples),
+          avgDurationMs: average(current.avgDurationMs, entry.avgDurationMs, current.samples, entry.samples),
+          avgCostUSD: average(current.avgCostUSD, entry.avgCostUSD, current.samples, entry.samples),
+          homologation: entry.homologation || current.homologation || null,
+          catalogSource: entry.catalogSource || current.catalogSource || null,
+          sources: [...new Set([...(Array.isArray(current.sources) ? current.sources : []), ...(Array.isArray(entry.sources) ? entry.sources : [])])].sort()
+        });
+      }
+      effectiveObserved = [...mergedObserved.values()];
+    }
+  }
+  const plannerOptions = { task, observed: effectiveObserved, level, risk: evidence.some((entry) => entry.kind === "risk-escalation") };
+  const planner = pick(providers, "planner", tier, settings.planner, plannerOptions);
+  const executor = pick(providers, "executor", "economy", settings.executor, plannerOptions);
+  const reviewer = settings.reviewer && pick(providers, "reviewer", "balanced", settings.reviewer, plannerOptions);
   const missing = Object.entries({ planner, executor, ...(settings.reviewer ? { reviewer } : {}) })
     .filter(([, candidate]) => !candidate).map(([role]) => labels[role] + (settings[role] ? " fixado" : ""));
   if (missing.length) {
@@ -171,7 +288,7 @@ async function discoverOrchestration({ task = "", root, settings = {}, preferenc
     reviewer ? "Revisa · " + describe(reviewer) + " · " + routing.reviewer : "Verificação do projeto · sem revisor de IA",
     "Acesso ao modelo, cota e custo não confirmados."
   ].join("\n");
-  return { profile, providers, routing, summary, reason: null };
+  return { profile, providers, routing, routingDecision: executor?.routingDecision || planner?.routingDecision || null, summary, reason: null };
 }
 
 module.exports = { assertRole, assertOrchestrationRoles, discoverOrchestration };

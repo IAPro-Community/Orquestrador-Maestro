@@ -222,7 +222,7 @@ test("CLI go keeps one canonical mission id across planning, graph approval, and
   assert.equal((go.match(/const mission = await app\.createMission\(/g) || []).length, 1);
   assert.match(go, /planner\.plan\(\{[\s\S]*?missionId: mission\.id/u);
   assert.match(go, /persistenceHooks\.onApproved\(\{ missionId: mission\.id/u);
-  assert.match(go, /executor\.execute\(tasks, mission\.id\)/u);
+  assert.match(go, /executor\.execute\(tasks, mission\.id,/u);
   assert.doesNotMatch(go, /missionId: approvedBrief\.id/u);
 });
 
@@ -231,5 +231,5 @@ test("CLI go finalizes canonical mission on unexpected planning or execution err
   assert.match(cliContent, /failureStage: "planning"/u);
   assert.match(cliContent, /failureStage: "approval"/u);
   assert.match(cliContent, /failureStage: "execution"/u);
-  assert.match(cliContent, /finally \{\s*lifecycleMonitor\.detach\(\);\s*\}/u);
+  assert.match(cliContent, /finally \{\s*process\.off\("SIGINT", onInterrupt\);\s*process\.off\("SIGTERM", onInterrupt\);\s*lifecycleMonitor\.detach\(\);\s*\}/u);
 });

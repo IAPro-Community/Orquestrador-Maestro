@@ -15,6 +15,16 @@ async function handleGoCommand(args, planningOnly = false) {
   const options = parseRuntimeArgs(args, ["--project-path", "--provider", "--fallback-providers", "--interviewer", "--model", "--max-cost", "--max-parallel", "--profile", "--interaction", "--resolution-mode", "--router-version", "--complexity"], ["--auto", "--plan"]);
   const description = options.values.join(" ").trim();
   if (!description) throw new Error('Informe a intenção: orquestrador-maestro go "tarefa"');
+  const resolutionMode = options.resolutionMode || "shadow";
+  if (!["shadow", "advisory"].includes(resolutionMode)) {
+    throw new Error("--resolution-mode aceita apenas shadow ou advisory; enforce permanece bloqueado pelo promotion gate.");
+  }
+  const maxParallel = options.maxParallel === undefined
+    ? 3
+    : (/^[0-9]+$/u.test(String(options.maxParallel)) ? Number(options.maxParallel) : NaN);
+  if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 16) {
+    throw new Error("--max-parallel aceita apenas inteiro entre 1 e 16.");
+  }
 
   const core = require(path.join(rootDir, "runtime", "core"));
   const { IntentRouter } = require(path.join(rootDir, "runtime", "planner", "intent-router"));
@@ -36,10 +46,6 @@ async function handleGoCommand(args, planningOnly = false) {
   const { MissionUsageMeter } = require(path.join(rootDir, "runtime", "telemetry", "mission-usage-meter"));
   const missionUsageMeter = new MissionUsageMeter();
   missionUsageMeter.instrumentRegistry(app.providers);
-  const resolutionMode = options.resolutionMode || "shadow";
-  if (!["shadow", "advisory"].includes(resolutionMode)) {
-    throw new Error("--resolution-mode aceita apenas shadow ou advisory; enforce permanece bloqueado pelo promotion gate.");
-  }
 
   const p = require("@clack/prompts");
   const notifier = require("../desktop-notifier");
@@ -114,6 +120,7 @@ async function handleGoCommand(args, planningOnly = false) {
     ? resolvedV3.contextBudget
     : 8000;
   const relevantContext = await contextEngine.buildContext(description, routingContextBudget, { resolutionMode });
+  const contextMetrics = contextEngine.getLastBuildMetrics();
 
   s.stop(`Codebase explorada. Itens relevantes encontrados: ${relevantContext.items.length}`);
 
@@ -208,7 +215,8 @@ async function handleGoCommand(args, planningOnly = false) {
     startedAt: new Date().toISOString(),
     metadata: {
       missionBriefId: approvedBrief.id,
-      routing: routingShadow
+      routing: routingShadow,
+      ...(contextMetrics ? { contextContract: require(path.join(rootDir, "runtime", "planner", "context-contract")).normalizeContextContract({ ...contextMetrics, items: relevantContext.items }) } : {})
     }
   });
 
@@ -388,7 +396,7 @@ async function handleGoCommand(args, planningOnly = false) {
   await app.updateMission(mission.id, { status: "running" });
   const executor = new LaneExecutor({
     application: app,
-    maxParallel: parseInt(options.maxParallel, 10) || 3,
+    maxParallel,
     executionProfile: options.profile,
     interactionProfile: options.interaction,
     resolutionMode
@@ -434,10 +442,25 @@ async function handleGoCommand(args, planningOnly = false) {
 
   s.start("Inicializando execução...");
   let results;
+  const interruptedController = new AbortController();
+  let interrupted = false;
+  const onInterrupt = () => { interrupted = true; interruptedController.abort(); };
+  process.once("SIGINT", onInterrupt);
+  process.once("SIGTERM", onInterrupt);
   try {
-    results = await executor.execute(tasks, mission.id);
+    results = await executor.execute(tasks, mission.id, { signal: interruptedController.signal });
     s.stop("Execução concluída");
   } catch (error) {
+    if (interrupted) {
+      await app.updateMission(mission.id, {
+        status: "cancelled",
+        completedAt: new Date().toISOString(),
+        metadata: { ...(mission.metadata || {}), failureStage: "interrupted" }
+      });
+      s.stop("Execução interrompida");
+      process.exitCode = 130;
+      return 130;
+    }
     await app.updateMission(mission.id, {
       status: "failed",
       completedAt: new Date().toISOString(),
@@ -450,6 +473,8 @@ async function handleGoCommand(args, planningOnly = false) {
     s.stop("Execução interrompida");
     throw error;
   } finally {
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onInterrupt);
     lifecycleMonitor.detach();
   }
 

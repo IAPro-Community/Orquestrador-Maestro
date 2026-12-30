@@ -16,19 +16,33 @@ const HOMOLOGATED = Object.freeze({ "claude-haiku-5-5": "real", "gpt-6-luna": "r
 
 const defaultRun = (bin, args) => runProbe(bin, args, {timeoutMs:30000, maxBytes:8*1024*1024});
 
+const MAX_MODELS_JSON_BYTES = 256 * 1024;
+const MAX_MODELS_PER_PROVIDER = 128;
+
 function userConfigured(root) {
-  try { const file = JSON.parse(fs.readFileSync(path.join(root, "models.json"), "utf8")); return file && typeof file === "object" ? file : {}; } catch { return {}; }
+  try {
+    const filePath = path.join(root, "models.json");
+    const info = fs.lstatSync(filePath);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_MODELS_JSON_BYTES) return {};
+    const file = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return file && typeof file === "object" && !Array.isArray(file) ? file : {};
+  } catch { return {}; }
 }
 
 async function discoverModels(provider, { run = defaultRun, root = resolveMaestroRoot(), prefix = [], major } = {}) {
   const entry = (id, source) => Object.freeze({ provider, id, source, homologation: HOMOLOGATED[id] || "none" });
-  const extra = userConfigured(root)[provider];
-  const configured = () => [...new Set([...(CONFIGURED[provider] || []), ...(Array.isArray(extra) ? extra.filter(id => typeof id === "string") : [])])].map(id => entry(id, "configured"));
+  const rawExtra = userConfigured(root)[provider];
+  const extra = Array.isArray(rawExtra) ? rawExtra.filter(id => typeof id === "string") : [];
+  const configured = () => [...new Set([...(CONFIGURED[provider] || []), ...extra])].slice(0, MAX_MODELS_PER_PROVIDER).map(id => entry(id, "configured"));
   if (provider === "codex") {
     const result = await run(prefix[0] || "codex", [...prefix.slice(1), "debug", "models"]);
     try {
-      const list = JSON.parse(result.stdout).models.filter(model => model.visibility === "list").map(model => model.slug);
-      if (result.ok && list.length) return list.map(id => entry(id, "discovered"));
+      const parsed = JSON.parse(result.stdout);
+      if (!parsed || !Array.isArray(parsed.models)) throw new Error("models array required");
+      const list = parsed.models
+        .filter(model => model && model.visibility === "list" && typeof model.slug === "string")
+        .map(model => model.slug);
+      if (result.ok && list.length) return [...new Set(list.filter(id => typeof id === "string" && id.trim()))].slice(0, MAX_MODELS_PER_PROVIDER).map(id => entry(id, "discovered"));
     } catch { /* listing unavailable */ }
     return configured();
   }
@@ -37,12 +51,12 @@ async function discoverModels(provider, { run = defaultRun, root = resolveMaestr
     // The CLI prints a progress message followed by tab-separated ID and label.
     const ids = stripVTControlCharacters(result.stdout || "").split("\n")
       .map(line => /^(gemini-[a-zA-Z0-9._-]+)\t\S/.exec(line.trim())?.[1]).filter(Boolean);
-    return result.ok && ids.length ? [...new Set(ids)].map(id => entry(id, "discovered")) : configured();
+    return result.ok && ids.length ? [...new Set(ids)].slice(0, MAX_MODELS_PER_PROVIDER).map(id => entry(id, "discovered")) : configured();
   }
   if (provider === "opencode") {
     const result = await run(prefix[0] || "opencode", [...prefix.slice(1), "models", ...(major === 2 ? ["--standalone"] : [])]);
-    const ids = result.stdout.split("\n").map(line => line.trim()).filter(line => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:+-]+$/.test(line));
-    return result.ok && ids.length ? ids.map(id => entry(id, "discovered")) : configured();
+    const ids = String(result.stdout || "").split("\n").map(line => line.trim()).filter(line => /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:+-]+$/.test(line));
+    return result.ok && ids.length ? [...new Set(ids)].slice(0, MAX_MODELS_PER_PROVIDER).map(id => entry(id, "discovered")) : configured();
   }
   return configured();
 }

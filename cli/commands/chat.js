@@ -110,8 +110,11 @@ async function review(loc, record) {
     show(result.verified ? "Verificações da cópia passaram." : "Resultado sem verificação automática.");
     if (await ask("Digite aplicar para alterar o projeto ou Enter para conservar a cópia.") === "aplicar") {
       const release = lockProject(loc.project);
-      try { applyCopy(loc, record, proposal); } finally { release(); }
-      show("Alteração aplicada ao projeto sem commit. Use chat --undo na mesma conversa para desfazer.");
+      let applied;
+      try { applied = applyCopy(loc, record, proposal); } finally { release(); }
+      show(applied.undoAvailable
+        ? "Alteração aplicada ao projeto sem commit. Use chat --undo na mesma conversa para desfazer."
+        : "Alteração aplicada ao projeto sem commit. Reversão automática indisponível; inspecione os arquivos manualmente.");
       discardCopy(loc, record);
       return 0;
     }

@@ -71,11 +71,11 @@ async function settleResult(projectPath, result, ask, history = conversation) {
     if (reviewMissing(projectPath, result)) return { ok: false, code: "APPLY_REVIEW_REQUIRED" };
     try {
       if (result.resultHead && result.resultHead !== headOf(result.workspace)) return { ok: false, code: "APPLY_STALE" };
-      applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
+      const applied = applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
         expectedPatch, expectedRef: result.projectRef });
+      return { ok: true, undoAvailable: applied.undoAvailable, ...finish(projectPath, result, history, "applied") };
     }
     catch (error) { return { ok: false, code: /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code || "") ? error.code : "APPLY_FAILED" }; }
-    return { ok: true, ...finish(projectPath, result, history, "applied") };
   }
   if (action === "discard") {
     return { ok: false, code: "APPLY_DECLINED", ...finish(projectPath, result, history, "discarded") };

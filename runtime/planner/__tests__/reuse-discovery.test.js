@@ -75,3 +75,15 @@ test("large directory discovery caps work and reports truncation", (t) => {
   assert.ok(result.scannedEntries <= 768);
   assert.ok(result.scannedFiles <= 128);
 });
+
+test("discovers exported services across Python, Go and Rust source roots", (t) => {
+  const root = project(t);
+  write(root, "app/services/grades.py", "class GradeService:\n    pass\n");
+  write(root, "internal/services/grades.go", "package services\nfunc LoadGrades() {}\n");
+  write(root, "src/services/grades.rs", "pub fn load_grades() {}\n");
+  const result = discoverReuseCandidates(root, "grades service");
+  assert.deepEqual(result.candidates.map((candidate) => candidate.path).sort(), [
+    "app/services/grades.py", "internal/services/grades.go", "src/services/grades.rs"
+  ]);
+  assert.ok(result.candidates.every((candidate) => candidate.role === "service-candidate"));
+});

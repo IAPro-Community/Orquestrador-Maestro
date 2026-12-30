@@ -4,10 +4,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { capabilities } = require("../../core");
 const { MaestroApplication, ProviderRegistry } = require("../maestro-application");
 const { JsonFileRunStore } = require("../../store");
+const { checkpointResumePlan } = require("../../resolution/checkpoint/resume-state");
+const { captureGitState } = require("../../resolution/checkpoint/git-state");
 
 class Adapter {
   constructor(id, exitCode = 0, evidence = undefined) {
@@ -84,6 +87,64 @@ test("provider handoff creates a checkpoint and continues the same semantic task
   assert.ok(firstRun);
   assert.equal((await app.listArtifacts({ runId: firstRun.id })).some((artifact) => artifact.type === "CHECKPOINT"), true);
   assert.equal((await app.store.listEvents({ runId: firstRun.id })).some((event) => event.type === "provider.handoff"), true);
+});
+
+test("provider handoff checkpoint binds the workspace git state", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-handoff-git-"));
+  const runGit = (args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")} failed: ${result.stderr}`);
+  };
+  runGit(["init"]);
+  runGit(["config", "user.email", "test@example.com"]);
+  runGit(["config", "user.name", "Test"]);
+  fs.writeFileSync(path.join(root, "tracked.txt"), "baseline\n");
+  runGit(["add", "."]);
+  runGit(["commit", "-m", "baseline"]);
+
+  const primary = new Adapter("primary", 1);
+  const fallback = new Adapter("fallback", 0);
+  const app = createApp(root, [primary, fallback]);
+  const outcome = await app.executeTaskWithHandoff({
+    providerId: "primary",
+    providerFallbacks: ["fallback"],
+    description: "Complete task in git workspace",
+    semanticTaskId: "handoff-git-task",
+    semanticTask: { id: "handoff-git-task", objective: "Complete task", acceptanceCriteria: ["tests pass"] },
+    evidence: [{ type: "test", content: "deterministic verifier evidence", acceptanceCriterion: "tests pass", producer: "test-suite", confidence: 100 }],
+    verificationCommands: [passCommand]
+  });
+  assert.equal(outcome.handoff.providerSwitches, 1);
+
+  const runs = await app.listRuns({ taskId: "handoff-git-task" });
+  const firstRun = runs.find((run) => run.providerId === "primary");
+  assert.ok(firstRun);
+  const artifact = (await app.listArtifacts({ runId: firstRun.id })).find((item) => item.type === "CHECKPOINT");
+  assert.ok(artifact);
+  const binding = artifact.metadata?.git;
+  assert.ok(binding);
+  assert.equal(binding.complete, true);
+  assert.match(binding.head, /^[0-9a-f]{40}$/);
+  assert.match(binding.worktreeHash, /^[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(artifact.metadata).includes(root), false);
+
+  // HEAD cannot move during a handoff (no commits), but the local run store
+  // may rewrite files inside the workspace, so the worktree may legitimately
+  // read as stale. Both outcomes must stay fail-closed and reconcilable.
+  const fresh = captureGitState(root);
+  assert.equal(fresh.head, binding.head);
+  const plan = checkpointResumePlan(artifact.metadata, { allowedProviders: ["primary", "fallback"], currentGit: fresh });
+  assert.ok(plan.gitBinding === "verified" || plan.gitBinding === "stale");
+  if (plan.gitBinding === "stale") {
+    assert.equal(plan.reason, "CHECKPOINT_STALE_WORKTREE");
+    assert.equal(plan.resumable, false);
+    const reconciled = checkpointResumePlan(artifact.metadata, {
+      allowedProviders: ["primary", "fallback"],
+      currentGit: { ...fresh, worktreeHash: binding.worktreeHash }
+    });
+    assert.equal(reconciled.resumable, true);
+    assert.equal(reconciled.gitBinding, "verified");
+  }
 });
 
 test("deterministic validation failure does not switch provider", async () => {

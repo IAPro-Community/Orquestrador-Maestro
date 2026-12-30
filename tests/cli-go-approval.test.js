@@ -84,3 +84,22 @@ for (const [reason, status] of [["cancelled", "CANCELLED"], ["blocked", "HUMAN_I
     assert.doesNotMatch(child.stdout, /UNEXPECTED_AFTER_STOP|Montando plano de engenharia/);
   });
 }
+
+test("go rejects invalid --max-parallel before creating runtime state", t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-go-parallel-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const shared = path.resolve(__dirname, "../cli/shared-context");
+  const go = path.resolve(__dirname, "../cli/commands/go");
+  const mock = `
+    const shared = require(${JSON.stringify(shared)});
+    shared.createRuntimeApplication = async () => { console.log("APP_CALLED"); throw new Error("should not run"); };
+    require(${JSON.stringify(go)}).handleGoCommand(["--max-parallel", "1x", "--project-path", process.cwd(), "test"])
+      .then(() => process.exitCode = 0)
+      .catch((error) => { console.log(error.message); process.exitCode = 1; });
+  `;
+  const child = spawnSync(process.execPath, ["-e", mock], { cwd: tmp, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, MAESTRO_HOME: path.join(tmp, "maestro"), HOME: tmp } });
+  assert.equal(child.status, 1);
+  assert.match(child.stdout, /--max-parallel/u);
+  assert.doesNotMatch(child.stdout, /APP_CALLED/u);
+});

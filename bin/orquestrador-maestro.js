@@ -110,7 +110,7 @@ Uso:
   orquestrador-maestro context inspect --intent TEXT [--project-path PATH]
   orquestrador-maestro workflow-lock <generate|validate> [opcoes]
   orquestrador-maestro workflow-state <init|get|validate|approve|advance> [opcoes]
-  orquestrador-maestro route explain [--json] [--complexity LEVEL] "objetivo"
+  orquestrador-maestro route explain [--json] [--complexity LEVEL] [--benchmark-evidence PATH] "objetivo"
   orquestrador-maestro governance <status|set> [opcoes]
   orquestrador-maestro interaction <list|get|set|reset> [opcoes]
   orquestrador-maestro status [--json] [--task-id ID] [--lockfile PATH] [--project-path PATH]

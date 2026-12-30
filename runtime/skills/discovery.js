@@ -6,6 +6,10 @@ const path = require("node:path");
 
 const SKILL_FILE = "SKILL.md";
 const SKIP_DIRECTORIES = new Set([".git", "node_modules", "logs", "backups", ".cache", ".tmp", "cache"]);
+const MAX_SKILL_FILE_BYTES = 256 * 1024;
+const MAX_SKILL_SCAN_ENTRIES = 4096;
+const MAX_SKILL_SCAN_DEPTH = 8;
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
 
 // Public/package roots come first. A public install must resolve one stable
 // skill per id even though the repository keeps compatibility mirrors.
@@ -41,8 +45,23 @@ function normalizeId(value, fallback) {
 }
 
 function parseFrontmatter(skillFile) {
+  let fd;
   try {
-    const content = fs.readFileSync(skillFile, "utf8");
+    const info = fs.lstatSync(skillFile);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SKILL_FILE_BYTES) {
+      return { name: "", description: "" };
+    }
+    fd = fs.openSync(skillFile, fs.constants.O_RDONLY | O_NOFOLLOW);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_SKILL_FILE_BYTES) return { name: "", description: "" };
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (!read) break;
+      offset += read;
+    }
+    const content = buffer.subarray(0, offset).toString("utf8");
     const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/u);
     const frontmatter = {};
     if (match) {
@@ -57,27 +76,41 @@ function parseFrontmatter(skillFile) {
     };
   } catch {
     return { name: "", description: "" };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function isRegularSkillFile(file) {
+  try {
+    const info = fs.lstatSync(file);
+    return info.isFile() && !info.isSymbolicLink() && info.size <= MAX_SKILL_FILE_BYTES;
+  } catch {
+    return false;
   }
 }
 
 function findSkillFiles(root, recursive = true) {
   if (!isDirectory(root)) return [];
   const result = [];
-  const visit = (directory) => {
+  const state = { entries: 0 };
+  const visit = (directory, depth) => {
+    if (state.entries >= MAX_SKILL_SCAN_ENTRIES || depth > MAX_SKILL_SCAN_DEPTH) return;
     let entries;
-    try { entries = fs.readdirSync(directory, { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en")); } catch { return; }
     for (const entry of entries) {
-      if (!entry.isDirectory() || SKIP_DIRECTORIES.has(entry.name)) continue;
+      if (++state.entries > MAX_SKILL_SCAN_ENTRIES) return;
+      if (!entry.isDirectory() || entry.isSymbolicLink() || SKIP_DIRECTORIES.has(entry.name)) continue;
       const child = path.join(directory, entry.name);
       const skillFile = path.join(child, SKILL_FILE);
-      if (fs.existsSync(skillFile)) {
+      if (isRegularSkillFile(skillFile)) {
         result.push({ skillFile, skillPath: child });
         continue;
       }
-      if (recursive) visit(child);
+      if (recursive && depth < MAX_SKILL_SCAN_DEPTH) visit(child, depth + 1);
     }
   };
-  visit(root);
+  visit(root, 0);
   return result;
 }
 

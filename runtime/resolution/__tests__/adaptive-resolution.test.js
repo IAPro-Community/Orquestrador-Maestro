@@ -123,3 +123,30 @@ test("context experiment policy is explicit and keeps control on the existing ba
   assert.equal(requestedBriefMaxChars(treatment), 4000);
   assert.throws(() => normalizeContextExperiment({ mode: "experiment", experiment: { arm: "treatment", strategy: "targeted", pairId: "pair-x" } }), /authorized=true/u);
 });
+
+test("evidence ranking tolerates malformed policy weights and bounds context tokenization", () => {
+  const { rankEvidenceCandidates, scoreCandidate } = require("../evidence-ranker");
+  const { buildContextEvidenceCandidate } = require("../evidence/signal-extractor");
+  const candidate = {
+    id: "candidate-1", kind: "fact", contentHash: "c".repeat(64), required: false,
+    estimatedTokens: 10, relevance: 0.5, reliability: 0.5, freshness: 0.5,
+    failureRelation: 0.5, dependencyProximity: 0.5
+  };
+  const scored = scoreCandidate(candidate, {
+    weights: { relevance: 0.35, reliability: "bad", freshness: -1, failureRelation: 0.25, dependencyProximity: 0.15 },
+    tokenScale: "bad"
+  });
+  assert.ok(Number.isFinite(scored.priorityScore));
+  assert.ok(scored.priorityScore >= 0);
+  const ranked = rankEvidenceCandidates([candidate], {
+    strategy: "targeted", tokenBudget: 100,
+    policy: { maxCandidates: { targeted: 0 }, minimumPriorityScore: "bad", tokenScale: "bad", weights: {} }
+  });
+  assert.equal(ranked.selected.length, 1);
+  const hugeValue = "x".repeat(5_000_000);
+  const built = buildContextEvidenceCandidate("x".repeat(5_000_000), {
+    key: "huge", value: hugeValue, kind: "FACT", confidence: 1, relevance: 1
+  }, { estimatedTokens: 1 });
+  assert.ok(Number.isFinite(built.relevance));
+  assert.ok(Number.isFinite(built.failureRelation));
+});

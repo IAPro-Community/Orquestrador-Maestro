@@ -104,3 +104,106 @@ test("LaneExecutor preserves policy failures instead of relabeling them as provi
   assert.equal(result["task-1"].status, "failed");
   assert.equal(result["task-1"].failureClass, "policy-block");
 });
+
+test("LaneExecutor forwards the mission context contract to each task Run", async () => {
+  const requests = [];
+  const contextContract = { schemaVersion: 1, estimatedTokens: 123, selected: [{ key: "project.framework", value: "node" }] };
+  const app = {
+    async getMission() { return { projectId: "project-1", metadata: { contextContract } }; },
+    async executeRun(request) {
+      requests.push(request);
+      return { run: { status: "completed", metadata: {} } };
+    }
+  };
+  const executor = new LaneExecutor({ application: app, maxParallel: 1 });
+  const result = await executor.execute([task("task-1")], "mission-1");
+  assert.equal(result["task-1"].status, "completed");
+  assert.deepEqual(requests[0].contextContract, contextContract);
+});
+
+
+test("LaneExecutor fails closed on invalid maxParallel and marks pending work cancelled on abort", async () => {
+  assert.throws(() => new LaneExecutor({ application: {}, maxParallel: 0 }), /maxParallel/u);
+  assert.throws(() => new LaneExecutor({ application: {}, maxParallel: -1 }), /maxParallel/u);
+  assert.throws(() => new LaneExecutor({ application: {}, maxParallel: 17 }), /maxParallel/u);
+  const app = { async getMission() { return { projectId: "project-1" }; }, async executeRun() { return { run: { status: "completed", metadata: {} } }; } };
+  const executor = new LaneExecutor({ application: app, maxParallel: 1 });
+  const controller = new AbortController();
+  controller.abort();
+  const result = await executor.execute([task("task-abort")], "mission-1", { signal: controller.signal });
+  assert.equal(result["task-abort"].status, "failed");
+  assert.equal(result["task-abort"].resolutionState, "cancelled");
+});
+
+test("LaneExecutor serializes independent tasks that share the default workspace", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const order = [];
+  const app = {
+    async getMission() { return { projectId: "project-1" }; },
+    async executeRun(request) {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push(`start:${request.semanticTaskId}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active -= 1;
+      order.push(`end:${request.semanticTaskId}`);
+      return { run: { status: "completed", metadata: {} } };
+    }
+  };
+  const executor = new LaneExecutor({ application: app, maxParallel: 2 });
+  const result = await executor.execute([task("task-a"), task("task-b")], "mission-1");
+  assert.equal(result["task-a"].status, "completed");
+  assert.equal(result["task-b"].status, "completed");
+  assert.equal(maxActive, 1);
+  assert.deepEqual(order, ["start:task-a", "end:task-a", "start:task-b", "end:task-b"]);
+});
+
+test("LaneExecutor allows parallelism only for distinct explicit workspaces", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const seen = [];
+  const app = {
+    projectRoot: "/tmp/maestro-workspace-a",
+    async getMission() { return { projectId: "project-1" }; },
+    async executeRun(request) {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      seen.push(request.workspacePath);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      active -= 1;
+      return { run: { status: "completed", metadata: {} } };
+    }
+  };
+  const executor = new LaneExecutor({ application: app, maxParallel: 2 });
+  const withWorkspace = (id, workspacePath) => ({ ...task(id), workspacePath });
+  const result = await executor.execute([
+    withWorkspace("task-a", "/tmp/maestro-workspace-a"),
+    withWorkspace("task-b", "/tmp/maestro-workspace-b")
+  ], "mission-1");
+  assert.equal(result["task-a"].status, "completed");
+  assert.equal(result["task-b"].status, "completed");
+  assert.equal(maxActive, 2);
+  assert.deepEqual(seen.sort(), ["/tmp/maestro-workspace-a", "/tmp/maestro-workspace-b"]);
+
+  active = 0;
+  maxActive = 0;
+  const serial = new LaneExecutor({ application: app, maxParallel: 2 });
+  const shared = await serial.execute([
+    withWorkspace("task-c", "/tmp/maestro-workspace-a"),
+    withWorkspace("task-d", "/tmp/maestro-workspace-a")
+  ], "mission-1");
+  assert.equal(shared["task-c"].status, "completed");
+  assert.equal(shared["task-d"].status, "completed");
+  assert.equal(maxActive, 1);
+
+  active = 0;
+  maxActive = 0;
+  const mixed = await serial.execute([
+    task("task-e"),
+    withWorkspace("task-f", "/tmp/maestro-workspace-a")
+  ], "mission-1");
+  assert.equal(mixed["task-e"].status, "completed");
+  assert.equal(mixed["task-f"].status, "completed");
+  assert.equal(maxActive, 1);
+});

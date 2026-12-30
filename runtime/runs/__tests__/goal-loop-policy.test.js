@@ -158,3 +158,15 @@ test("reported spend over the budget blocks even when another call reported no c
   assert.equal(decide(2).reason, "COST_BUDGET_EXHAUSTED");
   assert.equal(decide(0.5).decision, "CORRECTIVE_REVIEW");
 });
+
+test("bounded policy fails closed on non-string failure errors instead of throwing", () => {
+  const results = verified();
+  results.set("frontend", { status: "failed", error: { message: "boom" } });
+  results.set("integration", { status: "failed", error: "blocked by failed dependency: frontend" });
+  const decision = assessGoalCorrection(params({
+    results,
+    limits: { ...params().limits, bounded: { providerCalls: 0, maxProviderCalls: 10 } }
+  }));
+  assert.equal(decision.decision, "BLOCKED_NEEDS_USER");
+  assert.equal(decision.reason, "FAILURE_NOT_CORRECTABLE");
+});

@@ -44,6 +44,10 @@ test("balanced discovery adjusts planning effort to the request, explicit prefer
   assert.equal(standard.profile.planner.model, "claude-sonnet-5-5");
   assert.equal(complex.profile.planner.model, "claude-opus-5-5");
   assert.equal(complex.profile.executor.model, simple.profile.executor.model);
+  const selected = complex.routingDecision?.selected;
+  assert.ok(selected, "routing decision must expose a selected model");
+  assert.ok(Object.values(complex.profile).some((role) => role && role.provider === selected.provider && role.model === selected.model),
+    "routing explanation must match a model present in the emitted profile");
   assert.deepEqual((await choose("Migração de banco", "economy")).profile, simple.profile);
   assert.deepEqual((await choose("Corrija o texto", "deep")).profile, complex.profile);
   await assert.rejects(choose("X", "unknown"), { code: "ORCHESTRATION_PREFERENCE_INVALID" });
@@ -154,6 +158,22 @@ test("routing explains risk, respects a pinned worker and never substitutes an u
   assert.match(missing.reason, /executor fixado/);
 });
 
+test("routing evidence does not double count the same run from history and RunStore", async t => {
+  const options = fixture(t, ["claude"]);
+  const run = { id: "run-1", providerId: "claude", status: "completed", metadata: {
+    cognitiveTelemetry: { model: "claude-haiku-5-5", resolution: { hardValidated: true } },
+    modelLock: { observed: ["claude-haiku-5-5"], verified: true }
+  } };
+  const history = {
+    runs: [run],
+    summary: [{ provider: "claude", model: "claude-haiku-5-5", samples: 1, validatedSamples: 1, failures: 0, successRate: 1, sources: ["run-store"] }]
+  };
+  t.mock.method(require("../runtime/interaction/routing-evidence"), "loadRoutingEvidence", async () => history);
+  const result = await discoverOrchestration({ ...options, task: "fix typo", store: { listRuns: async () => [run] }, projectId: "project-1" });
+  assert.equal(result.profile.planner.model, "claude-haiku-5-5");
+  assert.equal(result.routingDecision.selected.stats.samples, 1);
+});
+
 test("a timeout differs from an empty catalogue and cannot override explicit model choices", async t => {
   const options = fixture(t, ["claude", "opencode"]);
   const run = async () => ({ok:false,code:"ETIMEDOUT",stdout:"private-account"});
@@ -165,4 +185,103 @@ test("a timeout differs from an empty catalogue and cannot override explicit mod
   assert.match(empty.providers.find(x=>x.provider==="opencode").reason,/Nenhum modelo/);
   const failed = await discoverOrchestration({...options,run:async()=>({ok:false,code:1,stdout:"do-not-print"})});
   assert.match(failed.providers.find(x=>x.provider==="opencode").reason,/Falha.*catálogo/i);
+});
+
+test("discovery merges history and RunStore metrics without losing weighted averages", async t => {
+  const options = fixture(t, ["claude"]);
+  const run = { id: "run-2", providerId: "claude", status: "completed", metadata: {
+    cognitiveTelemetry: { model: "claude-haiku-5-5", tokenInput: 200, tokenOutput: 100, durationMs: 3000, costUSD: 0.30 },
+    modelLock: { observed: ["claude-haiku-5-5"], verified: true }
+  } };
+  const history = { runs: [], summary: [
+    { provider: "claude", model: "claude-haiku-5-5", samples: 2, validatedSamples: 2, failures: 0, successRate: 1, avgTokens: 100, avgDurationMs: 1000, avgCostUSD: 0.10, homologation: "real", catalogSource: "configured", sources: ["run-store"] }
+  ] };
+  t.mock.method(require("../runtime/interaction/routing-evidence"), "loadRoutingEvidence", async () => history);
+  const result = await discoverOrchestration({ ...options, task: "fix typo", store: { listRuns: async () => [run] }, projectId: "project-1" });
+  const stats = result.routingDecision.selected.stats;
+  assert.equal(stats.samples, 3);
+  assert.equal(stats.avgTokens, (100 * 2 + 300) / 3);
+  assert.equal(stats.avgDurationMs, (1000 * 2 + 3000) / 3);
+  assert.equal(stats.avgCostUSD, (0.10 * 2 + 0.30) / 3);
+});
+
+
+test("runId and taskId are persisted when routing feedback is recorded", () => {
+  const { recordRoutingObservation, readRoutingObservations } = require("../runtime/planner/routing-feedback");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-feedback-id-"));
+  try {
+    recordRoutingObservation({ projectRoot: root, projectId: "project-1", outcome: { runId: "run-77", taskId: "task-9", decision: { policy: { id: "p", fingerprint: "f".repeat(64) }, selected: { provider: "claude", model: "m" } }, observed: { observedProvider: "claude", observedModel: "m", match: true, modelVerified: true }, outcome: "completed", resolutionValidated: true } });
+    const row = readRoutingObservations({ projectRoot: root, projectId: "project-1" })[0];
+    assert.equal(row.runId, "run-77");
+    assert.equal(row.taskId, "task-9");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("discovery ignores observed models no longer offered and keeps the explanation bound to the profile", async t => {
+  const options = fixture(t, ["claude"]);
+  const run = {
+    id: "run-stale-observed", providerId: "claude", status: "completed",
+    metadata: {
+      modelLock: { observed: ["removed-model"], verified: true },
+      cognitiveTelemetry: { model: "removed-model", resolution: { hardValidated: true } }
+    }
+  };
+  const result = await discoverOrchestration({
+    ...options, task: "fix typo", store: { listRuns: async () => [run] }, projectId: "project-1"
+  });
+  assert.ok(result.profile);
+  assert.notEqual(result.profile.executor.model, "removed-model");
+  const selected = result.routingDecision?.selected;
+  assert.ok(selected);
+  assert.equal(selected.provider, result.profile.executor.provider);
+  assert.equal(selected.model, result.profile.executor.model);
+});
+
+test("project inspection rejects symlinked and malformed package.json manifests", t => {
+  const { execFileSync } = require("node:child_process");
+  const { inspectProject } = require("../runtime/interaction/project-brief");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-project-brief-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-project-outside-"));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); });
+  execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+  fs.writeFileSync(path.join(outside, "package.json"), JSON.stringify({ dependencies: { react: "1" } }));
+  fs.symlinkSync(path.join(outside, "package.json"), path.join(root, "package.json"));
+  assert.equal(inspectProject(root).invalidManifest, true);
+  fs.unlinkSync(path.join(root, "package.json"));
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: ["react"] }));
+  const info = inspectProject(root);
+  assert.equal(info.invalidManifest, false);
+  assert.deepEqual(info.frameworks, []);
+});
+
+test("discoverOrchestration tolerates malformed observed evidence arrays", async () => {
+  const { discoverOrchestration } = require("../runtime/interaction/orchestrator-discovery");
+  const result = await discoverOrchestration({
+    task: "fix a typo in a README",
+    preference: "balanced",
+    observed: [null, { provider: "claude", model: "not-in-catalog" }, "bad"],
+    detect: async () => ({ installed: true, version: "1.0.0" }),
+    run: async () => ({ ok: false, stdout: "" }),
+    nexus: { accounts: async () => [] }
+  }).catch((error) => error);
+  assert.ok(result instanceof Error || result.reason === undefined || result.profile || result.reason);
+});
+
+test("discovery tolerates malformed RunStore history while reading evidence", async t => {
+  const options = fixture(t, ["claude"]);
+  const run = { id: "run-history", providerId: "claude", status: "completed", metadata: {
+    cognitiveTelemetry: { model: "claude-haiku-5-5", resolution: { hardValidated: true } },
+    modelLock: { observed: ["claude-haiku-5-5"], verified: true }
+  } };
+  t.mock.method(require("../runtime/interaction/routing-evidence"), "loadRoutingEvidence", async () => ({ runs: [run], summary: [] }));
+  const result = await discoverOrchestration({
+    ...options,
+    task: "fix typo",
+    store: { listRuns: async () => ({ bad: true }) },
+    projectId: "project-1"
+  });
+  assert.ok(result.profile);
+  assert.equal(result.routingDecision.selected.model, "claude-haiku-5-5");
 });

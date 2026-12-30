@@ -61,6 +61,18 @@ test("model catalog: discovered from the harness listing, configured when there 
   assert.ok(claude.some(m => m.id === "claude-custom-1") && !claude.some(m => m.id === 5));
 });
 
+test("model catalog bounds listing/counted providers and ignores symlinked models.json", async t => {
+  const root = tmp(t);
+  const outside = tmp(t);
+  fs.writeFileSync(path.join(outside, "models.json"), JSON.stringify({ opencode: ["outside/model"] }));
+  fs.symlinkSync(path.join(outside, "models.json"), path.join(root, "models.json"));
+  assert.deepEqual(await discoverModels("opencode", { root, run: async () => ({ ok: false, stdout: "" }) }), []);
+  const stdout = Array.from({ length: 300 }, (_, i) => "provider/model-" + i).join("\n");
+  const models = await discoverModels("opencode", { root, run: async () => ({ ok: true, stdout }) });
+  assert.equal(models.length, 128);
+  assert.equal(new Set(models.map((m) => m.id)).size, 128);
+});
+
 test("chat settings store only validated selections, never authorization, and can be reset", t => {
   const root = tmp(t);
   const { conversationKey, readSettings, saveSettings } = require("../runtime/interaction/orchestration-settings");
@@ -117,4 +129,17 @@ test("the builtin id cannot silently save a different provider from the one that
   assert.equal(listed.source, "builtin");
   assert.equal(listed.planner, describe(getProfile(id, { root })).planner);
   assert.equal(fs.readFileSync(filename, "utf8"), JSON.stringify(profile));
+});
+
+test("profiles ignore symlinked files and reject unsafe overwrite targets", t => {
+  const root = tmp(t);
+  const outside = tmp(t);
+  fs.mkdirSync(path.join(root, "profiles"), { recursive: true });
+  const profile = raw("neon-deepseek");
+  fs.writeFileSync(path.join(outside, "bad.json"), JSON.stringify({ ...profile, id: "outside-profile" }));
+  fs.symlinkSync(path.join(outside, "bad.json"), path.join(root, "profiles", "outside-profile.json"));
+  assert.ok(!listProfiles({ root }).some((item) => item.id === "outside-profile"));
+  assert.throws(() => getProfile("outside-profile", { root }), { code: "PROFILE_INVALID" });
+  fs.symlinkSync(path.join(outside, "bad.json"), path.join(root, "profiles", "target-profile.json"));
+  assert.throws(() => saveProfile({ ...profile, id: "target-profile" }, { root, overwrite: true }), { code: "PROFILE_PATH_UNSAFE" });
 });

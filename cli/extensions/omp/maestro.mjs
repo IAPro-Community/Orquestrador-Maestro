@@ -1,6 +1,10 @@
 // OMP extension: Maestro as the orchestration authority, OMP as the host UI.
-// No OMP inference, no agent tool override, no second scheduler. Text typed in the composer is a request to Maestro
-// (unless the user chose plain OMP), so nobody has to learn a command or reaches the unconfigured host model.
+// No OMP inference, no second scheduler. While Maestro is active in this conversation, a tool_call hook
+// applies deterministic extension-level policy (deny-listed shell commands, file writes outside the
+// workspace) and appends bounded audit evidence. Plain OMP/native mode keeps OMP's own tools untouched.
+// This is not host-level Governed or Goal integration; the host still owns the loop, tools and session.
+// Text typed in the composer is a request to Maestro (unless the user chose plain OMP), so nobody has to
+// learn a command or reaches the unconfigured host model.
 import { randomUUID } from "node:crypto";
 import settingsStore from "../../../runtime/interaction/orchestration-settings.js";
 import { preferences } from "../../orchestration-menu.mjs";
@@ -9,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { ask, clean } from "./screen.mjs";
 import { FIX_LIMITS, runRequest } from "./run-view.mjs";
 import { openMenu, pickAccount, pickOrchestration, configureOrchestration } from "./menu.mjs";
+import guard from "../../../runtime/governance/tool-call-guard.js";
+import ledger from "../../../runtime/governance/audit-ledger.js";
 
 const worker = fileURLToPath(new URL("./worker.cjs", import.meta.url));
 const catalogScript = fileURLToPath(new URL("./catalog.cjs", import.meta.url));
@@ -75,6 +81,23 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
     for (const event of ["session_before_switch", "session_before_branch", "session_before_tree"]) {
       pi.on(event, () => busy ? { cancel: true } : undefined);
     }
+
+    // Extension-level policy only while Maestro is active (plain native OMP and unloaded state fail open).
+    // Audit failures never break the host hook; blocked calls still return the policy reason.
+    pi.on("tool_call", (event, ctx) => {
+      if (!guard.isMaestroActive(cached)) return undefined;
+      const workspacePath = ctx && typeof ctx.cwd === "string" ? ctx.cwd : "";
+      let decision;
+      try {
+        decision = guard.evaluateToolCall({ toolName: event?.toolName, input: event?.input, workspacePath, active: true });
+      } catch {
+        return undefined;
+      }
+      if (workspacePath) {
+        try { ledger.appendAuditEntry(workspacePath, decision); } catch { /* never break the host hook */ }
+      }
+      return decision.allow ? undefined : { block: true, reason: decision.reason || "Política do Maestro: chamada de ferramenta bloqueada." };
+    });
 
     // Only the newest answer counts: a slow background refresh must not undo a choice made after it started.
     const state = async (ctx) => {
@@ -193,12 +216,12 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
     });
     pi.registerCommand("maestro-cancel", { description: "Cancelar a tarefa atual do Maestro (ou tecle Esc)", handler: async () => { control.cancel?.(); } });
     pi.registerCommand("maestro", {
-      description: "Menu do Maestro: modelos, conta, modo, desfazer, detalhes",
+      description: "Menu do Maestro: missão, modelos, conta, modo, desfazer, diagnóstico",
       handler: async (args, ctx) => guarded(ctx, async () => {
         const task = args.trim();
         if (!task) {
           return openMenu({ ctx, catalog, key: keyOf(ctx), state, details, actions: { configure: () => configure(ctx), disable: () => configure(ctx, true), refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
-            review: () => execute(ctx, { review: true }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
+            review: () => execute(ctx, { review: true }), mission: task => execute(ctx, { task }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
         }
         if (task.length > 4000) { ctx.ui.setEditorText?.(task); return ctx.ui.notify("O pedido passou de 4000 caracteres; divida em partes.", "warning"); }
         await execute(ctx, { task });

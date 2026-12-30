@@ -140,8 +140,29 @@ function sanitizeContent(content) {
     .replace(/\.env[^a-zA-Z0-9]/gi, "[arquivo env redigido]");
 }
 
+const MAX_BRIEF_SOURCE_BYTES = 512 * 1024;
+
 function readUtf8(filePath) {
-  return sanitizeContent(fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n").trim());
+  try {
+    const info = fs.lstatSync(filePath);
+    if (!info.isFile() || info.isSymbolicLink()) return "";
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (!opened.isFile()) return "";
+      const limit = Math.min(MAX_BRIEF_SOURCE_BYTES, opened.size);
+      const buffer = Buffer.alloc(limit);
+      let length = 0;
+      while (length < limit) {
+        const read = fs.readSync(fd, buffer, length, limit - length, null);
+        if (!read) break;
+        length += read;
+      }
+      return sanitizeContent(buffer.subarray(0, length).toString("utf8").replace(/\r\n/g, "\n").trim());
+    } finally { fs.closeSync(fd); }
+  } catch {
+    return "";
+  }
 }
 
 function isSafeRegularFile(filePath) {
@@ -190,9 +211,15 @@ function collectMarkdownFiles(root) {
 
   const result = [];
   const pending = [root];
-  while (pending.length > 0) {
+  let visited = 0;
+  const MAX_VISITED_ENTRIES = 4096;
+  const MAX_RESULTS = 256;
+  while (pending.length > 0 && visited < MAX_VISITED_ENTRIES && result.length < MAX_RESULTS) {
     const current = pending.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    let entries;
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (++visited > MAX_VISITED_ENTRIES || result.length >= MAX_RESULTS) break;
       const fullPath = path.join(current, entry.name);
       const relative = path.relative(root, fullPath).replace(/\\/g, "/");
       if (isExcluded(relative)) {

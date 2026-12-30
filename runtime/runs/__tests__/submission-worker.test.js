@@ -110,6 +110,33 @@ test("worker executes one durable submission exactly once and reports its termin
   assert.equal(f.provider.calls, 1);
 });
 
+test("worker only claims and recovers submissions for its own project root", async (t) => {
+  const f = await fixture(t);
+  const otherRoot = path.join(path.dirname(f.projectRoot), "other-project");
+  fs.mkdirSync(otherRoot);
+  git(otherRoot, "init", "-q");
+  git(otherRoot, "config", "user.name", "Fixture");
+  git(otherRoot, "config", "user.email", "fixture@example.invalid");
+  fs.writeFileSync(path.join(otherRoot, "README.md"), "other\n");
+  git(otherRoot, "add", "README.md");
+  git(otherRoot, "commit", "-qm", "other");
+  await f.store.createProject({ id: "project-worker-other", path: otherRoot });
+  const params = submitParams("submit-worker-other-001");
+  params.artifact.sha256 = sha(params.artifact.content);
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: otherRoot, workspacePath: otherRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-scope-001", pollIntervalMs: 50
+  });
+  const result = await worker.step();
+  assert.equal(result.claimed, 0);
+  assert.equal(f.provider.calls, 0);
+  assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "PENDING_WORKER");
+});
+
 test("worker loop drains new pending submissions and stops cleanly", async (t) => {
   const f = await fixture(t);
   const registry = new ProviderRegistry([f.provider]);
@@ -268,6 +295,223 @@ test("a failed task invalidates only its descendants and keeps the ledger consis
   // Only the failed root task ever reached the provider.
   assert.equal(f.provider.calls, 1);
   assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "FAILED");
+});
+
+test("independent tasks run concurrently in distinct worktrees while dependents wait", async (t) => {
+  const f = await fixture(t);
+  const secondary = path.join(path.dirname(f.projectRoot), "secondary");
+  git(f.projectRoot, "worktree", "add", "-b", "feature-parallel", secondary);
+  const params = {
+    clientKey: "submit-parallel-lanes-01",
+    artifact: {
+      id: "artifact-parallel-001", version: 1,
+      content: "Parallel DAG fixture prompt.", sha256: null
+    },
+    approvedModelUse: true,
+    plan: {
+      tasks: [
+        { id: "task-par-a", title: "Alpha step", objective: "Implement alpha",
+          dependsOn: [], acceptanceCriteria: ["alpha finished"] },
+        { id: "task-par-b", title: "Beta step", objective: "Implement beta",
+          dependsOn: [], acceptanceCriteria: ["beta finished"] },
+        { id: "task-par-c", title: "Merge step", objective: "Integrate both steps",
+          dependsOn: ["task-par-a", "task-par-b"], acceptanceCriteria: ["both finished"] }
+      ]
+    },
+    assignments: [
+      { taskId: "task-par-a", providerId: "opencode", sandbox: "none" },
+      { taskId: "task-par-b", providerId: "opencode", sandbox: "none", worktreePath: secondary },
+      { taskId: "task-par-c", providerId: "opencode", sandbox: "none" }
+    ],
+    approval: { decision: "approved", approvedBy: "operator" }
+  };
+  params.artifact.sha256 = sha(params.artifact.content);
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  let active = 0;
+  let maxActive = 0;
+  let calls = 0;
+  let completedFirstTwo = 0;
+  let thirdSawCompleted = null;
+  let releasePair;
+  const pairStarted = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("independent tasks did not start concurrently")), 5000);
+    releasePair = () => { clearTimeout(timer); resolve(); };
+  });
+  f.provider.execute = async () => {
+    const call = ++calls;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    if (calls === 2) releasePair();
+    if (call === 3) thirdSawCompleted = completedFirstTwo;
+    const result = (async () => {
+      if (call <= 2) await pairStarted;
+      active--;
+      if (call <= 2) completedFirstTwo++;
+      return {
+        providerId: f.provider.id, pid: 10, exitCode: 0,
+        stdout: "verified", stderr: "", durationMs: 1,
+        cancelled: false, timedOut: false
+      };
+    })();
+    return { pid: 10, cancel() {}, result };
+  };
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-parallel-0001", pollIntervalMs: 50
+  });
+  const result = await worker.step();
+  assert.equal(result.outcomes[0].submissionStatus, "COMPLETED");
+  assert.deepEqual(result.outcomes[0].taskOutcomes, {
+    "task-par-a": "completed", "task-par-b": "completed", "task-par-c": "completed"
+  });
+  assert.equal(calls, 3);
+  assert.equal(maxActive, 2);
+  assert.equal(thirdSawCompleted, 2);
+});
+
+test("a failed independent task does not cancel its sibling and blocks only dependents", async (t) => {
+  const f = await fixture(t);
+  const secondary = path.join(path.dirname(f.projectRoot), "secondary-fail");
+  git(f.projectRoot, "worktree", "add", "-b", "feature-parallel-fail", secondary);
+  const params = {
+    clientKey: "submit-parallel-fail-01",
+    artifact: {
+      id: "artifact-parallel-fail-001", version: 1,
+      content: "Parallel failure fixture prompt.", sha256: null
+    },
+    approvedModelUse: true,
+    plan: {
+      tasks: [
+        { id: "task-fail-a", title: "Alpha step", objective: "Implement alpha",
+          dependsOn: [], acceptanceCriteria: ["alpha finished"] },
+        { id: "task-fail-b", title: "Beta step", objective: "Implement beta",
+          dependsOn: [], acceptanceCriteria: ["beta finished"] },
+        { id: "task-fail-c", title: "Merge step", objective: "Integrate both steps",
+          dependsOn: ["task-fail-a", "task-fail-b"], acceptanceCriteria: ["both finished"] }
+      ]
+    },
+    assignments: [
+      { taskId: "task-fail-a", providerId: "opencode", sandbox: "none" },
+      { taskId: "task-fail-b", providerId: "opencode", sandbox: "none", worktreePath: secondary },
+      { taskId: "task-fail-c", providerId: "opencode", sandbox: "none" }
+    ],
+    approval: { decision: "approved", approvedBy: "operator" }
+  };
+  params.artifact.sha256 = sha(params.artifact.content);
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  f.provider.execute = async (request) => {
+    f.provider.calls++;
+    const failed = request.workspacePath === secondary;
+    return {
+      pid: 10, cancel() {},
+      result: Promise.resolve({
+        providerId: f.provider.id, pid: 10,
+        exitCode: failed ? 1 : 0,
+        stdout: failed ? "" : "verified", stderr: failed ? "boom" : "",
+        durationMs: 1, cancelled: false, timedOut: false
+      })
+    };
+  };
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-parallel-fail-001", pollIntervalMs: 50
+  });
+  const result = await worker.step();
+  assert.equal(result.outcomes[0].submissionStatus, "FAILED");
+  assert.deepEqual(result.outcomes[0].taskOutcomes, {
+    "task-fail-a": "completed", "task-fail-b": "failed", "task-fail-c": "blocked"
+  });
+  assert.equal(f.provider.calls, 2);
+  assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "FAILED");
+});
+
+test("cancellation reaches every active parallel lane and never fabricates a terminal", async (t) => {
+  const f = await fixture(t);
+  const secondary = path.join(path.dirname(f.projectRoot), "secondary-cancel");
+  git(f.projectRoot, "worktree", "add", "-b", "feature-parallel-cancel", secondary);
+  const params = {
+    clientKey: "submit-parallel-cancel-01",
+    artifact: {
+      id: "artifact-parallel-cancel-001", version: 1,
+      content: "Parallel cancellation fixture prompt.", sha256: null
+    },
+    approvedModelUse: true,
+    plan: {
+      tasks: [
+        { id: "task-cancel-a", title: "Alpha step", objective: "Implement alpha",
+          dependsOn: [], acceptanceCriteria: ["alpha finished"] },
+        { id: "task-cancel-b", title: "Beta step", objective: "Implement beta",
+          dependsOn: [], acceptanceCriteria: ["beta finished"] },
+        { id: "task-cancel-c", title: "Merge step", objective: "Integrate both steps",
+          dependsOn: ["task-cancel-a", "task-cancel-b"], acceptanceCriteria: ["both finished"] }
+      ]
+    },
+    assignments: [
+      { taskId: "task-cancel-a", providerId: "opencode", sandbox: "none" },
+      { taskId: "task-cancel-b", providerId: "opencode", sandbox: "none", worktreePath: secondary },
+      { taskId: "task-cancel-c", providerId: "opencode", sandbox: "none" }
+    ],
+    approval: { decision: "approved", approvedBy: "operator" }
+  };
+  params.artifact.sha256 = sha(params.artifact.content);
+  const ack = await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const handles = [];
+  let startedPair;
+  const bothStarted = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("parallel lanes did not start before cancellation")), 5000);
+    startedPair = () => { clearTimeout(timer); resolve(); };
+  });
+  let cancels = 0;
+  f.provider.execute = async () => {
+    f.provider.calls++;
+    let resolveResult;
+    const result = new Promise((resolve) => { resolveResult = resolve; });
+    const handle = {
+      pid: 10,
+      cancel() {
+        cancels++;
+        resolveResult({
+          providerId: f.provider.id, pid: 10, exitCode: 130,
+          stdout: "", stderr: "", durationMs: 1,
+          cancelled: true, timedOut: false
+        });
+      },
+      result
+    };
+    handles.push(handle);
+    if (handles.length === 2) startedPair();
+    return handle;
+  };
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-parallel-cancel-001", pollIntervalMs: 50,
+    leaseMs: 2000, heartbeatMs: 200
+  });
+  const supervision = worker.step();
+  try {
+    await bothStarted;
+    const requested = await f.store.requestRunSubmissionCancellation(ack.submissionId);
+    assert.equal(requested.status, "CANCEL_REQUESTED");
+    const result = await supervision;
+    assert.equal(result.outcomes[0].submissionStatus, "CANCEL_REQUESTED");
+    assert.equal(result.outcomes[0].taskOutcomes, null);
+    assert.equal(f.provider.calls, 2);
+    assert.equal(cancels, 2);
+    assert.equal((await f.store.getRunSubmission(ack.submissionId)).status, "CANCEL_REQUESTED");
+  } finally {
+    for (const handle of handles) handle.cancel();
+    await f.store.requestRunSubmissionCancellation(ack.submissionId).catch(() => {});
+    await supervision.catch(() => {});
+  }
 });
 
 test("independent tasks reserve distinct worktrees atomically and execute in both", async (t) => {
@@ -644,6 +888,29 @@ async function goalChainRun(t, { key, outputs, goalPolicy, goalCorrection = true
 
 const POLICY = { maxCorrections: 3, maxProviderCalls: 10, maxDurationMs: 600000 };
 
+test("correction admission rejects a corrupted decision row", async (t) => {
+  const f = await fixture(t);
+  const params = submitParams("submit-goal-corrupt-01");
+  params.artifact.sha256 = sha(params.artifact.content);
+  params.goalPolicy = POLICY;
+  await submitExecutablePlan({ store: f.store, providers: new ProviderRegistry([f.provider]), projectRoot: f.projectRoot, workspacePath: f.projectRoot, params });
+  const rows = await f.store.listRunSubmissions({});
+  const row = rows[0];
+  const decision = {
+    id: "goal-corrupt-001", schemaVersion: 1, submissionId: row.id, projectId: row.projectId,
+    planDigest: row.planDigest, artifactDigest: row.artifactDigest, decision: "CORRECTIVE_REVIEW",
+    iteration: 1, failedTaskIds: [row.taskId || "task"], affectedTaskIds: [], preservedTaskIds: ["not a safe id"],
+    usage: { iterations: 1, totalCostUSD: null, elapsedMs: 1 }, createdAt: new Date().toISOString()
+  };
+  // Bypass write validation to simulate a tampered persisted store row.
+  const original = f.store.listGoalLoopDecisions.bind(f.store);
+  f.store.listGoalLoopDecisions = async () => [decision];
+  const { admitGoalCorrection } = require("../goal-correction");
+  await assert.rejects(admitGoalCorrection({ store: f.store, projectRoot: f.projectRoot, submissionId: row.id }), { code: "RUN_STORE_CORRUPTED" });
+  f.store.listGoalLoopDecisions = original;
+});
+
+
 test("a failed check is corrected once and revalidated to PASS", async (t) => {
   const run = await goalChainRun(t, { key: "submit-goal-fix-01", outputs: ["bad", "ok"], goalPolicy: POLICY });
   assert.equal(run.decision, "PASS");
@@ -754,6 +1021,134 @@ test("a pause touches neither first attempts nor quarantined work", async (t) =>
   await f.store.quarantineExpiredRunSubmission(queued.id);
   await assert.rejects(f.store.claimRunSubmission(queued.id, { workerId: "worker-goal-on-07", resumePaused: true }),
     { code: "SUBMISSION_NOT_CLAIMABLE" });
+});
+
+test("a corrected parallel DAG preserves the validated sibling and reruns only the failed lane", async (t) => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"),
+    "const v=require('fs').readFileSync('result.txt','utf8');process.exit(v==='ok'?0:1)");
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "add parallel check");
+  const secondary = path.join(path.dirname(f.projectRoot), "secondary-goal");
+  git(f.projectRoot, "worktree", "add", "-b", "feature-parallel-goal", secondary);
+  const attempts = new Map();
+  f.provider.execute = async (request) => {
+    f.provider.calls++;
+    const workspace = request.workspacePath;
+    const attempt = (attempts.get(workspace) || 0) + 1;
+    attempts.set(workspace, attempt);
+    fs.writeFileSync(path.join(workspace, "result.txt"),
+      workspace === secondary && attempt === 1 ? "bad" : "ok");
+    return {
+      pid: 10, cancel() {},
+      result: Promise.resolve({
+        providerId: f.provider.id, pid: 10, exitCode: 0,
+        stdout: "verified", stderr: "", durationMs: 1,
+        cancelled: false, timedOut: false
+      })
+    };
+  };
+  const content = "Parallel correction fixture prompt.";
+  const params = {
+    clientKey: "submit-parallel-goal-01",
+    artifact: { id: "artifact-parallel-goal-001", version: 1, content, sha256: sha(content) },
+    approvedModelUse: true,
+    plan: {
+      tasks: [
+        { id: "task-goal-a", title: "Alpha result", objective: "Produce alpha result",
+          dependsOn: [], acceptanceCriteria: ["alpha result ok"],
+          checks: [{ criterion: "alpha result ok", command: "node check.js" }] },
+        { id: "task-goal-b", title: "Beta result", objective: "Produce beta result",
+          dependsOn: [], acceptanceCriteria: ["beta result ok"],
+          checks: [{ criterion: "beta result ok", command: "node check.js" }] }
+      ]
+    },
+    assignments: [
+      { taskId: "task-goal-a", providerId: "opencode", sandbox: "none" },
+      { taskId: "task-goal-b", providerId: "opencode", sandbox: "none", worktreePath: secondary }
+    ],
+    approval: { decision: "approved", approvedBy: "operator" },
+    goalPolicy: { maxCorrections: 2, maxProviderCalls: 10, maxDurationMs: 600000 },
+    budget: { maxCostUSD: 5 }
+  };
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-parallel-goal-001", pollIntervalMs: 50, goalCorrection: true
+  });
+  for (let index = 0; index < 4; index++) await worker.step();
+  const rows = (await f.store.listRunSubmissions({}))
+    .sort((a, b) => (a.correction?.iteration || 0) - (b.correction?.iteration || 0));
+  const decisions = await f.store.listGoalLoopDecisions({});
+  assert.equal(rows.length, 2);
+  assert.deepEqual(Object.keys(rows[1].correction.preserved), ["task-goal-a"]);
+  assert.deepEqual(Object.keys(rows[1].taskRuns), ["task-goal-b"]);
+  assert.equal(rows[1].status, "COMPLETED");
+  assert.equal(decisions.find((item) => item.submissionId === rows[1].id).decision, "PASS");
+  assert.equal(f.provider.calls, 3);
+});
+
+test("a goal call budget serializes independent DAG lanes and blocks the second", async (t) => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.projectRoot, "check.js"),
+    "const v=require('fs').readFileSync('result.txt','utf8');process.exit(v==='ok'?0:1)");
+  git(f.projectRoot, "add", "check.js");
+  git(f.projectRoot, "commit", "-qm", "add budget check");
+  const secondary = path.join(path.dirname(f.projectRoot), "secondary-budget");
+  git(f.projectRoot, "worktree", "add", "-b", "feature-budget-goal", secondary);
+  f.provider.execute = async (request) => {
+    f.provider.calls++;
+    fs.writeFileSync(path.join(request.workspacePath, "result.txt"), "ok");
+    return {
+      pid: 10, cancel() {},
+      result: Promise.resolve({
+        providerId: f.provider.id, pid: 10, exitCode: 0,
+        stdout: "verified", stderr: "", durationMs: 1,
+        cancelled: false, timedOut: false
+      })
+    };
+  };
+  const content = "Budget fixture prompt.";
+  const params = {
+    clientKey: "submit-budget-goal-01",
+    artifact: { id: "artifact-budget-goal-001", version: 1, content, sha256: sha(content) },
+    approvedModelUse: true,
+    plan: {
+      tasks: [
+        { id: "task-budget-a", title: "Alpha result", objective: "Produce alpha result",
+          dependsOn: [], acceptanceCriteria: ["alpha result ok"],
+          checks: [{ criterion: "alpha result ok", command: "node check.js" }] },
+        { id: "task-budget-b", title: "Beta result", objective: "Produce beta result",
+          dependsOn: [], acceptanceCriteria: ["beta result ok"],
+          checks: [{ criterion: "beta result ok", command: "node check.js" }] }
+      ]
+    },
+    assignments: [
+      { taskId: "task-budget-a", providerId: "opencode", sandbox: "none" },
+      { taskId: "task-budget-b", providerId: "opencode", sandbox: "none", worktreePath: secondary }
+    ],
+    approval: { decision: "approved", approvedBy: "operator" },
+    goalPolicy: { maxCorrections: 1, maxProviderCalls: 1, maxDurationMs: 600000 },
+    budget: { maxCostUSD: 5 }
+  };
+  await submitExecutablePlan({
+    store: f.store, providers: new ProviderRegistry([f.provider]),
+    projectRoot: f.projectRoot, workspacePath: f.projectRoot, params
+  });
+  const worker = createSubmissionWorker({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workerId: "worker-budget-goal-001", pollIntervalMs: 50, goalCorrection: true
+  });
+  await worker.step();
+  const rows = await f.store.listRunSubmissions({});
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "BLOCKED");
+  assert.equal(f.provider.calls, 1);
+  const runs = await f.store.listRuns({});
+  assert.equal(runs.length, 1);
 });
 
 test("a corrected DAG keeps the validated task and re-runs only the failed one", async (t) => {

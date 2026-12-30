@@ -13,7 +13,14 @@ const ID = /^[a-z0-9-]{1,64}$/;
 const BUILTIN = "neon-deepseek";
 
 function dirs(root) { return { examples: EXAMPLES, user: path.join(root, "profiles") }; }
-function files(dir) { try { return fs.readdirSync(dir).filter(name => /^[a-z0-9-]{1,64}\.json$/.test(name)).sort(); } catch { return []; } }
+function files(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && !entry.isSymbolicLink() && /^[a-z0-9-]{1,64}\.json$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch { return []; }
+}
 
 function describe(profile) {
   const role = spec => spec ? spec.provider + "/" + spec.model + (spec.account ? " @" + spec.account : "") : null;
@@ -55,14 +62,24 @@ function saveProfile(raw, { root = resolveMaestroRoot(), overwrite = false } = {
   try { profile = loadTaskProfile(probe); } finally { fs.rmSync(probe, { force: true }); }
   if (profile.id === BUILTIN) throw blocked("PROFILE_RESERVED", "Nome reservado ao perfil integrado " + BUILTIN + ". Escolha outro nome.");
   const target = path.join(dir, profile.id + ".json");
-  if (fs.existsSync(target) && !overwrite) throw blocked("PROFILE_EXISTS", "Já existe um perfil " + profile.id + ".");
+  if (fs.existsSync(target)) {
+    const existing = fs.lstatSync(target);
+    if (!existing.isFile() || existing.isSymbolicLink()) throw blocked("PROFILE_PATH_UNSAFE", "Perfil existente não é um arquivo regular.");
+    if (!overwrite) throw blocked("PROFILE_EXISTS", "Já existe um perfil " + profile.id + ".");
+  }
   fs.writeFileSync(target, JSON.stringify(raw, null, 2) + "\n");
   return profile;
 }
 
 function statePath(root) { return path.join(root, "interaction-state.json"); }
 function readState(root) {
-  try { return JSON.parse(fs.readFileSync(statePath(root), "utf8")) || {}; } catch { return {}; } // first run
+  try {
+    const file = statePath(root);
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 64 * 1024) return {};
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; } // first run
 }
 function getActive({ root = resolveMaestroRoot() } = {}) {
   const saved = readState(root);
@@ -70,7 +87,8 @@ function getActive({ root = resolveMaestroRoot() } = {}) {
   const mode = USER_MODES.includes(saved.mode) ? saved.mode : "maestro";
   // Preferred account per harness, used by roles that do not name one themselves.
   const accounts = {};
-  for (const [provider, ref] of Object.entries(saved.accounts || {})) { try { if (parseAccountRef(ref).provider === provider) accounts[provider] = ref; } catch { /* ignored */ } }
+  const savedAccounts = saved.accounts && typeof saved.accounts === "object" && !Array.isArray(saved.accounts) ? saved.accounts : {};
+  for (const [provider, ref] of Object.entries(savedAccounts)) { try { if (typeof ref === "string" && parseAccountRef(ref).provider === provider) accounts[provider] = ref; } catch { /* ignored */ } }
   return { profile, mode, ...(Object.keys(accounts).length ? { accounts } : {}) };
 }
 function setActive(change, { root = resolveMaestroRoot() } = {}) {
@@ -78,12 +96,20 @@ function setActive(change, { root = resolveMaestroRoot() } = {}) {
   const next = { ...readState(root), ...change };
   if (change.mode !== undefined && !USER_MODES.includes(change.mode)) throw blocked("MODE_UNSUPPORTED", "Modo desconhecido: " + change.mode);
   if (change.profile !== undefined) getProfile(change.profile, { root }); // must exist and validate
-  for (const [provider, ref] of Object.entries(change.accounts || {})) {
-    if (parseAccountRef(ref).provider !== provider) throw blocked("ACCOUNT_PROVIDER_MISMATCH", "Conta de outro programa: " + ref);
+  const changedAccounts = change.accounts && typeof change.accounts === "object" && !Array.isArray(change.accounts) ? change.accounts : {};
+  for (const [provider, ref] of Object.entries(changedAccounts)) {
+    if (typeof ref !== "string" || parseAccountRef(ref).provider !== provider) throw blocked("ACCOUNT_PROVIDER_MISMATCH", "Conta de outro programa: " + ref);
   }
-  if (change.accounts) next.accounts = { ...getActive({ root }).accounts, ...change.accounts };
+  if (change.accounts) next.accounts = { ...getActive({ root }).accounts, ...changedAccounts };
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(statePath(root), JSON.stringify(next, null, 2) + "\n");
+  const target = statePath(root);
+  try {
+    const existing = fs.lstatSync(target);
+    if (!existing.isFile() || existing.isSymbolicLink()) throw blocked("STATE_PATH_UNSAFE", "Estado de interação existente não é um arquivo regular.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  fs.writeFileSync(target, JSON.stringify(next, null, 2) + "\n");
   return getActive({ root });
 }
 

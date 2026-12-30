@@ -186,6 +186,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
   }
   if (timeoutMs) {
     timeout = setTimeout(() => {
+      if (settled || cancelled) return;
       timedOut = true;
       terminate();
     }, request.deadline === undefined ? timeoutMs : Math.max(1, Math.min(timeoutMs, request.deadline - Date.now())));
@@ -197,7 +198,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     pid: child.pid,
     result,
     cancel() {
-      if (!settled) {
+      if (!settled && !timedOut) {
         cancelled = true;
         terminate();
       }
@@ -254,8 +255,8 @@ function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 102
     const timer = setTimeout(() => finish("ETIMEDOUT", true), timeoutMs);
     child.stdout.on("data", chunk => {
       bytes += chunk.length;
-      if (bytes > maxBytes) finish("OUTPUT_LIMIT", true);
-      else chunks.push(chunk);
+      if (bytes > maxBytes) { finish("OUTPUT_LIMIT", true); return; }
+      chunks.push(chunk);
     });
     child.once("error", error => finish(error.code || "SPAWN_FAILED"));
     child.once("close", code => finish(code));

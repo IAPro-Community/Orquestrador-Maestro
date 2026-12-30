@@ -1,6 +1,6 @@
 "use strict";
 // Read/write helper for the OMP selectors. One JSON line on stdout, never provider output or credentials.
-//   node catalog.cjs state [key] | set-aside-pending [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo <key> <id> | last-apply [key] | installed | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
+//   node catalog.cjs state [key] | set-aside-pending [key] | configure-chat <key> | set <profile|-> <mode|-> | models <provider> | accounts | runs | undo <key> <id> | last-apply [key] | installed | integration | integration-plan <host> | account <provider:perfil> | doctor | save-profile | orchestrate (JSON on stdin)
 const profiles = require("../../../runtime/interaction/profiles");
 const { readSettings, saveSettings } = require("../../../runtime/interaction/orchestration-settings");
 const { USER_MODES } = require("../../../runtime/interaction/session-modes");
@@ -47,6 +47,29 @@ async function main() {
     const { detectExecutable } = require("../../../runtime/providers/process-execution");
     const found = await Promise.all(["claude", "codex", "opencode", "agy"].map(async id => (await detectExecutable({ executable: id, providerId: id })).installed ? id : null));
     return out({ providers: found.filter(Boolean) });
+  }
+  // Read-only integration status for the OMP screen: detected hosts, honest levels, no paths or credentials.
+  if (command === "integration") {
+    const { inspectHarness } = require("../../../runtime/integrations/harness/registry");
+    const { SUPPORTED_HOSTS } = require("../../../runtime/integrations/harness/installer");
+    const hosts = [];
+    for (const id of ["claude", "codex", "opencode", "gemini"]) {
+      try {
+        const report = inspectHarness(id);
+        hosts.push({ id, name: report.displayName, installed: Boolean(report.installed), version: report.version || null,
+          level: report.compatibilityLevel, detail: report.adapterState?.detail || null, supported: SUPPORTED_HOSTS.includes(id) });
+      } catch { hosts.push({ id, name: id, installed: false, version: null, level: "portable", detail: null, supported: false }); }
+    }
+    // goal-integrated is never derived from configuration; the level itself can only be portable/governed today.
+    return out({ hosts, checkedAt: new Date().toISOString(), summary: {
+      governed: hosts.filter(host => host.level === "governed").length,
+      goalIntegrated: hosts.filter(host => host.level === "goal-integrated").length } });
+  }
+  // Install preview only: dry-run computes the change and writes nothing.
+  if (command === "integration-plan") {
+    const { installHarnessAdapter } = require("../../../runtime/integrations/harness/installer");
+    const report = installHarnessAdapter(String(a), { dryRun: true });
+    return out({ host: report.host, action: report.action, changed: Boolean(report.changed), dryRun: true, note: report.note || null });
   }
   if (command === "last-apply") return out(require("../../../runtime/interaction/apply-result").lastApplied(process.cwd(), a || undefined));
   if (command === "models") {
