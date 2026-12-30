@@ -89,11 +89,6 @@ class LaneExecutor extends EventEmitter {
           if (running.size === 0) finish();
           return;
         }
-        if (running.size === 0 && pending.length > 0 && pending.every((task) => (task.dependsOn || []).some((dep) => !completed.has(dep) && !failed.has(dep)))) {
-          for (const task of pending.splice(0)) markFailed(task, "SESSION_CANCELLED", { resolutionState: "cancelled" });
-          finish();
-          return;
-        }
 
         for (let i = pending.length - 1; i >= 0; i--) {
           const task = pending[i];
@@ -151,6 +146,10 @@ class LaneExecutor extends EventEmitter {
             .then((result) => {
               const runStatus = result?.run?.status;
               const resolutionState = result?.run?.metadata?.resolution?.outcome?.state;
+              if (signal?.aborted && runStatus !== "completed") {
+                markFailed(task, "SESSION_CANCELLED", { result, resolutionState: "cancelled" });
+                return;
+              }
               if (runStatus !== "completed" || (resolutionState && resolutionState !== "validated")) {
                 const reason = result?.run?.metadata?.preflightBlock
                   || result?.review?.reason
@@ -169,6 +168,10 @@ class LaneExecutor extends EventEmitter {
               this.emit("task.completed", task);
             })
             .catch((error) => {
+              if (signal?.aborted) {
+                markFailed(task, "SESSION_CANCELLED", { resolutionState: "cancelled" });
+                return;
+              }
               const failureClass = classifyResolutionFailure({
                 code: error?.code,
                 reason: error?.message,

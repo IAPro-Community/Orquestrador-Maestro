@@ -207,3 +207,31 @@ test("LaneExecutor allows parallelism only for distinct explicit workspaces", as
   assert.equal(mixed["task-f"].status, "completed");
   assert.equal(maxActive, 1);
 });
+
+test("LaneExecutor reports an unresolved dependency as blocked, not as cancelled", async () => {
+  const app = { async getMission() { return null; }, async executeRun() { throw new Error("must not run"); } };
+  const result = await new LaneExecutor({ application: app }).execute([task("task-1", ["missing"])], "mission-1");
+  assert.equal(result["task-1"].resolutionState, "blocked");
+  assert.match(result["task-1"].error, /blocked by unresolved dependency: missing/u);
+});
+
+for (const outcome of ["reject", "resolve"]) {
+  test(`LaneExecutor marks running and pending tasks as cancelled after an abort (${outcome})`, async () => {
+    const controller = new AbortController();
+    const app = {
+      async getMission() { return null; },
+      executeRun({ signal }) {
+        return new Promise((resolve, reject) => signal.addEventListener("abort", () => outcome === "reject"
+          ? reject(new Error("provider stopped")) : resolve({ run: { status: "cancelled", metadata: {} } })));
+      }
+    };
+    const running = new LaneExecutor({ application: app })
+      .execute([task("task-1"), task("task-2", ["task-1"])], "mission-1", { signal: controller.signal });
+    setImmediate(() => controller.abort());
+    const result = await running;
+    for (const id of ["task-1", "task-2"]) {
+      assert.equal(result[id].resolutionState, "cancelled");
+      assert.equal(result[id].error, "SESSION_CANCELLED");
+    }
+  });
+}

@@ -447,20 +447,23 @@ async function handleGoCommand(args, planningOnly = false) {
   const onInterrupt = () => { interrupted = true; interruptedController.abort(); };
   process.once("SIGINT", onInterrupt);
   process.once("SIGTERM", onInterrupt);
+  const finishInterrupted = async () => {
+    await app.updateMission(mission.id, {
+      status: "cancelled",
+      completedAt: new Date().toISOString(),
+      metadata: { ...(mission.metadata || {}), failureStage: "interrupted" }
+    });
+    s.stop("Execução interrompida");
+    process.exitCode = 130;
+    return 130;
+  };
   try {
     results = await executor.execute(tasks, mission.id, { signal: interruptedController.signal });
+    // The executor reports cancelled tasks instead of throwing. Work that finished before the signal still counts.
+    if (interrupted && Object.values(results).some((entry) => entry.resolutionState === "cancelled")) return await finishInterrupted();
     s.stop("Execução concluída");
   } catch (error) {
-    if (interrupted) {
-      await app.updateMission(mission.id, {
-        status: "cancelled",
-        completedAt: new Date().toISOString(),
-        metadata: { ...(mission.metadata || {}), failureStage: "interrupted" }
-      });
-      s.stop("Execução interrompida");
-      process.exitCode = 130;
-      return 130;
-    }
+    if (interrupted) return await finishInterrupted();
     await app.updateMission(mission.id, {
       status: "failed",
       completedAt: new Date().toISOString(),
