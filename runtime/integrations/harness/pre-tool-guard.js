@@ -22,6 +22,9 @@
 //   not installed.
 // - This function never throws; any unexpected error degrades to `{}`.
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { evaluateToolCall } = require("../../governance/tool-call-guard");
 const { appendAuditEntry } = require("../../governance/audit-ledger");
 
@@ -42,6 +45,39 @@ function boundedWorkspace(event, options) {
     if (typeof candidate === "string" && candidate.trim()) return candidate;
   }
   return null;
+}
+
+const contains = (root, target) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+};
+
+// The session's current folder may be a subfolder of the project. The project is
+// the folder Claude Code declares, or else the enclosing Git repository. Neither
+// counts when it holds the user's home: that would allow writes anywhere in it.
+function projectRootFor(cwd, options) {
+  const home = path.resolve(options.home || os.homedir());
+  const current = path.resolve(cwd);
+  const accept = (root) => contains(root, current) && !contains(root, home);
+  const declared = options.projectDir === undefined ? process.env.CLAUDE_PROJECT_DIR : options.projectDir;
+  if (typeof declared === "string" && path.isAbsolute(declared) && accept(path.resolve(declared))) return path.resolve(declared);
+  for (let directory = current; ; directory = path.dirname(directory)) {
+    if (fs.existsSync(path.join(directory, ".git"))) return accept(directory) ? directory : cwd;
+    if (path.dirname(directory) === directory) return cwd;
+  }
+}
+
+// Relative names start at the current folder, not at the project root. A ".."
+// is left as it came, for the guard to refuse.
+function fromCurrentFolder(toolInput, cwd) {
+  const input = { ...toolInput };
+  const absolute = (value) => typeof value !== "string" || !value.trim() || path.isAbsolute(value) || value.startsWith("~") ||
+    value.includes("\0") || (process.platform === "win32" && value.includes(":")) || value.split(/[\\/]/u).includes("..")
+    ? value : path.join(cwd, value);
+  for (const field of ["path", "paths", "file_path", "filePath", "_path", "_paths"]) {
+    if (Object.hasOwn(input, field)) input[field] = Array.isArray(input[field]) ? input[field].map(absolute) : absolute(input[field]);
+  }
+  return input;
 }
 
 function normalizeToolInput(toolName, toolInput) {
@@ -72,10 +108,11 @@ function decidePreToolUse(event, options) {
   const toolInput = event.tool_input && typeof event.tool_input === "object" && !Array.isArray(event.tool_input)
     ? event.tool_input
     : {};
-  const workspacePath = boundedWorkspace(event, options);
+  const cwd = boundedWorkspace(event, options);
+  const workspacePath = cwd === null ? null : projectRootFor(cwd, options);
   const decision = evaluateToolCall({
     toolName,
-    input: normalizeToolInput(toolName, toolInput),
+    input: workspacePath === cwd ? normalizeToolInput(toolName, toolInput) : fromCurrentFolder(normalizeToolInput(toolName, toolInput), cwd),
     workspacePath: workspacePath === null ? undefined : workspacePath,
     active: true
   });

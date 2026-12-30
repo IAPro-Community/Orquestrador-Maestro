@@ -199,3 +199,42 @@ test("capability report stays descriptive-only: PreToolUse is opt-in contract ev
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a session inside a subfolder can edit the rest of the project, and only that", t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-guard-sub-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, "project");
+  const sub = path.join(root, "packages", "web");
+  fs.mkdirSync(sub, { recursive: true });
+  const edit = (file, cwd = sub, options = { projectDir: null }) => denyOf(preToolResponse(event("Edit", { file_path: file }, cwd), options));
+
+  // Without a repository or a declared project, only the current folder is trusted.
+  assert.ok(edit(path.join(root, "src.js")));
+  // The folder Claude Code declares as the project covers its subfolders.
+  assert.equal(edit(path.join(root, "src.js"), sub, { projectDir: root }), null);
+  // A declared project that does not contain the current folder grants nothing.
+  assert.ok(edit(path.join(root, "src.js"), sub, { projectDir: path.join(base, "other") }));
+
+  for (const folder of [root, sub]) fs.rmSync(path.join(folder, ".orquestrador"), { recursive: true, force: true });
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  assert.equal(edit(path.join(root, "src.js")), null);
+  assert.ok(edit(path.join(base, "outside.js")));
+  // Relative names still start at the current folder, so a link there is checked.
+  if (process.platform !== "win32") {
+    fs.symlinkSync(base, path.join(sub, "link"));
+    assert.ok(edit("link/outside.js"));
+  }
+  // The record stays in one place and out of `git status`.
+  assert.ok(fs.existsSync(path.join(root, LEDGER_RELATIVE_PATH)));
+  const status = spawnSync("git", ["status", "--short", "--untracked-files=all"], { cwd: root, encoding: "utf8" }).stdout;
+  assert.doesNotMatch(status, /\.orquestrador/);
+});
+
+test("a home folder kept in Git does not become the workspace", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-guard-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const project = path.join(home, "project");
+  fs.mkdirSync(project);
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: home }).status, 0);
+  assert.ok(denyOf(preToolResponse(event("Write", { file_path: path.join(home, ".profile") }, project), { projectDir: null, home })));
+});

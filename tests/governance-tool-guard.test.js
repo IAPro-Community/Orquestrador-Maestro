@@ -271,9 +271,23 @@ describe("Maestro audit ledger", () => {
     fs.writeFileSync(file, "x".repeat(MAX_LEDGER_BYTES));
     const blocked = decision({ toolName: "bash", input: { command: "git push" }, workspacePath: root });
     const full = appendAuditEntry(root, blocked);
-    assert.equal(full.ok, false);
-    assert.equal(full.reason, "ledger-full");
+    // A full ledger moves to one previous file and recording goes on.
+    assert.equal(full.ok, true);
+    assert.equal(fs.statSync(file + ".1").size, MAX_LEDGER_BYTES);
+    assert.equal(readAuditEntries(root).length, 1);
+
+    const line = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, line.repeat(Math.floor(MAX_LEDGER_BYTES / Buffer.byteLength(line))));
+    assert.equal(appendAuditEntry(root, blocked).ok, true);
+    assert.equal(readAuditEntries(root, { limit: 5 }).length, 5, "older entries stay readable after rotation");
+
+    // When the previous file cannot be replaced, the bound still holds.
+    fs.rmSync(file + ".1");
+    fs.mkdirSync(path.join(file + ".1", "kept"), { recursive: true });
+    fs.writeFileSync(file, "x".repeat(MAX_LEDGER_BYTES));
+    assert.equal(appendAuditEntry(root, blocked).reason, "ledger-full");
     assert.equal(fs.statSync(file).size, MAX_LEDGER_BYTES);
+    fs.rmSync(file + ".1", { recursive: true });
     assert.deepEqual(readAuditEntries(root), []);
 
     fs.writeFileSync(file, "x".repeat(MAX_LEDGER_BYTES + 1));

@@ -151,9 +151,14 @@ function appendAuditEntry(workspacePath, entry, options = {}) {
     try {
       const existing = fs.lstatSync(file);
       if (existing.isSymbolicLink() || !existing.isFile() || existing.nlink !== 1) return fail("unsafe-ledger");
-      if (existing.size + lineBytes > MAX_LEDGER_BYTES) return fail("ledger-full");
+      // Full: keep it as the single previous file and start a new one, so recording never stops.
+      if (existing.size + lineBytes > MAX_LEDGER_BYTES) {
+        try { fs.renameSync(file, file + ".1"); } catch { return fail("ledger-full"); }
+      }
     } catch (error) {
       if (error.code !== "ENOENT") return fail("unsafe-ledger");
+      // First record of this project: keep it out of the user's `git status`.
+      require("../interaction/session-scope").excludeMaestroState(root);
     }
 
     const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT |
@@ -185,6 +190,42 @@ function appendAuditEntry(workspacePath, entry, options = {}) {
   }
 }
 
+function readLedgerFile(file) {
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    return [];
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || stat.size > MAX_LEDGER_BYTES) return [];
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  let raw;
+  try {
+    fd = fs.openSync(file, flags);
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.size > MAX_LEDGER_BYTES) return [];
+    raw = fs.readFileSync(fd, "utf8");
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_LEDGER_BYTES) return [];
+  const entries = [];
+  for (const line of raw.split("\n")) {
+    const text = line.trim();
+    if (!text) continue;
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { continue; }
+    const normalized = normalizeEntry(parsed, parsed && parsed.at);
+    if (normalized) entries.push(Object.freeze(normalized));
+  }
+  return entries;
+}
+
 function readAuditEntries(workspacePath, options = {}) {
   try {
     const file = auditLedgerPath(workspacePath);
@@ -194,39 +235,8 @@ function readAuditEntries(workspacePath, options = {}) {
     const limit = Number.isFinite(requested) && requested > 0
       ? Math.min(Math.floor(requested), MAX_READ_ENTRIES)
       : 100;
-    let stat;
-    try {
-      stat = fs.lstatSync(file);
-    } catch {
-      return [];
-    }
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || stat.size > MAX_LEDGER_BYTES) return [];
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-    let fd;
-    let raw;
-    try {
-      fd = fs.openSync(file, flags);
-      const opened = fs.fstatSync(fd);
-      if (!opened.isFile() || opened.nlink !== 1 || opened.size > MAX_LEDGER_BYTES) return [];
-      raw = fs.readFileSync(fd, "utf8");
-    } catch {
-      return [];
-    } finally {
-      if (fd !== undefined) {
-        try { fs.closeSync(fd); } catch { /* ignore */ }
-      }
-    }
-    if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_LEDGER_BYTES) return [];
-    const entries = [];
-    for (const line of raw.split("\n")) {
-      const text = line.trim();
-      if (!text) continue;
-      let parsed;
-      try { parsed = JSON.parse(text); } catch { continue; }
-      const normalized = normalizeEntry(parsed, parsed && parsed.at);
-      if (normalized) entries.push(Object.freeze(normalized));
-    }
-    return entries.slice(-limit);
+    const current = readLedgerFile(file);
+    return (current.length < limit ? [...readLedgerFile(file + ".1"), ...current] : current).slice(-limit);
   } catch {
     return [];
   }

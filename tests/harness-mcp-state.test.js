@@ -331,12 +331,13 @@ test("stdio server answers initialize and ping over line-delimited JSON", async 
   });
   input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   input.write("not json at all\n");
+  input.write("null\n");
   input.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
   input.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }) + "\n");
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("stdio server did not answer")), 2000);
     const check = setInterval(() => {
-      if (received.length >= 3) {
+      if (received.length >= 4) {
         clearInterval(check);
         clearTimeout(timer);
         resolve();
@@ -348,8 +349,9 @@ test("stdio server answers initialize and ping over line-delimited JSON", async 
     });
   });
   assert.equal(received[0].error.code, -32700);
-  assert.equal(received[1].result.serverInfo.name, SERVER_NAME);
-  assert.deepEqual(received[2].result, {});
+  assert.deepEqual([received[1].id, received[1].error.code], [null, -32600]);
+  assert.equal(received[2].result.serverInfo.name, SERVER_NAME);
+  assert.deepEqual(received[3].result, {});
   input.end();
   output.end();
 });

@@ -372,6 +372,10 @@ function startMcpServer({ input = process.stdin, output = process.stdout } = {})
       output.write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }) + "\n");
       return;
     }
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      output.write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }) + "\n");
+      return;
+    }
     // Notifications (no id) are acknowledged by silence.
     if (message.id === undefined) return;
     try {
