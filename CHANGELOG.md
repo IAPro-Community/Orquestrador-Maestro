@@ -41,6 +41,7 @@
   - interromper o `go` durante a execução (Ctrl+C) termina como cancelado, com código 130, em vez de "Execução concluída" com a missão em falha; dependência inexistente aparece como bloqueio, não como cancelamento;
   - aprovar o plano de reserva não falha mais com `ROUTING_CONTAMINATION` quando uma skill foi detectada;
   - `runs worker` em pasta ainda não registrada fica ocioso em vez de falhar, e começa a consumir quando o projeto é registrado;
+  - no Windows, um `PLAN.md` que seja link simbólico é recusado, como nos outros sistemas;
   - mensagem JSON inválida (`null`, lista ou valor solto) não derruba mais os servidores MCP;
   - execução cancelada antes do envio é gravada como `cancelled`, e o histórico de troca de provider inclui todas as tentativas;
   - as verificações do `chat` não alcançam mais sockets do sistema (`/run`) nem o terminal do usuário;

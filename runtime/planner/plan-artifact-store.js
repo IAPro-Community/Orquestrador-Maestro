@@ -17,6 +17,11 @@ function safeMissionId(missionId) {
   return missionId;
 }
 
+// Windows has no O_NOFOLLOW, so opening alone would follow a link.
+function refuseLink(filePath) {
+  if (fs.lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) throw new TypeError("PLAN.md must be a regular file");
+}
+
 class PlanArtifactStore {
   constructor({ workspacePath } = {}) {
     if (!workspacePath || typeof workspacePath !== "string") {
@@ -84,6 +89,7 @@ class PlanArtifactStore {
     const filePath = path.join(dir, PLAN_FILENAME);
     let fd;
     try {
+      refuseLink(filePath);
       // Open without O_TRUNC so a hardlinked/special target is validated
       // before any byte of the existing file can be destroyed.
       fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_CREAT | O_NOFOLLOW, 0o600);
@@ -108,6 +114,7 @@ class PlanArtifactStore {
     const filePath = path.join(dir, PLAN_FILENAME);
     let fd;
     try {
+      refuseLink(filePath);
       fd = fs.openSync(filePath, fs.constants.O_RDONLY | O_NOFOLLOW);
       const info = fs.fstatSync(fd);
       if (!info.isFile() || info.nlink !== 1 || info.size > MAX_PLAN_ARTIFACT_BYTES) {
