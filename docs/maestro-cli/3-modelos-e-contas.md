@@ -4,10 +4,13 @@ Para definir papéis em uma única conversa, use [`/orquestrar`](6-orquestrar.md
 
 | Opção | Planeja | Edita | Quando usar |
 | --- | --- | --- | --- |
-| Econômico | Claude Haiku | Claude Haiku | Dia a dia |
-| Equilibrado | Claude Sonnet | Claude Haiku | Pedidos menos óbvios |
-| Com revisor | Claude Opus | Claude Haiku | Mudanças delicadas; o Codex Luna revisa as arriscadas |
+| Econômico | Claude Sonnet | Claude Haiku | Pedidos simples |
+| Recomendado | Claude Opus | Claude Haiku | Dia a dia |
+| Codex | GPT Astra | GPT Luna | Quem usa só o Codex |
+| Com revisor | Claude Opus | Claude Haiku | Mudanças delicadas; o GPT Sol revisa as arriscadas |
 | Personalizar | você escolhe | você escolhe | Combinar Claude, Codex, OpenCode e Antigravity |
+
+Quem planeja precisa entender o projeto; quem edita segue um plano pronto. Por isso o Maestro sugere um modelo forte ou mediano para planejar e um mais leve para editar. No primeiro uso, ele configura Opus e Haiku ou, sem Claude utilizável, Astra e Luna. Você ainda pode fixar qualquer combinação em **Personalizar**.
 
 O OpenCode só pode editar. Para planejar ou revisar, escolha outro programa.
 
@@ -29,7 +32,7 @@ As escolhas personalizadas ficam em `~/.orquestrador/profiles/<nome>.json`:
 
 ```json
 { "version": 2, "id": "meu",
-  "planner":  { "provider": "claude", "model": "claude-sonnet-5-5", "account": "claude:trabalho" },
+  "planner":  { "provider": "claude", "model": "claude-opus-5-5", "account": "claude:trabalho" },
   "executor": { "provider": "codex",  "model": "gpt-6-luna" },
   "limits": { "planMaxTurns": 8, "implementMaxTurns": 16, "timeoutMs": 600000 } }
 ```

@@ -14,6 +14,26 @@ const CONFIGURED = Object.freeze({
 });
 const HOMOLOGATED = Object.freeze({ "claude-haiku-5-5": "real", "gpt-6-luna": "real", "gemini-4-neon-medium": "simulated", "opencode/deepseek-v4.1-flash": "simulated" });
 
+// Preference order inside each tier. Strong models plan, light ones edit: a weak plan wastes every call after it.
+const TIERS = Object.freeze({
+  strong: Object.freeze(["claude-opus-5-5", "gpt-6.3-astra", "gemini-4-neon-xhigh", "gemini-4-neon-high"]),
+  medium: Object.freeze(["claude-sonnet-5-5", "gpt-6.2-sol", "gemini-4-neon-medium"]),
+  light: Object.freeze(["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"])
+});
+// Other versions of the same families keep their tier; anything else is unknown (null), never assumed strong or light.
+function modelTier(id) {
+  const name = String(id).split("/").at(-1);
+  if (/^claude-opus-|^gpt-[\d.]+-astra$|^gemini-.+-x?high$/.test(name)) return "strong";
+  if (/^claude-sonnet-|^gpt-[\d.]+-(?:sol|terra)$|^gemini-.+-medium$/.test(name)) return "medium";
+  if (/^claude-haiku-|^gpt-[\d.]+-luna$|^gemini-.+-low$|-flash(?:-free)?$/.test(name)) return "light";
+  return null;
+}
+// Tiers a role may receive automatically, best first. A model pinned by the user is not limited by this.
+function roleTiers(role, simple = false) {
+  if (role === "executor") return ["light", "medium"];
+  return role === "reviewer" || simple ? ["medium", "strong"] : ["strong", "medium"];
+}
+
 const defaultRun = (bin, args) => runProbe(bin, args, {timeoutMs:30000, maxBytes:8*1024*1024});
 
 const MAX_MODELS_JSON_BYTES = 256 * 1024;
@@ -61,4 +81,4 @@ async function discoverModels(provider, { run = defaultRun, root = resolveMaestr
   return configured();
 }
 
-module.exports = { discoverModels, CONFIGURED };
+module.exports = { discoverModels, CONFIGURED, TIERS, modelTier, roleTiers };

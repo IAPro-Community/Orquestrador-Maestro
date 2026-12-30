@@ -22,7 +22,8 @@ test("catalog CLI: state, set, models, accounts (no identity), save-profile, err
   // First launch: a working profile is built from what is installed (Claude shim + an eligible Nexus account).
   assert.deepEqual(state.active, { profile: "auto", mode: "maestro", accounts: { claude: "claude:work" } });
   assert.equal(state.firstRun.created, true);
-  assert.equal(state.current.planner, "claude/claude-haiku-5-5 @claude:work");
+  assert.equal(state.current.planner, "claude/claude-opus-5-5 @claude:work");
+  assert.equal(state.current.executor, "claude/claude-haiku-5-5 @claude:work");
   assert.equal(call(f, ["state"]).json.firstRun.created, false, "only on the very first launch");
   assert.ok(state.profiles.some(p => p.id === "haiku-haiku") && state.modes.includes("plan") && !state.modes.includes("goal"));
   assert.deepEqual(call(f, ["set", "haiku-haiku", "plan"]).json.active, { profile: "haiku-haiku", mode: "plan", accounts: { claude: "claude:work" } });

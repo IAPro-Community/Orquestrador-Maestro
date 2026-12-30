@@ -4,9 +4,10 @@ import { ask, clean } from "./screen.mjs";
 import { STAGE_LABEL, label } from "./run-view.mjs";
 
 const PRESETS = [
-  { id: "haiku-haiku", label: "Econômico — Claude Haiku planeja e edita" },
-  { id: "sonnet-haiku", label: "Equilibrado — Claude Sonnet planeja, Haiku edita" },
-  { id: "strong-cheap-reviewer", label: "Com revisor — Claude Opus planeja, Haiku edita, Codex Luna revisa mudanças arriscadas" }
+  { id: "sonnet-haiku", label: "Econômico — Claude Sonnet planeja, Haiku edita" },
+  { id: "opus-haiku", label: "Recomendado — Claude Opus planeja, Haiku edita" },
+  { id: "astra-luna", label: "Codex — GPT Astra planeja, Luna edita" },
+  { id: "strong-cheap-reviewer", label: "Com revisor — Claude Opus planeja, Haiku edita, GPT Sol revisa mudanças arriscadas" }
 ];
 const MODES = { maestro: "Automático (recomendado)", plan: "Só planejar, sem alterar nada", native: "Usar o OMP puro, sem o Maestro",
   orchestrate: "Orquestrar · só nesta conversa" };

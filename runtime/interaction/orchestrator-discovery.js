@@ -8,7 +8,7 @@ const { supportsModelLock, toolMajor } = require("../providers/model-lock");
 const { createNexusAccounts } = require("../accounts/nexus");
 const { classifyComplexity } = require("../planner/complexity-gate");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
-const { discoverModels } = require("./model-catalog");
+const { discoverModels, TIERS, modelTier, roleTiers } = require("./model-catalog");
 const { collectEvidence, summarizeEvidence, routingDecision, explainRoutingDecision } = require("../planner/routing-strategy");
 
 // Stage policies in the adapters, not generic "sandboxControl" or a prompt.
@@ -102,73 +102,48 @@ async function inspect(provider, { root, detect, run, managed }) {
   return info;
 }
 
+const tierLabels = { strong: "modelo forte", medium: "modelo mediano", light: "modelo econômico" };
+
 // Ranking is a preference, not a price or quota estimate. Never invent an ID
-// when a catalogue does not contain it. Unknown models keep catalogue order.
-function pick(providers, role, tier, fixed, { task = "", observed = [], level = "STANDARD", risk = false } = {}) {
+// when a catalogue does not contain it. Evidence only reorders models inside a
+// tier the role accepts: success as a worker says nothing about planning.
+function pick(providers, role, tier, fixed, { task = "", observed = [], risk = false } = {}) {
   const candidates = providers.filter(p => !p.reason && p.roles.includes(role))
     .flatMap(p => p.models.map(model => ({ provider: p.provider, ...model })));
   if (fixed) {
     const match = candidates.find(c => c.provider === fixed.provider && c.id === fixed.model);
     return match && { ...match, why: "modelo fixado manualmente" };
   }
-  const observedList = Array.isArray(observed) ? observed : [];
-  const usableObserved = observedList.filter((entry) => entry && typeof entry === "object" && candidates.some((candidate) => candidate.provider === entry.provider && candidate.id === entry.model));
-  const observedModels = new Set(usableObserved.filter((entry) => Number.isInteger(entry.samples) && entry.samples > 0).map((entry) => `${entry.provider}\u0000${entry.model}`));
-  if (observedModels.size === 0) {
-    const priorities = {
-      economy: ["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"],
-      balanced: ["claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6-luna"],
-      deep: ["claude-opus-5-5", "gemini-4-neon-xhigh", "gemini-4-neon-high"]
-    };
-    for (const id of priorities[tier]) {
-      const candidate = candidates.find(model => model.id === id);
-      if (candidate) {
-        const decision = routingDecision({
-          description: task,
-          complexity: ({ economy: "simple", balanced: "medium", deep: "expert" })[tier] || "medium",
-          kind: role === "reviewer" ? "review" : role === "planner" ? "planning" : "implementation",
-          risk: Boolean(risk),
-          observed: [],
-          // The preference-tier branch intentionally chooses this catalogue
-          // entry; keep the explanation bound to the actually chosen model.
-          modelCatalog: [{ provider: candidate.provider, id: candidate.id, source: candidate.source, homologation: candidate.homologation }],
-          preference: tier
-        });
-        return { ...candidate, why: { economy: "prioridade de economia", balanced: "equilíbrio", deep: "análise profunda" }[tier], routingDecision: decision, routingExplanation: explainRoutingDecision(decision) };
-      }
-    }
-  }
-  const decision = routingDecision({
+  const decide = (models, evidence) => routingDecision({
     description: task,
     complexity: ({ economy: "simple", balanced: "medium", deep: "expert" })[tier] || "medium",
     kind: role === "reviewer" ? "review" : role === "planner" ? "planning" : "implementation",
     risk: Boolean(risk),
-    observed: usableObserved,
-    modelCatalog: candidates.map((candidate) => ({ provider: candidate.provider, id: candidate.id, source: candidate.source, homologation: candidate.homologation })),
+    observed: evidence,
+    modelCatalog: models.map(({ provider, id, source, homologation }) => ({ provider, id, source, homologation })),
     preference: tier
   });
-  if (decision.selected) {
-    const chose = candidates.find((candidate) => candidate.provider === decision.selected.provider && candidate.id === decision.selected.model);
-    if (chose) {
-      const hasObserved = Number.isInteger(decision.selected.stats?.samples) && decision.selected.stats.samples > 0;
-      return {
-        ...chose,
-        why: hasObserved ? `evidência observada (${decision.strategy})` : `seleção advisory (${decision.strategy})`,
-        routingDecision: decision,
-        routingExplanation: explainRoutingDecision(decision)
-      };
+  for (const name of roleTiers(role, tier === "economy")) {
+    const group = candidates.filter(candidate => modelTier(candidate.id) === name);
+    if (!group.length) continue;
+    const evidence = (Array.isArray(observed) ? observed : []).filter(entry => entry && typeof entry === "object" &&
+      Number.isInteger(entry.samples) && entry.samples > 0 && group.some(c => c.provider === entry.provider && c.id === entry.model));
+    if (evidence.length) {
+      const decision = decide(group, evidence);
+      const chosen = group.find(c => c.provider === decision.selected?.provider && c.id === decision.selected?.model);
+      if (chosen) {
+        const measured = Number.isInteger(decision.selected.stats?.samples) && decision.selected.stats.samples > 0;
+        return { ...chosen, why: tierLabels[name] + " · " + (measured ? "evidência observada" : "seleção advisory") + ` (${decision.strategy})`,
+          routingDecision: decision, routingExplanation: explainRoutingDecision(decision) };
+      }
     }
+    const preferred = TIERS[name].map(id => group.find(candidate => candidate.id === id)).find(Boolean) || group[0];
+    // Keep the explanation bound to the model actually chosen.
+    const decision = decide([preferred], []);
+    return { ...preferred, why: tierLabels[name], routingDecision: decision, routingExplanation: explainRoutingDecision(decision) };
   }
-  const priorities = {
-    economy: ["claude-haiku-5-5", "gpt-6-luna", "opencode/deepseek-v4.1-flash", "gemini-4-neon-low"],
-    balanced: ["claude-sonnet-5-5", "gemini-4-neon-medium", "gpt-6-luna"],
-    deep: ["claude-opus-5-5", "gemini-4-neon-xhigh", "gemini-4-neon-high"]
-  };
-  for (const id of priorities[tier]) {
-    const candidate = candidates.find(model => model.id === id);
-    if (candidate) return { ...candidate, why: { economy: "prioridade de economia", balanced: "equilíbrio", deep: "análise profunda" }[tier], routingDecision: decision };
-  }
-  return candidates.length ? { ...candidates[0], why: "primeiro compatível, desempenho desconhecido", routingDecision: decision } : null;
+  const unknown = candidates.find(candidate => modelTier(candidate.id) === null);
+  return unknown ? { ...unknown, why: "primeiro compatível, desempenho desconhecido", routingDecision: decide([unknown], []) } : null;
 }
 
 async function discoverOrchestration({ task = "", root, routingRoot = root, settings = {}, preference = settings.preference || "balanced", detect = detectExecutable, run = runProbe, nexus, preferredAccounts, observed = [], store = null, projectId = null } = {}) {
@@ -257,7 +232,12 @@ async function discoverOrchestration({ task = "", root, routingRoot = root, sett
     .filter(([, candidate]) => !candidate).map(([role]) => labels[role] + (settings[role] ? " fixado" : ""));
   if (missing.length) {
     const details = providers.filter(p => p.installed && p.reason).map(p => p.provider + ": " + p.reason);
-    const reason = ["Sem sugestão para " + missing.join(" e ") + ".", ...details,
+    const has = (role, tier) => providers.some(p => !p.reason && p.roles.includes(role) && p.models.some(m => modelTier(m.id) === tier));
+    const hints = [
+      !planner && !settings.planner && has("planner", "light") && "Só há modelos leves para planejar. Fixe um planejador manualmente se quiser usar um deles.",
+      !executor && !settings.executor && has("executor", "strong") && "Só há modelos fortes para executar. Fixe um executor manualmente se quiser usar um deles."
+    ].filter(Boolean);
+    const reason = ["Sem sugestão para " + missing.join(" e ") + ".", ...hints, ...details,
       "Confira as ferramentas com doctor ou escolha um perfil com --profile."].join(" ");
     return { profile: null, providers, reason, summary: reason };
   }

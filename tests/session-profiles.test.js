@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { listProfiles, getProfile, saveProfile, getActive, setActive, describe } = require("../runtime/interaction/profiles");
-const { discoverModels } = require("../runtime/interaction/model-catalog");
+const { discoverModels, modelTier } = require("../runtime/interaction/model-catalog");
 
 const tmp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-profiles-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const raw = (id, extra = {}) => ({ version: 2, id, planner: { provider: "claude", model: "claude-haiku-5-5" }, executor: { provider: "codex", model: "gpt-6-luna" }, ...extra });
@@ -14,9 +14,15 @@ test("every shipped example profile validates and the builtin v1 stays", t => {
   const root = tmp(t);
   const all = listProfiles({ root });
   assert.deepEqual(all.filter(p => p.invalid), []);
-  for (const id of ["neon-deepseek", "haiku-haiku", "luna-haiku", "haiku-luna", "claude-opencode", "strong-cheap-reviewer"]) assert.ok(all.some(p => p.id === id), id);
+  for (const id of ["neon-deepseek", "haiku-haiku", "luna-haiku", "haiku-luna", "opus-haiku", "astra-luna", "claude-opencode", "strong-cheap-reviewer"]) assert.ok(all.some(p => p.id === id), id);
   assert.equal(getProfile("neon-deepseek", { root }).planner.provider, "agy");
-  assert.equal(describe(getProfile("strong-cheap-reviewer", { root })).reviewer, "codex/gpt-6-luna");
+  assert.equal(describe(getProfile("strong-cheap-reviewer", { root })).reviewer, "codex/gpt-6.2-sol");
+  const legacy = ["haiku-haiku", "haiku-luna", "luna-haiku"]; // still loadable, no longer suggested
+  for (const p of all.filter(p => !legacy.includes(p.id))) {
+    const { planner, executor } = getProfile(p.id, { root });
+    assert.ok(["strong", "medium"].includes(modelTier(planner.model)), p.id);
+    assert.equal(modelTier(executor.model), "light", p.id);
+  }
 });
 test("user profiles: validated before writing, never overwritten silently, override examples, invalid ones reported", t => {
   const root = tmp(t);

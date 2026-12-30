@@ -231,8 +231,8 @@ test("plan mode shows the plan and changes nothing; plain OMP mode is left alone
 test("the menu switches models and account; changing models asks for authorisation again", O, async t => {
   const s = await openUi(t);
   await s.say("onde fica?", "Sim");
-  await s.say("", "Modelos", "Equilibrado");
-  assert.match(s.status.at(-1), /claude-sonnet-5-5 \+ claude-haiku-5-5/);
+  await s.say("", "Modelos", "Recomendado");
+  assert.match(s.status.at(-1), /claude-opus-5-5 \+ claude-haiku-5-5/);
   await s.say("", "Conta", "claude:spare");
   assert.match(s.status.at(-1), /conta claude:spare/);
   const count = s.dialogs.length;

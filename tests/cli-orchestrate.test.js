@@ -152,8 +152,8 @@ test("named terminal conversations remember role choices and isolate pending wor
   assert.equal(fs.existsSync(path.join(f.home, "claude-calls.log")), false);
   const describe = args => JSON.parse(run(f, [...args, "--discover", "--json", task]));
   assert.equal(describe(chat).profile.planner.model, "claude-opus-5-5");
-  assert.equal(describe(other).profile.planner.model, "claude-sonnet-5-5");
-  assert.equal(describe([...chat, "--preference", "economy"]).profile.planner.model, "claude-haiku-5-5");
+  assert.equal(describe(other).profile.planner.model, "claude-opus-5-5");
+  assert.equal(describe([...chat, "--preference", "economy"]).profile.planner.model, "claude-sonnet-5-5");
   assert.match(run(f, [...chat, task], "sim\nsim\n"), /APPLY_PENDING.*--conversation cadastro/);
   assert.match(run(f, [...other, "--review"]), /Nenhum resultado/);
   assert.match(run(f, [...chat, "--review"], "descartar\n"), /descartado/);

@@ -103,12 +103,12 @@ describe("Orchestration belongs to the conversation", () => {
 
   it("a partial draft can be cancelled, and changing only this request does not change later routing", options, async t => {
     const s = await openUi(t, { mode: "orchestrate" });
-    await s.say("", "Modelos desta conversa", "Prioridade", "Profundo", "Cancelar");
-    await s.say("validar nome", "Ajustar modelos", "Planejador ·", "claude", "claude-opus", "Conferir seleção", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /só neste pedido[\s\S]*opus.*fixado manualmente/);
+    await s.say("", "Modelos desta conversa", "Prioridade", "Econômico", "Cancelar");
+    await s.say("validar nome", "Ajustar modelos", "Planejador ·", "claude", "claude-sonnet", "Conferir seleção", "Cancelar");
+    assert.match(s.dialogs.at(-1).title, /só neste pedido[\s\S]*sonnet.*fixado manualmente/);
     await s.say("validar nome", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /sonnet/);
-    assert.doesNotMatch(s.dialogs.at(-1).title, /opus/);
+    assert.match(s.dialogs.at(-1).title, /opus/);
+    assert.doesNotMatch(s.dialogs.at(-1).title, /sonnet|fixado manualmente/);
     assert.equal(s.children.length, 0);
   });
 

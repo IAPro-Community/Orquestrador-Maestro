@@ -27,7 +27,7 @@ test("discovery builds a profile across tools without inference, saving a profil
   } });
   assert.deepEqual(calls, [["agy", ["models"]], ["opencode", ["models", "--standalone"]]]);
   const profile = loadProfileV2(result.profile);
-  assert.deepEqual(profile.planner, { provider: "agy", model: "gemini-4-neon-medium" });
+  assert.deepEqual(profile.planner, { provider: "agy", model: "gemini-4-neon-xhigh" });
   assert.deepEqual(profile.executor, { provider: "opencode", model: "opencode/deepseek-v4.1-flash" });
   assert.equal(profile.fallback, "none");
   assert.match(result.summary, /configurado.*listado.*cota e custo não confirmados/s);
@@ -40,8 +40,8 @@ test("balanced discovery adjusts planning effort to the request, explicit prefer
   const simple = await choose("Corrija o texto em form.js");
   const standard = await choose("Validar o nome");
   const complex = await choose("Migração de banco de dados");
-  assert.equal(simple.profile.planner.model, "claude-haiku-5-5");
-  assert.equal(standard.profile.planner.model, "claude-sonnet-5-5");
+  assert.equal(simple.profile.planner.model, "claude-sonnet-5-5");
+  assert.equal(standard.profile.planner.model, "claude-opus-5-5");
   assert.equal(complex.profile.planner.model, "claude-opus-5-5");
   assert.equal(complex.profile.executor.model, simple.profile.executor.model);
   const selected = complex.routingDecision?.selected;
@@ -136,7 +136,7 @@ test("a preferred eligible Nexus login scopes model listing to that same account
   const suggestion = await discoverOrchestration({ ...options, nexus, preferredAccounts: { codex: "codex:two" },
     run: async (bin, args) => {
       calls.push([bin, ...args]);
-      return { ok: true, stdout: JSON.stringify({ models: [{ slug: "gpt-6-luna", visibility: "list" }] }) };
+      return { ok: true, stdout: JSON.stringify({ models: ["gpt-6-luna", "gpt-6.3-astra"].map(slug => ({ slug, visibility: "list" })) }) };
     } });
   assert.deepEqual(calls, [["nexus", "codex:two", "--", "debug", "models"]]);
   assert.equal(suggestion.profile.executor.account, "codex:two");
@@ -170,7 +170,8 @@ test("routing evidence does not double count the same run from history and RunSt
   };
   t.mock.method(require("../runtime/interaction/routing-evidence"), "loadRoutingEvidence", async () => history);
   const result = await discoverOrchestration({ ...options, task: "fix typo", store: { listRuns: async () => [run] }, projectId: "project-1" });
-  assert.equal(result.profile.planner.model, "claude-haiku-5-5");
+  assert.equal(result.profile.planner.model, "claude-sonnet-5-5", "success as a worker never promotes a light planner");
+  assert.equal(result.profile.executor.model, "claude-haiku-5-5");
   assert.equal(result.routingDecision.selected.stats.samples, 1);
 });
 
@@ -284,4 +285,37 @@ test("discovery tolerates malformed RunStore history while reading evidence", as
   });
   assert.ok(result.profile);
   assert.equal(result.routingDecision.selected.model, "claude-haiku-5-5");
+});
+
+test("light models never plan and strong models never edit unless the user pins them", async t => {
+  const { modelTier } = require("../runtime/interaction/model-catalog");
+  const options = fixture(t, ["claude", "codex", "agy"]);
+  const list = slugs => async bin => bin === "codex"
+    ? { ok: true, stdout: JSON.stringify({ models: slugs.map(slug => ({ slug, visibility: "list" })) }) } : { ok: false, stdout: "" };
+  const run = list(["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]);
+  const proven = (model, provider = "claude") => ({ provider, model, samples: 50, validatedSamples: 50, failures: 0, successRate: 1 });
+  const evidence = [[], [proven("claude-haiku-5-5"), proven("gpt-6-luna", "codex")], [proven("claude-opus-5-5")]];
+  for (const observed of evidence) for (const preference of ["economy", "balanced", "deep"])
+    for (const task of ["Corrija o texto em form.js", "Validar o nome", "Migração de banco de dados"]) {
+      const { profile } = await discoverOrchestration({ ...options, run, task, preference, observed });
+      const label = [preference, task, observed.length].join(" / ");
+      assert.ok(["strong", "medium"].includes(modelTier(profile.planner.model)), label + ": " + profile.planner.model);
+      assert.equal(modelTier(profile.executor.model), "light", label);
+    }
+  const light = { ...fixture(t, ["codex"]), run: list(["gpt-6-luna"]) };
+  const blocked = await discoverOrchestration({ ...light, task: "Validar o nome" });
+  assert.equal(blocked.profile, null);
+  assert.match(blocked.reason, /planejador.*modelos leves.*Fixe um planejador/);
+  const pinned = { provider: "codex", model: "gpt-6-luna" };
+  assert.deepEqual((await discoverOrchestration({ ...light, settings: { planner: pinned } })).profile.planner, pinned);
+  const strong = await discoverOrchestration({ ...light, run: list(["gpt-6.3-astra"]), task: "Validar o nome" });
+  assert.equal(strong.profile, null);
+  assert.match(strong.reason, /executor.*modelos fortes/);
+});
+
+test("model tiers cover other versions of known families and leave the rest unknown", () => {
+  const { modelTier } = require("../runtime/interaction/model-catalog");
+  const expected = { "claude-opus-5-6": "strong", "gpt-6-astra": "strong", "gemini-helium-high": "strong", "claude-sonnet-5-6": "medium",
+    "gpt-6.1-terra": "medium", "gemini-helium-low": "light", "opencode/deepseek-v4.1-flash-free": "light", "gpt-5.5": null, "local/tiny": null };
+  for (const [id, tier] of Object.entries(expected)) assert.equal(modelTier(id), tier, id);
 });

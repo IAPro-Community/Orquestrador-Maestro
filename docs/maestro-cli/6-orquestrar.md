@@ -44,12 +44,13 @@ A [inspeção local](../../runtime/interaction/project-brief.js) lista linguagen
 
 | Tipo de pedido | Prioridade | Ordem de tentativa na seleção |
 | --- | --- | --- |
-| Ajuste pontual ou simples | Econômico | Claude Haiku → GPT Luna → Gemini Neon Low |
-| Pedido comum | Equilíbrio | Claude Sonnet → Gemini Neon Medium → GPT Luna |
-| Complexo ou amplo, como migração de autenticação | Profundo | Claude Opus → Gemini Neon XHigh → Gemini Neon High |
+| Ajuste pontual ou simples | Mediano, depois forte | Claude Sonnet → GPT Sol → Gemini Neon Medium |
+| Pedido comum, complexo ou amplo | Forte, depois mediano | Claude Opus → GPT Astra → Gemini Neon XHigh → Gemini Neon High |
+
+A prioridade **Econômico** usa a primeira linha em todo pedido; **Profundo** usa a segunda. Modelos leves, como Haiku e Luna, nunca são sugeridos para planejar. Se só houver modelos leves, o Maestro avisa e espera você fixar um planejador.
 
 - Três arquivos citados elevam o nível mínimo para comum, oito para complexo e vinte para amplo. Termos de risco podem elevar o nível mesmo com um arquivo.
-- O executor automático prioriza Haiku, Luna e DeepSeek Flash pelo OpenCode, nessa ordem. Ele aplica o plano aprovado na cópia. O mesmo modelo pode ocupar dois papéis com permissões diferentes.
+- O executor automático prioriza Haiku, Luna e DeepSeek Flash pelo OpenCode, nessa ordem, e depois um modelo mediano. Um modelo forte só executa se você o fixar. O histórico de execuções muda a ordem apenas entre modelos da mesma faixa. Ele aplica o plano aprovado na cópia. O mesmo modelo pode ocupar dois papéis com permissões diferentes.
 - O revisor opcional por risco entra em tarefas complexas ou amplas e em planos com três ou mais arquivos. A revisão consome uma chamada adicional. Se o diff contiver dados binários, estiver fora de UTF-8 ou ultrapassar 20 mil caracteres, a revisão é bloqueada. Divida o pedido. O Maestro executa as verificações do projeto independentemente da revisão por IA.
 - Se nenhum ID preferido estiver disponível, a tela identifica o primeiro compatível e avisa que o desempenho é desconhecido. As regras não medem preços, qualidade ou saldo real. Um modelo fixado manualmente e ausente bloqueia a sugestão até você rever a escolha.
 - Escolher outra prioridade libera o planejador fixo. No terminal, `--preference economy`, `--preference balanced` e `--preference deep` valem para um pedido e preservam o executor e o revisor. Para substituir a combinação inteira naquele pedido, use um [perfil](3-modelos-e-contas.md) com `--profile ID` ou `--profile-file arquivo.json`.
