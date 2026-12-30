@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const test = require("node:test");
 const { LaneExecutor } = require("../lane-executor");
 
@@ -184,7 +185,7 @@ test("LaneExecutor allows parallelism only for distinct explicit workspaces", as
   assert.equal(result["task-a"].status, "completed");
   assert.equal(result["task-b"].status, "completed");
   assert.equal(maxActive, 2);
-  assert.deepEqual(seen.sort(), ["/tmp/maestro-workspace-a", "/tmp/maestro-workspace-b"]);
+  assert.deepEqual(seen.sort(), ["/tmp/maestro-workspace-a", "/tmp/maestro-workspace-b"].map((folder) => path.resolve(folder)));
 
   active = 0;
   maxActive = 0;

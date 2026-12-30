@@ -18,6 +18,11 @@ class FakeProvider extends ProviderAdapter {
   }
 }
 
+function feedbackFiles(root) {
+  const routing = path.join(root, ".orquestrador", "routing");
+  return fs.readdirSync(routing).map((project) => path.join(routing, project, "outcomes.jsonl")).filter((file) => fs.existsSync(file));
+}
+
 test("routing recommendation records observed model outcome without inventing a match", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-routing-observe-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -58,7 +63,7 @@ test("terminal route outcome is written to project feedback ledger", async (t) =
     }
   });
   const file = path.join(root, ".orquestrador", "routing", outcome.run.metadata?.projectId || "", "outcomes.jsonl");
-  const actualFile = fs.existsSync(file) ? file : fs.globSync(path.join(root, ".orquestrador", "routing", "*", "outcomes.jsonl"))[0];
+  const actualFile = fs.existsSync(file) ? file : feedbackFiles(root)[0];
   assert.equal(Boolean(actualFile), true);
   const rows = fs.readFileSync(actualFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(rows.length, 1);
@@ -154,7 +159,7 @@ test("provider crash records a failed routing observation in the feedback ledger
   assert.equal(outcome.run.metadata.routingObservation.modelVerified, false);
   assert.equal(outcome.run.metadata.routeOutcome.matched, false);
   assert.equal(outcome.run.metadata.routeOutcome.outcome, "failed");
-  const files = fs.globSync(path.join(root, ".orquestrador", "routing", "*", "outcomes.jsonl"));
+  const files = feedbackFiles(root);
   assert.equal(files.length, 1);
   const rows = fs.readFileSync(files[0], "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(rows.length, 1);

@@ -12,6 +12,8 @@ const { readAuditEntries, LEDGER_RELATIVE_PATH } = require("../runtime/governanc
 const { capabilityReport } = require("../runtime/integrations/harness/registry");
 
 const script = path.join(__dirname, "..", "scripts", "harness-hook.js");
+// Hook commands use forward slashes on every system.
+const hookCommand = `node "${script.replace(/\\/g, "/")}" claude`;
 
 function event(toolName, toolInput, cwd) {
   return { hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput, ...(cwd ? { cwd } : {}) };
@@ -27,7 +29,7 @@ test("default renderHookConfig stays exactly UserPromptSubmit/Stop", () => {
   const claude = renderHookConfig("claude", script);
   assert.deepEqual(Object.keys(claude.hooks), ["UserPromptSubmit", "Stop"]);
   for (const group of Object.values(claude.hooks)) {
-    assert.deepEqual(group[0].hooks[0], { type: "command", command: `node "${script}" claude`, timeout: 5 });
+    assert.deepEqual(group[0].hooks[0], { type: "command", command: hookCommand, timeout: 5 });
     assert.equal(group.length, 1);
   }
   const gemini = renderHookConfig("gemini", script);
@@ -38,7 +40,7 @@ test("default renderHookConfig stays exactly UserPromptSubmit/Stop", () => {
 test("includePreToolUse only adds the PreToolUse group with the same command/timeout", () => {
   const withGuard = renderHookConfig("claude", script, { includePreToolUse: true });
   assert.deepEqual(Object.keys(withGuard.hooks), ["PreToolUse", "UserPromptSubmit", "Stop"]);
-  assert.deepEqual(withGuard.hooks.PreToolUse[0].hooks[0], { type: "command", command: `node "${script}" claude`, timeout: 5 });
+  assert.deepEqual(withGuard.hooks.PreToolUse[0].hooks[0], { type: "command", command: hookCommand, timeout: 5 });
   assert.deepEqual(withGuard.hooks.UserPromptSubmit, renderHookConfig("claude", script).hooks.UserPromptSubmit);
   assert.deepEqual(withGuard.hooks.Stop, renderHookConfig("claude", script).hooks.Stop);
   // Gemini ignores the option: generated config stays unchanged.
@@ -62,7 +64,7 @@ test("editHookConfig merge/remove is idempotent and preserves unrelated user hoo
   // Opt-in variant: adds and removes the generated PreToolUse group too.
   const mergedGuard = editHookConfig("claude", user, { script, includePreToolUse: true });
   assert.deepEqual(mergedGuard.hooks.Other, user.hooks.Other);
-  assert.deepEqual(mergedGuard.hooks.PreToolUse[0].hooks[0].command, `node "${script}" claude`);
+  assert.deepEqual(mergedGuard.hooks.PreToolUse[0].hooks[0].command, hookCommand);
   assert.deepEqual(editHookConfig("claude", mergedGuard, { script, includePreToolUse: true }), mergedGuard);
   const removedGuard = editHookConfig("claude", mergedGuard, { remove: true, script, includePreToolUse: true });
   assert.equal(removedGuard.hooks.PreToolUse, undefined);

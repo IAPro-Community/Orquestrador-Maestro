@@ -427,7 +427,7 @@ test("a failed independent task does not cancel its sibling and blocks only depe
   });
   f.provider.execute = async (request) => {
     f.provider.calls++;
-    const failed = request.workspacePath === secondary;
+    const failed = request.workspacePath === fs.realpathSync(secondary);
     return {
       pid: 10, cancel() {},
       result: Promise.resolve({
@@ -1058,7 +1058,7 @@ test("a corrected parallel DAG preserves the validated sibling and reruns only t
     const attempt = (attempts.get(workspace) || 0) + 1;
     attempts.set(workspace, attempt);
     fs.writeFileSync(path.join(workspace, "result.txt"),
-      workspace === secondary && attempt === 1 ? "bad" : "ok");
+      workspace === fs.realpathSync(secondary) && attempt === 1 ? "bad" : "ok");
     return {
       pid: 10, cancel() {},
       result: Promise.resolve({
