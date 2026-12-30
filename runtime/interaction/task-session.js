@@ -260,6 +260,7 @@ function providerFailureText(execution) {
     let event;
     try { event = JSON.parse(line); } catch { plain.push(line); continue; }
     if (!event || typeof event !== "object") continue;
+    if (event.type === "result" && event.subtype === "error_max_turns") messages.push("Reached maximum number of turns");
     if (event.type === "result" && event.is_error === true) {
       if (typeof event.result === "string") messages.push(event.result);
       if (Array.isArray(event.errors)) messages.push(...event.errors.filter(item => typeof item === "string"));

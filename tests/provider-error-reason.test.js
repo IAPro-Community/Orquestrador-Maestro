@@ -44,3 +44,12 @@ test("max-turn hint explains the turn budget instead of suggesting quota wait", 
   assert.match(text.action, /planMaxTurns/);
   assert.doesNotMatch(text.action, /Aguarde/);
 });
+
+test("the error_max_turns subtype is enough when Claude sends no error text", () => {
+  for (const is_error of [true, false]) {
+    assert.equal(resultReason(claude([
+      { type: "rate_limit_event" },
+      { type: "result", subtype: "error_max_turns", is_error }
+    ])), "PROVIDER_MAX_TURNS");
+  }
+});
