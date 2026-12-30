@@ -31,6 +31,7 @@ const HINTS = {
   // Provider (harness) outcomes
   PROVIDER_AUTH_REQUIRED: ["O login do {provider} expirou ou não foi feito.", "Rode `{provider}` num terminal e faça login, ou escolha um perfil com conta do Nexus (/maestro → Modelos)."],
   PROVIDER_QUOTA_OR_RATE_LIMIT: ["O {provider} recusou por limite de uso ou cota.", "Aguarde alguns minutos ou escolha outro perfil com /maestro → Modelos."],
+  PROVIDER_MAX_TURNS: ["O {provider} atingiu o limite máximo de turnos desta etapa.", "Aumente limits.planMaxTurns ou limits.implementMaxTurns no perfil, ou divida o pedido em partes menores."],
   PROVIDER_MODEL_UNAVAILABLE: ["O modelo do perfil não está disponível no {provider}.", "Veja os modelos com /maestro → Modelos e ajuste o perfil."],
   PROVIDER_EXECUTION_FAILED: ["O {provider} terminou com erro.", "Tente de novo; se repetir, rode `maestro-cli doctor`."],
   PROVIDER_REPORTED_ERROR: ["O {provider} informou um erro durante a tarefa.", "Tente de novo; se repetir, rode `maestro-cli doctor`."],

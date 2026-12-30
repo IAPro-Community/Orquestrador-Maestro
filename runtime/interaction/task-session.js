@@ -240,7 +240,7 @@ function parsePlannerReply(stdout, workspacePath, { task = "", orchestrated = fa
     constraints: Object.freeze([...constraints]), acceptanceCriteria: Object.freeze(criteria.length ? [...criteria] : [objective.slice(0, 400)]), steps: Object.freeze(steps) }) });
 }
 
-const FLEXIBLE_PLANNER = "SOMENTE ANALISAR. Leia o necessário no projeto; não escreva, não execute comandos, não delegue, não altere Git e não leia credenciais. Não inclua segredos na resposta.\n" +
+const FLEXIBLE_PLANNER = "SOMENTE ANALISAR. Leia o necessário no projeto usando as ferramentas de leitura disponíveis (inclusive busca/listagem somente leitura, se o harness exigir); não escreva, não altere arquivos, não execute comandos que modifiquem o projeto, não delegue, não altere Git e não leia credenciais. Não inclua segredos na resposta.\n" +
   "Se o pedido for uma PERGUNTA ou conversa que não pede alteração, retorne somente JSON { \"answer\": string } com a resposta em Markdown, no idioma do pedido, citando arquivos do projeto. Não mencione a cópia de trabalho nem caminhos absolutos.\n" +
   "Se pedir ALTERAÇÃO, retorne somente JSON { \"objective\": string, \"files\": [arquivos existentes a editar], \"create\": [arquivos novos], \"constraints\": [string], \"acceptanceCriteria\": [string] }. " +
   "Use caminhos exatos a partir da raiz, no máximo 12. Inclua testes somente se o usuário pedir explicitamente sua criação ou sua alteração. Nunca inclua configuração de build, dependências ou de testes. " +
@@ -249,10 +249,51 @@ const FLEXIBLE_PLANNER = "SOMENTE ANALISAR. Leia o necessário no projeto; não 
 // The shell could not find the program a script calls (jest, tsc...). No edit can correct that.
 const missingTool = check => check.exitCode === 127 || /is not recognized as an internal or external command/i.test(check.stderr || "");
 
+// Only actual error fields count. Claude's stream-json emits a benign
+// rate_limit_event on successful turns; its name must never classify a
+// failure as quota/rate limit.
+function providerFailureText(execution) {
+  const messages = [];
+  const plain = [];
+  for (const line of String(execution?.stdout || "").split("\n")) {
+    if (!line.trim()) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { plain.push(line); continue; }
+    if (!event || typeof event !== "object") continue;
+    if (event.type === "result" && event.is_error === true) {
+      if (typeof event.result === "string") messages.push(event.result);
+      if (Array.isArray(event.errors)) messages.push(...event.errors.filter(item => typeof item === "string"));
+    }
+    if (event.type === "error") {
+      if (typeof event.error === "string") messages.push(event.error);
+      else if (event.error && typeof event.error === "object") {
+        if (typeof event.error.message === "string") messages.push(event.error.message);
+        else if (typeof event.error.name === "string") messages.push(event.error.name);
+      }
+      if (typeof event.message === "string") messages.push(event.message);
+    }
+    if (event.type === "assistant" && typeof event.error === "string") messages.push(event.error);
+    if (event.type === "turn.failed") {
+      const error = event.error;
+      if (typeof error === "string") messages.push(error);
+      else if (error && typeof error === "object") {
+        if (typeof error.message === "string") messages.push(error.message);
+        else if (typeof error.name === "string") messages.push(error.name);
+      }
+    }
+    if (event.event === "error") {
+      if (typeof event.message === "string") messages.push(event.message);
+      if (typeof event.error === "string") messages.push(event.error);
+    }
+  }
+  return [...messages, ...plain, String(execution?.stderr || "")].join("\n");
+}
+
 function resultReason(result) {
   // Never show raw provider stderr: it may contain credentials or account data.
-  const raw = String(result?.execution?.stderr || "") + "\n" + String(result?.execution?.stdout || "");
+  const raw = providerFailureText(result?.execution);
   if (result?.execution?.exitCode !== 0 || result?.stageBlock === "PROVIDER_REPORTED_ERROR") {
+    if (/\b(?:reached maximum number of turns|max(?:imum)? turns)\b/i.test(raw)) return "PROVIDER_MAX_TURNS";
     if (/\b(?:429|rate.limit|quota|resource.exhausted|insufficient.credits)\b/i.test(raw)) return "PROVIDER_QUOTA_OR_RATE_LIMIT";
     if (/\b(?:401|403|unauthenticated|unauthorized|not logged in|sign in|login required|authentication required|authentication_failed|failed to authenticate|oauth session expired)\b/i.test(raw)) return "PROVIDER_AUTH_REQUIRED";
     if (/\b(?:unknown model|model not found|invalid model|unsupported model)\b/i.test(raw)) return "PROVIDER_MODEL_UNAVAILABLE";

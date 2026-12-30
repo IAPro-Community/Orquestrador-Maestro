@@ -57,7 +57,8 @@
   - o diff da tela mostra linhas que começam com `++ ` ou `-- `;
   - no `chat`, os testes não podem reescrever os arquivos da proposta: o que passa é o que é aplicado;
   - Goal Loop: os limites de chamadas e tempo valem desde a primeira execução, o custo já informado conta mesmo quando falta o de outra chamada, e cada tarefa repete as verificações das anteriores na mesma worktree;
-  - uma verificação com espaço no caminho do script também protege esse script.
+  - uma verificação com espaço no caminho do script também protege esse script;
+  - falhas do Claude por limite de turnos aparecem como `PROVIDER_MAX_TURNS` com hint próprio, em vez de quota/rate limit causada pelo evento benigno `rate_limit_event`; o prompt do planejador permite leitura de arquivos sem autorizar escrita ou comandos mutantes.
 - Últimos achados da revisão:
   - um resultado pendente não é aplicado sem revisão se o projeto passou a exigir revisão independente (`APPLY_REVIEW_REQUIRED`);
   - sem isolamento (Windows, macOS ou Linux sem bubblewrap), o plano é sempre confirmado antes de rodar scripts do projeto; com bubblewrap, os scripts não veem as pastas de credenciais;
