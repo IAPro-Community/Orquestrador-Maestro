@@ -472,12 +472,14 @@ function Uninstall-MappedDirectory {
   if (-not (Test-PathUnderRoot -Path $DestinationDir -Root $HomePath)) {
     throw "Refusing to uninstall target outside home: $DestinationDir"
   }
+  # The library inside the core belongs to Maestro; everywhere else the user may have edited or written the file.
+  $checkContent = -not (Test-PathUnderRoot -Path $DestinationDir -Root $TargetSkillLibrary)
   foreach ($sourceFile in Get-TreeFiles -SourceDir $SourceDir) {
     $relative = Get-RelativePath -BasePath $SourceDir -Path $sourceFile.FullName
     $dest = Join-Path $DestinationDir $relative
     if (Test-Path -LiteralPath $dest) {
-      if ($ManagedTool -and -not (Test-InstalledTemplate -SourceFile $sourceFile.FullName -InstalledFile $dest)) {
-        Write-Host "Preserved customized file in the $ManagedTool profile."
+      if ($checkContent -and -not (Test-InstalledTemplate -SourceFile $sourceFile.FullName -InstalledFile $dest)) {
+        Write-Host "Preserved customized file: $dest"
         continue
       }
       Remove-Item -LiteralPath $dest -Force
@@ -552,7 +554,13 @@ function Test-SyncMirrorSelected {
 # Of the managed skills found in a mirror, the ones uninstall must leave alone: customized by the user or not installed by
 # Maestro. Without an answer, all of them.
 # Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
-$env:MAESTRO_CORE_PRESENT = if ((Test-Path -LiteralPath $TargetOrquestrador -PathType Container) -or (Test-Path -LiteralPath $LegacyOrquestrador -PathType Container)) { "1" } else { "0" }
+# An empty folder with this name is not an installation.
+$env:MAESTRO_CORE_PRESENT = "0"
+foreach ($core in @($TargetOrquestrador, $LegacyOrquestrador)) {
+  foreach ($coreFile in @("rules.md", "SKILLS_INDEX.md", "SKILLS_MANIFEST.json")) {
+    if (Test-Path -LiteralPath (Join-Path $core $coreFile) -PathType Leaf) { $env:MAESTRO_CORE_PRESENT = "1" }
+  }
+}
 
 function Get-KeptMirrorNames {
   param([string]$MirrorRoot, [string[]]$Present, [string]$Relative)

@@ -33,6 +33,8 @@ function checkReleaseVersion(root, expected) {
     }
   }
   if (bootstraps["scripts/bootstrap-install.sh"] !== bootstraps["scripts/bootstrap-install.ps1"]) throw new Error("Release manifest mismatch: bootstrap versions differ");
+  const stable = bootstraps["scripts/bootstrap-install.sh"];
+  if (!read("CHANGELOG.md").split(/\r?\n/).some((line) => line.startsWith("## " + stable + " ") || line === "## " + stable)) throw new Error("Release manifest mismatch: the bootstrap version was never released: " + stable);
   if (!read("CHANGELOG.md").split(/\r?\n/).some(line => line === "## " + version || line.startsWith("## " + version + " "))) {
     throw new Error("Missing changelog heading for " + version);
   }

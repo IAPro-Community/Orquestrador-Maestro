@@ -47,17 +47,17 @@ O `maestro-cli` é experimental e foi validado no Linux. Antes de atualizar auto
 - A sessão clássica usa o perfil ativo (`--profile`) e não fala mais em "Neon"/"DeepSeek" fixos.
 - Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
 - Correções da revisão do candidato:
-  - se aplicar ou desfazer falhar no meio (pasta sem permissão, arquivo em uso), o projeto volta ao estado anterior; se algum arquivo não puder voltar, o original fica em `.orquestrador/runtime/recovery-*` e o Maestro avisa;
+  - se aplicar ou desfazer falhar no meio (pasta sem permissão, arquivo em uso), o projeto volta ao estado anterior; só o que o Git gravou é desfeito: um arquivo que você criou ou editou nesse meio-tempo fica como está. Se algum original não puder voltar, ele fica em `.orquestrador/runtime/recovery-*` e o Maestro avisa;
   - Ctrl+C digitado no terminal durante o `go` também encerra o agente, que antes podia continuar trabalhando no projeto;
   - memória, briefing e diagnósticos ocultam a credencial inteira em cabeçalhos `Authorization`, valores entre aspas e campos JSON; o contexto do projeto não é mais copiado para `runs.json`;
-  - a política recusa `git push` e `git commit` também com caminho completo, `git.exe` e opções como `git -C pasta push`;
+  - a política recusa `git push` e `git commit` também com caminho completo, aspas, `git.exe` e opções como `git -C pasta push`, e deixa de recusar `git commit-graph`;
   - o hook de edição mantém o projeto declarado como limite quando a sessão muda para uma pasta fora dele;
-  - `uninstall` preserva `AGENTS.md` editado e, sem uma instalação do Maestro, não remove `AGENTS.md` nem skills; `rollback` devolve as skills removidas pelo `uninstall` e guarda uma cópia do `AGENTS.md` atual;
+  - `uninstall` preserva `AGENTS.md` editado e, sem uma instalação do Maestro, não remove `AGENTS.md` nem skills; agentes e prompts do Codex editados também são preservados; `rollback` devolve as skills removidas pelo `uninstall` e guarda uma cópia do `AGENTS.md` atual;
   - instalações iniciadas no mesmo segundo no Linux e no macOS não compartilham mais a pasta temporária;
   - o custo informado pelos assistentes também limita novas tarefas do Goal Loop, não só as correções;
   - testes Python `test_*.py` fora de `tests/` ficam protegidos contra alteração pelo agente;
   - o instalador de uma linha instala sempre uma versão estável publicada, também enquanto um candidato está em teste;
-  - `benchmark` lê e grava caminhos a partir da pasta atual, `benchmark suite` volta a executar, `compare-arms` aceita comparar a ferramenta sozinha com o Maestro, e a comparação com o histórico usa só cenários presentes nos dois lados;
+  - `benchmark` lê e grava caminhos a partir da pasta atual, `benchmark suite` volta a executar, `compare-arms` aceita comparar a ferramenta sozinha com o Maestro, a comparação com o histórico usa só cenários presentes nos dois lados, e só execuções com o mesmo `pairId` e o mesmo modelo formam um par;
   - `--benchmark-evidence` lê snapshots de histórico sem tratar execuções aprovadas como falhas; o histórico de roteamento passa a guardar tokens e duração;
   - `maestro-cli doctor` exige Node 20.19, e não só Node 20;
   - `color.ui=always` e `diff.context=0` no Git não impedem mais copiar ou aplicar uma alteração;

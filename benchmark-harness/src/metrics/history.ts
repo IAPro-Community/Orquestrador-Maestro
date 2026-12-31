@@ -83,6 +83,9 @@ function comparisonKeyOf(run: BenchmarkRunReport): string {
   ].join('\u0000');
 }
 
+// A run that failed before its fixture was read has no identity: two of those are not the same work.
+const isIdentified = (run: BenchmarkRunReport): boolean => Boolean(run.model && (run.fixtureHash || run.fixture?.hash));
+
 // Between arms the driver differs by design (the tool alone against Maestro running it), so it is not part of the pair.
 // The provider is: both arms must have run the same one.
 function armKeyOf(run: BenchmarkRunReport): string {
@@ -111,7 +114,7 @@ export function compareConditionArms(runs: BenchmarkRunReport[]): HistoryCompari
     runs.filter((run) => definition.conditions.includes(run.condition)),
   ));
   const present = groups.filter((group) => group.runs > 0);
-  const armKeySets = present.map((group) => new Set(runs.filter((run) => group.conditions.includes(run.condition)).map(armKeyOf)));
+  const armKeySets = present.map((group) => new Set(runs.filter((run) => group.conditions.includes(run.condition) && isIdentified(run)).map(armKeyOf)));
   const sharedKeys = armKeySets.length >= 2
     ? [...armKeySets[0]].filter((key) => armKeySets.slice(1).every((set) => set.has(key))).length
     : 0;
@@ -226,7 +229,8 @@ export function sanitizeRunsForHistory(runs: BenchmarkRunReport[]): Array<Record
         nodeVersion: run.environment.nodeVersion ?? null,
       } : null,
       status: run.status,
-      failureType: run.failureType ?? null,
+      // A code is kept; a message may carry local paths or output.
+      failureType: run.failureType ? (/^[\w.:-]{1,64}$/u.test(run.failureType) ? run.failureType : 'unclassified') : null,
       accepted: run.results?.accepted === true,
       publicClaimEligible: run.evidence?.publicClaimEligible === true,
       acceptanceRate: finiteOrNull(run.results?.acceptanceRate),

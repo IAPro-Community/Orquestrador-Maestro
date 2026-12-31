@@ -26,7 +26,16 @@ const SAMPLES = [
   "{\\\"client_secret\\\":\\\"FAKE_CRED_1\\\"}",
   "DB_PASSWORD=\"FAKE VALUE 1234\"",
   "DB_PASSWORD='FAKE VALUE 1234'",
-  "api_key=FAKE_CRED_1"
+  "api_key=FAKE_CRED_1",
+  "{\"password\":\"abc\\\"FAKE_CRED_1\"}",
+  "{\\\"password\\\":\\\"abc\\\\\\\"FAKE_CRED_1\\\"}",
+  "Authorization: OAuth FAKE_CRED_1",
+  "Authorization: AWS4-HMAC-SHA256 Credential=x/y, SignedHeaders=host, Signature=FAKE_CRED_1",
+  "token=FAKE_CRED_1",
+  "tool --password \"FAKE VALUE 1234\"",
+  "password=\"" + "x y ".repeat(600) + "FAKE_CRED_1\"",
+  "-----BEGIN PRIVATE KEY-----\nFAKE_CRED_1\n-----END PRIVATE KEY-----",
+  "-----BEGIN RSA PRIVATE KEY-----\nFAKE_CRED_1"
 ];
 const LEAK = /FAKE_CRED|FAKE VALUE|VALUE 1234|RkFLRV9DUkVEXzE/;
 
@@ -43,6 +52,14 @@ test("memory and diagnostics hide the whole credential, not just its first word"
   for (const text of ["Basic usage of the parser", "the bearer authentication flow", "tokens: 5000 of 8000", "basic validation in form.js"]) {
     assert.equal(memory.redactContent(text), text);
   }
+  // user:pass has no digit and no "=": only decoding it tells it from a word.
+  for (const redact of [(text) => memory.redactContent(text), sanitizeDiagnostic]) {
+    assert.doesNotMatch(redact("sent Basic dXNlcjpwYXNz to the server"), /dXNlcjpwYXNz/);
+    assert.match(redact("basic validation failed"), /^basic validation failed$/);
+    const mixed = redact('{"authorization":"Digest username=\\"u\\", response=\\"abc\\"","error":"status 429"}');
+    assert.match(mixed, /"error":"status 429"/);
+    assert.doesNotMatch(mixed, /response/);
+  }
   assert.equal(sanitizeDiagnostic("Basic usage failed with exit code 1"), "Basic usage failed with exit code 1");
   assert.deepEqual(memory.redactValue({ tool: "x", nested: { accessToken: "plain", password: "plain", files: ["a.js"] } }),
     { tool: "x", nested: { accessToken: "[REDACTED]", password: "[REDACTED]", files: ["a.js"] } });
@@ -52,7 +69,7 @@ test("credential redaction stays fast on long hostile input", () => {
   const memory = Object.create(require("../orquestrador/bin/memory").Memory.prototype);
   const { sanitizeDiagnostic } = require("../runtime/telemetry/diagnostic-sanitizer");
   const { isDeniedCommand } = require("../runtime/governance/policy-enforcer");
-  for (const unit of ["password=\"", "basic aaaaaaa", "authorization: ", "secret\\\"", "bearer a"]) {
+  for (const unit of ["password=\"", "basic aaaaaaa", "authorization: ", "secret\\\"", "bearer a", "-----BEGIN PRIVATE KEY-----", "password=\"\\\\", "Authorization: a=b, "]) {
     const text = unit.repeat(Math.ceil(100000 / unit.length));
     const started = Date.now();
     memory.redactContent(text);
@@ -70,17 +87,20 @@ test("git push and commit are refused in every way of writing them", () => {
   const { isDeniedCommand, isDeniedArgv } = require("../runtime/governance/policy-enforcer");
   for (const verb of ["push", "commit"]) {
     for (const command of [`git ${verb}`, `git.exe ${verb}`, `/usr/bin/git ${verb}`, `C:\\Git\\bin\\git.exe ${verb}`, `git -C dir ${verb}`,
-      `git -C "my dir" ${verb}`, `git -c user.name=x -c a=b ${verb}`, `git --git-dir=.git --no-pager ${verb}`, `git --git-dir .git ${verb}`, `true && git -C . ${verb} -m x`]) {
+      `git -C "my dir" ${verb}`, `git -c user.name=x -c a=b ${verb}`, `git --git-dir=.git --no-pager ${verb}`, `git --git-dir .git ${verb}`, `true && git -C . ${verb} -m x`,
+      `git "${verb}" origin`, `"/usr/bin/git" ${verb}`, `git ${verb.slice(0, 2)}"${verb.slice(2)}"`, `sh -c "git ${verb}"`, `(git ${verb})`]) {
       assert.equal(isDeniedCommand(command)?.rule, `deny:git-${verb}`, command);
     }
     for (const [command, args] of [["git", ["-C", "my dir", verb]], ["/usr/bin/git", [verb]], ["C:\\Git\\git.EXE", ["--no-pager", verb]]]) {
       assert.equal(isDeniedArgv(command, args)?.rule, `deny:git-${verb}`, [command, ...args].join(" "));
     }
   }
-  for (const command of ["git -C dir status", "git -C dir log --oneline", "git --no-pager diff", "git -c color.ui=never log -1", "node git-push.js", "cat docs/git/push.md"]) {
+  for (const command of ["git -C dir status", "git -C dir log --oneline", "git --no-pager diff", "git -c color.ui=never log -1", "node git-push.js", "git -C . commit-graph verify", "cat docs/git/push.md"]) {
     assert.equal(isDeniedCommand(command), null, command);
   }
   assert.equal(isDeniedArgv("git", ["log", "--grep=manual git commit"]), null);
+  assert.equal(isDeniedArgv("git", ["-C", ".", "log", "--grep=manual git commit"]), null);
+  assert.ok(isDeniedArgv("git", ["-c", "core.pager=git push", "log"]));
 });
 
 test("the edit hook keeps the declared project as its limit after the session changes folder", (t) => {
@@ -147,7 +167,13 @@ test("uninstall without an installation removes nothing of the user's", (t) => {
   const home = temp(t);
   fs.copyFileSync(path.join(root, "home/AGENTS.md"), path.join(home, "AGENTS.md"));
   fs.cpSync(path.join(root, "codex/skills/plan"), path.join(home, ".agents/skills/plan"), { recursive: true });
+  // An empty core folder proves nothing, and an agent with a name Maestro also uses may be the user's own.
+  fs.mkdirSync(path.join(home, ".orquestrador"));
+  const agent = fs.readdirSync(path.join(root, "codex/agents")).find((name) => name.endsWith(".toml"));
+  fs.mkdirSync(path.join(home, ".codex/agents"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".codex/agents", agent), "mine\n");
   install(home, windows ? "-Uninstall" : "--uninstall");
+  assert.equal(fs.readFileSync(path.join(home, ".codex/agents", agent), "utf8"), "mine\n");
   assert.ok(fs.existsSync(path.join(home, "AGENTS.md")));
   assert.ok(fs.existsSync(path.join(home, ".agents/skills/plan")));
 });
@@ -174,6 +200,18 @@ test("rollback brings back the skills an uninstall removed and keeps a newer AGE
   assert.equal(read("AGENTS.md"), "installed\n");
   const kept = path.join(backup, "update-artifacts/rollback-preserved");
   assert.deepEqual(fs.readdirSync(kept).filter((name) => name.startsWith("AGENTS.md")).map((name) => fs.readFileSync(path.join(kept, name), "utf8")), ["mine\n"]);
+});
+
+test("rollback accepts a backup that only has skills, .system included", (t) => {
+  const home = temp(t);
+  const backup = path.join(home, ".orquestrador-public-backups", "20260101-000000-1");
+  for (const name of ["plan", ".system"]) {
+    fs.mkdirSync(path.join(backup, `.codex__skills__${name}`), { recursive: true });
+    fs.writeFileSync(path.join(backup, `.codex__skills__${name}`, "SKILL.md"), "backup\n");
+  }
+  const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "rollback", "--home-path", home], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const name of ["plan", ".system"]) assert.equal(fs.readFileSync(path.join(home, ".codex/skills", name, "SKILL.md"), "utf8"), "backup\n");
 });
 
 test("the Unix installer gives each run its own staging folder", () => {
@@ -222,6 +260,58 @@ for (const folder of ["a", "b"]) {
     assert.deepEqual(s.snapshot(), start);
   });
 }
+
+// Runs `action` with something happening right before Git writes the project.
+const beforeGitApply = (happen, action) => {
+  const childProcess = require("node:child_process"), original = childProcess.execFileSync;
+  const file = require.resolve("../runtime/interaction/apply-result");
+  let done = false;
+  childProcess.execFileSync = (command, args, options) => {
+    if (!done && args[0] === "apply" && !args.includes("--check")) { done = true; happen(); }
+    return original(command, args, options);
+  };
+  delete require.cache[file];
+  try { return action(require(file)); } finally { childProcess.execFileSync = original; delete require.cache[file]; }
+};
+
+test("a restore keeps a file the user created while the change was being undone", (t) => {
+  const s = session(t);
+  const { applyChange } = require("../runtime/interaction/apply-result");
+  s.git(s.workspace, "rm", "-q", "b/two.txt"); s.git(s.workspace, "commit", "-qm", "remove");
+  applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin });
+  const mine = path.join(s.project, "b/two.txt");
+  beforeGitApply(() => { fs.mkdirSync(path.dirname(mine), { recursive: true }); fs.writeFileSync(mine, "mine\n"); }, ({ undoLastApply }) =>
+    assert.throws(() => undoLastApply(s.project), (error) => error.code === "UNDO_FAILED" && /Mantido como está.*b\/two\.txt/.test(error.message)));
+  assert.equal(fs.readFileSync(mine, "utf8"), "mine\n");
+  assert.match(s.snapshot()[0], /agent/);
+});
+
+test("a restore never overwrites an edit made while the change was being applied", (t) => {
+  const s = session(t);
+  const file = path.join(s.project, "a/one.txt"), start = fs.readFileSync(file, "utf8");
+  beforeGitApply(() => fs.writeFileSync(file, "mine\n"), ({ applyChange }) =>
+    assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), { code: "RESTORE_FAILED" }));
+  assert.equal(fs.readFileSync(file, "utf8"), "mine\n");
+  const runtime = path.join(s.project, ".orquestrador/runtime");
+  const recovery = fs.readdirSync(runtime).find((name) => name.startsWith("recovery-"));
+  assert.equal(fs.readFileSync(path.join(runtime, recovery, "a/one.txt"), "utf8"), start);
+});
+
+test("a restore replaces a link, not the file it points to", { skip: noPermissions }, (t) => {
+  const s = session(t);
+  const { applyChange } = require("../runtime/interaction/apply-result");
+  const personal = path.join(path.dirname(s.project), "personal.txt");
+  fs.writeFileSync(personal, "personal\n");
+  fs.rmSync(path.join(s.workspace, "a/one.txt")); fs.symlinkSync(personal, path.join(s.workspace, "a/one.txt"));
+  s.git(s.workspace, "add", "-A"); s.git(s.workspace, "commit", "-qm", "link");
+  const start = s.snapshot(), locked = path.join(s.project, "b");
+  fs.chmodSync(locked, 0o555);
+  try { assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), { code: "APPLY_FAILED" }); }
+  finally { fs.chmodSync(locked, 0o755); }
+  assert.equal(fs.readFileSync(personal, "utf8"), "personal\n");
+  assert.equal(fs.lstatSync(path.join(s.project, "a/one.txt")).isSymbolicLink(), false);
+  assert.deepEqual(s.snapshot(), start);
+});
 
 test("the user's Git settings do not change how a result is applied or copied", async (t) => {
   const { applyChange } = require("../runtime/interaction/apply-result");
@@ -329,6 +419,7 @@ test("a benchmark report pairs runs by scenario and pair id, and lists the unpai
   save("a1", "vanilla", "s1", "p1", 1); save("a2", "vanilla", "s2", "p2", 2);
   save("b1", "maestro", "s2", "p2", 3); save("b2", "maestro", "s1", "p1", 4);
   save("c1", "maestro-adaptive", "s3", "p3", 5);
+  save("d1", "vanilla", "s4", undefined, 6); save("d2", "maestro", "s4", undefined, 7);
   const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "benchmark", "report", "--evidence", "evidence", "--output", "out", "--format", "all"], { cwd: folder, encoding: "utf8", timeout: 60000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const json = fs.readFileSync(path.join(folder, "out.json"), "utf8");
@@ -336,8 +427,9 @@ test("a benchmark report pairs runs by scenario and pair id, and lists the unpai
   const report = JSON.parse(json);
   assert.deepEqual(report.pairs.map((pair) => [pair.scenarioId, pair.vanilla.runId, pair.maestro.runId]).sort(), [["s1", "a1", "b2"], ["s2", "a2", "b1"]]);
   const csv = fs.readFileSync(path.join(folder, "out.csv"), "utf8");
-  assert.equal(csv.trim().split("\n").length, 6);
+  assert.equal(csv.trim().split("\n").length, 8);
   assert.match(csv, /c1/);
+  assert.equal(report.rawEvidencePath, "evidence");
 });
 
 test("routing evidence reads reports and history snapshots alike", () => {

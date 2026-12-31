@@ -18,7 +18,7 @@ test("release version gate validates all manifests and refuses stale versions", 
     "docs/product/CAPABILITY_MATRIX.json": JSON.stringify({product:{packageVersion:version}}),
     "scripts/bootstrap-install.sh": 'PACKAGE_VERSION="1.1.0"\n',
     "scripts/bootstrap-install.ps1": '$packageVersion = "1.1.0"\n',
-    "CHANGELOG.md": "## "+version+" - 2026-01-01\n"
+    "CHANGELOG.md": "## "+version+" - 2026-01-01\n\n## 1.1.0 - 2025-01-01\n"
   };
   function write(name, content) {
     const destination = path.join(root, name);
@@ -42,6 +42,8 @@ test("release version gate validates all manifests and refuses stale versions", 
     }
     write(name, content);
   }
+  for (const name of ["scripts/bootstrap-install.sh", "scripts/bootstrap-install.ps1"]) write(name, files[name].replace("1.1.0", "999.0.0"));
+  assert.throws(() => checkReleaseVersion(root, version), /never released/);
   for (const [name, content] of Object.entries(files)) write(name, content.replaceAll(version, "1.2.0"));
   assert.throws(() => checkReleaseVersion(root, "1.2.0"), /mismatch/);
   for (const [name, content] of Object.entries(files)) write(name, content.replaceAll(version, "1.2.0").replace("1.1.0", "1.2.0"));

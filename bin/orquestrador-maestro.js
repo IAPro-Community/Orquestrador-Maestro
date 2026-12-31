@@ -763,7 +763,7 @@ function readRemovedSkills(homePath, backupDirectory) {
   if (rollbackPathInfo(path.join(backupDirectory, "update-artifacts", "native-skills"))) return [];
   const found = [];
   for (const name of fs.readdirSync(backupDirectory).sort()) {
-    const match = /^(\.(?:codex|opencode|agents|claude|cursor|gemini|windsurf|antigravity-skills))__skills__([a-z0-9][a-z0-9._-]*)$/iu.exec(name);
+    const match = /^(\.(?:codex|opencode|agents|claude|cursor|gemini|windsurf|antigravity-skills))__skills__(\.system|[a-z0-9][a-z0-9._-]*)$/iu.exec(name);
     if (!match) continue;
     const source = path.join(backupDirectory, name);
     const info = rollbackPathInfo(source);
@@ -793,13 +793,13 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
   if (agentsInfo && (agentsInfo.isSymbolicLink() || !agentsInfo.isFile())) {
     throw new Error("Backup incompatível: AGENTS.md não é um arquivo comum.");
   }
-  if (backupCores.length === 0 && !agentsInfo) {
+  const removedSkills = readRemovedSkills(homePath, backupDirectory);
+  if (backupCores.length === 0 && !agentsInfo && removedSkills.length === 0) {
     throw new Error(`Backup vazio ou incompatível: ${backupDirectory}`);
   }
 
   const nonce = crypto.randomUUID();
   const nativePlan = readNativeRollbackPlan(homePath, backupDirectory);
-  const removedSkills = readRemovedSkills(homePath, backupDirectory);
   let preservedAgents = null;
   const mutations = [];
   const previous = new Map();

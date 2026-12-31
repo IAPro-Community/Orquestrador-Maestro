@@ -77,6 +77,13 @@ describe('benchmark history', () => {
     assert.equal(summary.sharedScenarios, 1);
   });
 
+  it('does not compare runs that failed before their fixture was read', () => {
+    const failed = { status: 'error' as const, fixture: { path: '.', hash: '' }, fixtureHash: undefined, failureType: "ENOENT: no such file, open '/private/place'" };
+    const runs = [run({ condition: 'vanilla', ...failed }), run({ condition: 'maestro', ...failed })];
+    assert.equal(compareConditionArms(runs).comparable, false);
+    assert.doesNotMatch(JSON.stringify(sanitizeRunsForHistory(runs)), /private/u);
+  });
+
   it('measures change over time only on scenarios present on both sides', () => {
     const failed = { acceptanceRate: 0, accepted: false, criteria: [] };
     const previous = [run({ condition: 'maestro' })];

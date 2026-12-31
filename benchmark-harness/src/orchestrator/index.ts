@@ -107,6 +107,7 @@ export async function orchestrateRun(
   const isMaestroCondition = validCondition !== 'vanilla';
   const activeDriver = isMaestroCondition && maestroDriver ? maestroDriver : driver;
 
+  const model = overrideModel ?? scenario.model ?? process.env.BENCHMARK_MODEL ?? 'deepseek/deepseek-v4-flash';
   const runId = randomUUID();
   const startMs = Date.now();
 
@@ -156,7 +157,7 @@ export async function orchestrateRun(
       workspace,
       fixture: scenario.fixture.path,
       timeoutMs: timeoutMs ?? scenario.limits.maxTimeMs ?? 300_000,
-      model: overrideModel ?? scenario.model ?? process.env.BENCHMARK_MODEL ?? 'deepseek/deepseek-v4-flash',
+      model,
       env: conditionEnv,
       condition: validCondition,
       pairId,
@@ -398,6 +399,11 @@ export async function orchestrateRun(
       const errorReport: BenchmarkRunReport = {
         runId,
         scenarioId: scenario.id,
+        pairId,
+        replicate,
+        model,
+        provider: activeDriver.runtimeProvider ?? activeDriver.name,
+        scenarioHash: scenario.integrity?.scenarioHash,
         condition: validCondition,
         driver: { name: activeDriver.name, version: activeDriver.version },
         fixture: { path: scenario.fixture.path, hash: '' },

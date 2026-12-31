@@ -11,7 +11,7 @@
  */
 
 import { readFile, readdir, writeFile, mkdir, stat } from 'node:fs/promises';
-import { join, resolve, basename, dirname } from 'node:path';
+import { join, resolve, basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -578,7 +578,9 @@ async function handleReport(args: string[]): Promise<CLIResult> {
   }
 
   // Build benchmark report
-  const report = buildBenchmarkReport(runs);
+  const evidencePath = relative(dirname(outputPath), evidenceDir).split(sep).join('/') || '.';
+  // On another Windows drive there is no relative path, and an absolute one would expose the user's folders.
+  const report = buildBenchmarkReport(runs, isAbsolute(evidencePath) ? basename(evidenceDir) : evidencePath);
 
   // Generate output
   const format = String(values.format ?? 'both');
@@ -1203,7 +1205,7 @@ async function loadRunReports(evidenceDir: string): Promise<BenchmarkRunReport[]
   return runs;
 }
 
-function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
+function buildBenchmarkReport(runs: BenchmarkRunReport[], rawEvidencePath = './evidence'): BenchmarkReport {
   for (const run of runs) {
     if (!parseCondition(run.condition)) {
       throw new Error(unsupportedConditionMessage(run.condition));
@@ -1266,7 +1268,7 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
       'Single model and driver configuration',
       'Container environment may not reflect all real-world conditions',
     ],
-    rawEvidencePath: './evidence',
+    rawEvidencePath,
   };
 }
 
@@ -1280,11 +1282,12 @@ const summarizeForPair = (r: BenchmarkRunReport): PairedRunSummary => ({
   acceptanceRate: r.results.acceptanceRate,
 });
 
-/** Runs belong together when they share the scenario and the pair id; the folder order means nothing. */
+/** Runs belong together only when they say so (pair id) and ran the same thing; the folder order means nothing. */
 function buildPairs(runs: BenchmarkRunReport[]): PairedComparison[] {
   const groups = new Map<string, BenchmarkRunReport[]>();
   for (const run of [...runs].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
-    const key = [run.scenarioId, run.pairId ?? ''].join('\u0000');
+    if (!run.pairId) continue;
+    const key = [run.scenarioId, run.pairId, run.model ?? '', run.taskHash ?? '', run.fixtureHash ?? run.fixture?.hash ?? ''].join('\u0000');
     groups.set(key, [...(groups.get(key) ?? []), run]);
   }
   return [...groups.values()].flatMap(pairGroup);

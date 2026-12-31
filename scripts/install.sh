@@ -529,7 +529,9 @@ uninstall_mapped_directory() {
   local src_dir="$1"
   local dest_dir="$2"
   local tool="${3:-}"
-  local src_file relative dest_file
+  local src_file relative dest_file check=1
+  # The library inside the core belongs to Maestro; everywhere else the user may have edited or written the file.
+  case "$dest_dir" in "$TARGET_SKILL_LIBRARY"/*) check=0 ;; esac
   [ -d "$dest_dir" ] || return 0
   if ! path_under_root "$dest_dir" "$HOME_PATH"; then
     echo "Error: refusing to uninstall target outside home: $dest_dir" >&2
@@ -539,8 +541,8 @@ uninstall_mapped_directory() {
     relative="${src_file#$src_dir/}"
     dest_file="$dest_dir/$relative"
     if [ -f "$dest_file" ]; then
-      if [ -n "$tool" ] && ! matches_installed_template "$src_file" "$dest_file"; then
-        echo "Preserved customized file in the $tool profile."
+      if [ "$check" = 1 ] && ! matches_installed_template "$src_file" "$dest_file"; then
+        echo "Preserved customized file: ~/${dest_file#"$HOME_PATH"/}"
         continue
       fi
       rm -f "$dest_file"
@@ -647,9 +649,12 @@ uninstall_synced_mirror_dir() {
 
 # Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
 MAESTRO_CORE_PRESENT=0
-if [ -d "$TARGET_ORQUESTRADOR" ] || [ -d "$LEGACY_ORQUESTRADOR" ]; then
-  MAESTRO_CORE_PRESENT=1
-fi
+for _core in "$TARGET_ORQUESTRADOR" "$LEGACY_ORQUESTRADOR"; do
+  # An empty folder with this name is not an installation.
+  if [ -f "$_core/rules.md" ] || [ -f "$_core/SKILLS_INDEX.md" ] || [ -f "$_core/SKILLS_MANIFEST.json" ]; then
+    MAESTRO_CORE_PRESENT=1
+  fi
+done
 export MAESTRO_CORE_PRESENT
 
 SYNC_MIRROR_SPECS=(

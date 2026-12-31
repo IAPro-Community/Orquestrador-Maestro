@@ -8,18 +8,18 @@
 // Parity is checked by tests/policy-enforcer.test.js.
 
 // Git by name or path, followed by any global options ("git -C dir push", "/usr/bin/git push", "git.exe push").
-const GIT_START = String.raw`(^|[\s;&|/\\])git(?:\.exe)?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s"']\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\s)\S+))*\s+`;
+const GIT_START = String.raw`(^|[\s;&|/\\"'(\x60])git(?:\.exe)?["']?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s"']\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\s)\S+))*\s+`;
 
 const DENY_RULES = Object.freeze([
   Object.freeze({
     id: "deny:git-push",
     description: "Forbid git push from automated verification/execution.",
-    pattern: new RegExp(GIT_START + "push\\b", "i")
+    pattern: new RegExp(GIT_START + "[\"']?push(?![\\w-])", "i")
   }),
   Object.freeze({
     id: "deny:git-commit",
     description: "Forbid git commit from automated verification/execution.",
-    pattern: new RegExp(GIT_START + "commit\\b", "i")
+    pattern: new RegExp(GIT_START + "[\"']?commit(?![\\w-])", "i")
   }),
   Object.freeze({
     id: "deny:yolo-full-auto",
@@ -45,9 +45,10 @@ const DENY_RULES = Object.freeze([
 
 function isDeniedCommand(command) {
   const text = typeof command === "string" ? command : String(command ?? "");
+  // To a shell, pu"sh" and "/" are the same words without the quotes.
+  const unquoted = text.replace(/(["'])([^\s"']*)\1/g, "$2");
   for (const rule of DENY_RULES) {
-    rule.pattern.lastIndex = 0;
-    if (rule.pattern.test(text)) {
+    if (rule.pattern.test(text) || rule.pattern.test(unquoted)) {
       return Object.freeze({ denied: true, rule: rule.id, description: rule.description });
     }
   }
@@ -76,8 +77,12 @@ function deniedGitSubcommand(command, args) {
 function isDeniedArgv(command, args = []) {
   const text = [command, ...args].join(" ");
   const denial = isDeniedCommand(text) || deniedGitSubcommand(command, args);
-  const read = /^git(?:\.exe)?$/i.test(command) && GIT_READ.has(args[0]) &&
-    !args.some((arg) => RUNS_PROGRAM.test(arg) || (args[0] === "grep" && GREP_RUNS_PROGRAM.test(arg)));
+  // "-C dir" only chooses the folder; any other option before the subcommand may make Git run something.
+  let start = 0;
+  while (args[start] === "-C") start += 2;
+  const subcommand = args[start];
+  const read = /^git(?:\.exe)?$/i.test(command) && GIT_READ.has(subcommand) &&
+    !args.slice(start).some((arg) => RUNS_PROGRAM.test(arg) || (subcommand === "grep" && GREP_RUNS_PROGRAM.test(arg)));
   if (!denial || !read) return denial;
   const secret = DENY_RULES.find((rule) => rule.id === "deny:secret-in-command");
   return secret.pattern.test(text) ? Object.freeze({ denied: true, rule: secret.id, description: secret.description }) : null;

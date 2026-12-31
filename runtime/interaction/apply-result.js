@@ -3,6 +3,7 @@
 // take the last one back. Never commits, never stages, never overwrites an edit the user made meanwhile.
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { sessionFile, stageRecord } = require("./session-files");
 const { execFileSync } = require("node:child_process");
@@ -43,47 +44,82 @@ function changedSinceStart(workspacePath, projectPath, origin, file) {
   return !exists || git(projectPath, ["hash-object", "--", file]).trim() !== before;
 }
 
-const readState = file => {
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  return stat ? { mode: stat.mode & 0o777, bytes: fs.readFileSync(file) } : null;
-};
-const sameState = (a, b) => a === b || Boolean(a && b && a.mode === b.mode && a.bytes.equals(b.bytes));
+// What is at this path, without following links: a link is its target text, never the file it points to.
+// Reached through a linked folder, it is not the project's file at all.
+function readState(root, file) {
+  const full = path.join(root, file);
+  for (let dir = path.dirname(full); dir !== root; dir = path.dirname(dir)) {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return { type: "other" };
+  }
+  const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (stat.isSymbolicLink()) return { type: "link", mode: 0, bytes: Buffer.from(fs.readlinkSync(full)) };
+  return stat.isFile() ? { type: "file", mode: stat.mode & 0o777, bytes: fs.readFileSync(full) } : { type: "other" };
+}
+const sameState = (a, b) => a === b || Boolean(a && b && a.type === b.type && a.type !== "other" && a.mode === b.mode && a.bytes.equals(b.bytes));
+
+function writeState(full, state) {
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  const stage = full + ".maestro-" + randomUUID();
+  try {
+    if (state.type === "link") fs.symlinkSync(state.bytes.toString(), stage);
+    else {
+      fs.writeFileSync(stage, state.bytes, { mode: state.mode, flag: "wx" });
+      fs.chmodSync(stage, state.mode);
+    }
+    fs.renameSync(stage, full);
+  } catch (error) { fs.rmSync(stage, { force: true }); throw error; }
+}
+
+// The files as the patch leaves them, worked out in a scratch folder. It is how a restore tells what Git wrote from
+// what the user wrote meanwhile. If it cannot be worked out, nothing counts as written by Git.
+function patchedStates(before, args, patch) {
+  let scratch;
+  try {
+    scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-restore-")));
+    for (const { file, state } of before) if (state && state.type !== "other") writeState(path.join(scratch, file), state);
+    execFileSync("git", ["apply", ...args, "--whitespace=nowarn", "-"], { cwd: scratch, input: patch, stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(scratch) } });
+    return new Map(before.map(({ file }) => [file, readState(scratch, file)]));
+  } catch { return null; }
+  finally { if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); }
+}
 
 // Git deletes and rewrites files one by one: a folder without write permission or a file held open stops it halfway,
-// after `--check` has passed. Every file is put back as it was, or, if that also fails, its original goes to a
-// recovery folder. The project never ends with a silent half-applied change.
+// after `--check` has passed. What Git wrote is put back as it was. Content of any other origin is never touched: the
+// original of that file goes to a recovery folder instead. The project never ends with a silent half-applied change.
 function patchProject(projectPath, files, args, patch, failure) {
   const root = fs.realpathSync(projectPath);
-  const before = files.map(file => ({ file, full: path.join(root, file), state: readState(path.join(root, file)) }));
+  const before = files.map(file => ({ file, full: path.join(root, file), state: readState(root, file) }));
   const created = new Set();
   for (const { full } of before) {
     for (let dir = path.dirname(full); dir !== root && !fs.existsSync(dir); dir = path.dirname(dir)) created.add(dir);
   }
   try { git(projectPath, ["apply", ...args, "--whitespace=nowarn", "-"], patch); return; } catch { /* restored below */ }
-  const lost = [];
-  for (const entry of before) {
-    const { full, state } = entry;
+  const after = patchedStates(before, args, patch);
+  const lost = [], kept = [];
+  // New files go first: a new link may be standing where a folder has to come back.
+  for (const entry of [...before].sort((a, b) => Number(Boolean(a.state)) - Number(Boolean(b.state)))) {
+    const { file, full, state } = entry;
     try {
-      if (!sameState(readState(full), state)) {
-        if (!state) fs.rmSync(full, { force: true });
-        else {
-          fs.mkdirSync(path.dirname(full), { recursive: true });
-          fs.writeFileSync(full, state.bytes, { mode: state.mode });
-          fs.chmodSync(full, state.mode);
-        }
-      }
-      if (!sameState(readState(full), state)) lost.push(entry);
+      const current = readState(root, file);
+      if (sameState(current, state)) continue;
+      if (current && !(after && sameState(current, after.get(file)))) { (state ? lost : kept).push(entry); continue; }
+      if (state) writeState(full, state); else fs.rmSync(full);
+      if (!sameState(readState(root, file), state)) lost.push(entry);
     } catch { lost.push(entry); }
   }
   for (const dir of [...created].sort((a, b) => b.length - a.length)) { try { fs.rmdirSync(dir); } catch { /* in use or never created */ } }
-  if (!lost.length) throw blocked(failure, "Não foi possível gravar todos os arquivos. O projeto voltou ao estado anterior.");
+  const names = entries => entries.map(({ file }) => file).join(", ");
+  const note = kept.length ? " Mantido como está, porque mudou durante a operação: " + names(kept) + "." : "";
+  if (!lost.length) throw blocked(failure, "Não foi possível gravar todos os arquivos. O projeto voltou ao estado anterior." + note);
   const recovery = path.join(path.dirname(undoFile(projectPath)), "recovery-" + randomUUID());
   for (const { file, state } of lost) {
-    if (!state) continue;
+    if (!state?.bytes) continue;
     fs.mkdirSync(path.dirname(path.join(recovery, file)), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(recovery, file), state.bytes, { mode: 0o600 });
   }
-  throw blocked("RESTORE_FAILED", "Parte da alteração ficou no projeto. Os arquivos originais estão em " + recovery + ": " + lost.map(({ file }) => file).join(", "));
+  throw blocked("RESTORE_FAILED", "Parte da alteração ficou no projeto. Os arquivos originais estão em " + recovery + ": " + names(lost) + "." + note);
 }
 
 const undoFile = projectPath => sessionFile(projectPath, "last-apply.json");

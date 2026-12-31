@@ -1,6 +1,6 @@
 "use strict";
 
-const { redactEmails } = require("../../orquestrador/lib/linear-redaction");
+const { redactEmails, redactQuotedSecrets, redactAuthorization, redactBasic, redactPrivateKeys } = require("../../orquestrador/lib/linear-redaction");
 
 /**
  * Shared sanitizer for DURABLE provider diagnostics.
@@ -28,28 +28,18 @@ const SECRET_FLAG = new RegExp(`(?=${SECRET_NAME}[=\\s])(?<=-[a-z0-9-]*)` +
   `(${SECRET_NAME}(?:\\s*=\\s*["']?(?=[^"'\\s;,}])|\\s+["']?(?=[^"'\\s;,}])))[^"'\\s;,}]+`, "giu");
 const redactDiagnosticEmails = (text, replacement) => redactEmails(text, replacement, /@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g);
 
-// A quoted value ends at its closing quote, not at the first space inside it.
-const QUOTED_VALUE = "(?=\\\\?[\"'])(\\\\?[\"'])(?:(?!\\2)[^\\n]){1,1024}(?=\\2)";
-const QUOTED_ASSIGNMENT = new RegExp(`(${SECRET_NAME}\\\\?["']?\\s*[:=]\\s*)${QUOTED_VALUE}`, "giu");
-const QUOTED_FLAG = new RegExp(`(?<=-[a-z0-9-]{0,40})(${SECRET_NAME}\\s+)${QUOTED_VALUE}`, "giu");
-
 const PATTERNS = [
-  // Authorization header: the scheme and its credential together.
-  [/((?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?)(?:digest\s[^\n'`]{1,1024}|(?:(?:bearer|basic|token|negotiate|apikey)\s+)?[^"'`\s;,}\\]+)/giu, "$1[redacted]"],
-  [QUOTED_ASSIGNMENT, "$1$2[redacted]"],
-  [QUOTED_FLAG, "$1$2[redacted]"],
-  // Bearer / basic auth values (headers, JSON, CLI output).
+  // Private keys, quoted values, Authorization headers and Basic credentials, each one as a whole.
+  [redactPrivateKeys, "[private key redacted]"],
+  [redactQuotedSecrets, "[redacted]"],
+  [redactAuthorization, "[redacted]"],
+  [redactBasic, "[redacted]"],
+  // Bearer auth values (headers, JSON, CLI output).
   [/(bearer\s+)[^\s"'`;,}]+/giu, "$1[redacted]"],
-  [/(basic\s+)[A-Za-z0-9+/=]+/gu, "$1[redacted]"],
-  [/(\bbasic\s+)(?=[A-Za-z+/]*[0-9=])[A-Za-z0-9+/=]{8,}/giu, "$1[redacted]"],
   // Well-known token prefixes (GitHub, OpenAI, Slack, AWS access keys).
   [/\b(ghp_[A-Za-z0-9]+|gho_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9-_]+|sk-[A-Za-z0-9-_]+|xox[baprs]-[A-Za-z0-9-]+|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|ABIA[A-Z0-9]{16}|AIza[A-Za-z0-9-_]{35}|dop_v1_[A-Za-z0-9]+)\b/g, "[token redacted]"],
-  // PEM private key blocks.
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,4096}?-----END [A-Z ]*PRIVATE KEY-----/g, "[private key redacted]"],
   // JWT (full header.payload.signature or truncated eyJ... fragments).
   [/\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){0,2}/g, "[jwt redacted]"],
-  // Authorization header values are single tokens (scheme leftovers kept).
-  [/((?:authorization|proxy-authorization)\s*[:=]\s*["']?)[^"'`\s;,}]+/giu, "$1[redacted]"],
   // Cookie / Set-Cookie headers are multi-value (pairs separated by ";").
   // Stopping at the first ";" would leak every later secret, so the whole
   // header value is redacted up to the end of the line (bounded).
