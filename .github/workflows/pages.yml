@@ -46,7 +46,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20.19.0'
+          node-version: '24'
 
       - name: Install site dependencies
         run: npm ci --prefix site --no-audit --no-fund
