@@ -29,3 +29,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
+    # CodeQL refuses to run when init and analyze are on different versions.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
