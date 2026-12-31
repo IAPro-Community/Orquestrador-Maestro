@@ -2,10 +2,10 @@
 
 Use **Node 20.19 ou superior**, **Git** e um assistente instalado e autenticado. O Maestro aceita diferentes programas. O Codex comum continua disponível mesmo se você nunca abrir o Maestro CLI.
 
-> **Experimental, validado no Linux.** Disponível a partir da versão 1.5.0. Use apenas um projeto de confiança.
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Use apenas um projeto de confiança.
 
 ```bash
-npm install -g @iapro/orquestrador-maestro-cli@latest
+npm install -g @iapro/orquestrador-maestro-cli@next
 orquestrador-maestro install
 cd meu-projeto        # a raiz Git do seu projeto
 maestro-cli doctor

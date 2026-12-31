@@ -1,6 +1,6 @@
 # Maestro CLI (`maestro-cli`)
 
-> **Experimental, validado no Linux.** Disponível a partir da versão 1.5.0. Para instalar, siga [Começar](1-comecar.md).
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
 
 Abra `maestro-cli` no seu projeto, escreva o que quer e tecle Enter. O Maestro faz o trabalho em uma cópia, roda os testes e mostra o resultado. Escolha **Aplicar** para levar o diff ao seu projeto. Use projetos e assistentes de confiança e confira os [limites do isolamento](2-pedir-e-aplicar.md).
 

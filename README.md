@@ -10,11 +10,12 @@
 
 O Orquestrador Maestro é para quem usa Codex, Claude, OpenCode, Cursor, Gemini e outras ferramentas de IA em projetos reais. Ele não é um modelo nem substitui sua ferramenta favorita: prepara o ambiente para que ela trabalhe com mais previsibilidade e evidência antes de dizer que terminou.
 
-## Novo na 1.5.0: a IA trabalha, você decide
+## Em teste na 1.5.0: a IA trabalha, você decide
 
 Peça uma mudança no terminal com `maestro-cli`. A IA edita uma cópia do projeto, o Maestro roda os testes e mostra o resultado. Seus arquivos só mudam quando você escolhe **Aplicar**.
 
 ```bash
+npm install -g @iapro/orquestrador-maestro-cli@next
 cd meu-projeto
 maestro-cli
 ```
@@ -23,7 +24,7 @@ maestro-cli
 - **Correção com limite.** Se os testes falharem, o Maestro tenta corrigir até 3 vezes.
 - **Seu assistente continua o mesmo.** O Codex, o Claude Code e os outros programas funcionam como antes.
 
-O `maestro-cli` é experimental e foi validado no Linux. Veja [o que muda e como atualizar](docs/releases/v1.5.0.md) ou [faça a primeira tarefa](docs/maestro-cli/1-comecar.md).
+O `maestro-cli` faz parte da versão de teste `1.5.0-rc.0`, é experimental e foi validado no Linux. Veja [o que muda e como atualizar](docs/releases/v1.5.0.md) ou [faça a primeira tarefa](docs/maestro-cli/1-comecar.md).
 
 Para aprovar cada plano, abra [`/orquestrar`](docs/maestro-cli/6-orquestrar.md). A opção vale só para a conversa atual. Para ver a sugestão de modelos sem gastar cota, rode `maestro-cli orchestrate --discover "Migrar autenticação"`.
 
@@ -84,7 +85,7 @@ orquestrador-maestro verify
 
 Prefere instalar pelo repositório? Use o [guia de instalação](docs/installation.md), que inclui Windows, Linux, macOS, bootstrap, dry-run e rollback.
 
-A **V1 estável (1.5.0)** é a versão padrão: release `v1.5.0` e canal npm `latest`. O canal `next` continua em `1.2.0`, e as versões `1.3.1`, `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
+A versão estável é a **1.3.1**, no canal npm `latest`. A **1.5.0-rc.0** é uma versão de teste, no canal `next`; para experimentar, rode `npm install -g @iapro/orquestrador-maestro-cli@next`. As versões `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
 
 **Próximo passo:** [verifique a instalação](docs/installation.md#verificação) e [configure o primeiro projeto](docs/project-dev-hierarchy.md).
 

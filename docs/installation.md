@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A V1 estável é a versão 1.5.0 no canal npm `latest`, na release `v1.5.0`. Veja [o que mudou e como atualizar](releases/v1.5.0.md). A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. O canal `next` continua em `1.2.0`, e as versões `1.3.1`, `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
+A versão estável é a 1.3.1, no canal npm `latest`. A 1.5.0-rc.0 é uma versão de teste, no canal `next`. Veja [o que muda e como experimentar](releases/v1.5.0.md). A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. As versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 
@@ -83,7 +83,7 @@ git switch main
 git pull --ff-only origin main
 ```
 
-`main` é a linha de desenvolvimento e pode estar à frente da versão publicada. Para reproduzir uma versão estável, use a tag dela, por exemplo `git switch --detach v1.5.0`. A branch `v1` está congelada e não recebe correções.
+`main` é a linha de desenvolvimento e pode estar à frente da versão publicada. Para reproduzir uma versão estável, use a tag dela, por exemplo `git switch --detach v1.3.1`. A branch `v1` está congelada e não recebe correções.
 
 No Linux/macOS, reaplique e verifique:
 

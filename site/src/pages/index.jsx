@@ -55,7 +55,7 @@ export default function Home(){
         <div className="v2-grid" aria-hidden="true"/>
         <div className="shell v2-hero-layout">
           <div className="v2-hero-copy">
-            <Link className="release-announce" to="/novidades"><b>Novo: Maestro 1.5.0</b> A IA trabalha, você decide</Link>
+            <Link className="release-announce" to="/novidades"><b>Em teste: Maestro 1.5.0</b> A IA trabalha, você decide</Link>
             <div className="v2-kicker"><span></span> ORQUESTRAÇÃO LOCAL-FIRST PARA AGENTES DE IA</div>
             <h1><span>Menos contexto.</span><strong>Mais controle.</strong></h1>
             <p>Você continua escolhendo a IA. O Maestro organiza o processo: entende a intenção, encontra a skill certa, limita o contexto e exige evidência antes de considerar o trabalho concluído.</p>
@@ -113,9 +113,9 @@ export default function Home(){
       <section className="release-home">
         <div className="shell release-home-grid">
           <div>
-            <div className="v2-section-index">NOVO NA 1.5.0</div>
+            <div className="v2-section-index">EM TESTE NA 1.5.0</div>
             <h2>Seu projeto só muda quando você aprova.</h2>
-            <p>Com o <code>maestro-cli</code>, a IA edita uma cópia, o Maestro roda os testes e mostra o diff. Um modelo forte planeja, um mais leve edita e você escolhe se aplica. Experimental, validado no Linux.</p>
+            <p>Com o <code>maestro-cli</code>, a IA edita uma cópia, o Maestro roda os testes e mostra o diff. Um modelo forte planeja, um mais leve edita e você escolhe se aplica. Versão de teste, validada no Linux.</p>
             <div className="v2-actions">
               <Link className="v2-button v2-button-primary" to="/novidades">Ver o que mudou</Link>
               <Link className="v2-button v2-button-quiet" to="/docs/maestro-cli/">Abrir o guia</Link>

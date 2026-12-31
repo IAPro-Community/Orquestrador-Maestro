@@ -59,11 +59,11 @@ export default function WhatsNew(){
         <div className="v2-grid" aria-hidden="true"/>
         <div className="shell v2-hero-layout">
           <div className="v2-hero-copy">
-            <div className="v2-kicker"><span></span> MAESTRO 1.5.0</div>
+            <div className="v2-kicker"><span></span> MAESTRO 1.5.0 · VERSÃO DE TESTE</div>
             <h1><span>Sua IA trabalha.</span><strong>Você decide.</strong></h1>
             <p>Peça uma mudança no terminal. A IA edita uma cópia do projeto, o Maestro roda os testes e mostra o resultado. Seus arquivos só mudam quando você escolhe <b>Aplicar</b>.</p>
             <div className="v2-actions">
-              <a className="v2-button v2-button-primary" href="#atualizar">Instalar a 1.5.0</a>
+              <a className="v2-button v2-button-primary" href="#atualizar">Experimentar a 1.5.0</a>
               <Link className="v2-button v2-button-quiet" to="/docs/maestro-cli/comecar/">Fazer a primeira tarefa</Link>
             </div>
           </div>
@@ -139,7 +139,7 @@ export default function WhatsNew(){
         <div className="shell v2-start-grid">
           <div>
             <h2>Atualize e faça um pedido.</h2>
-            <p>Requer Node.js 20.19 ou superior, Git e um assistente já autenticado. A atualização cria um backup. Se algo não servir, volte com <code>orquestrador-maestro rollback</code>.</p>
+            <p>Requer Node.js 20.19 ou superior, Git e um assistente já autenticado. Esta é a versão de teste <code>1.5.0-rc.0</code>, no canal <code>next</code>. A estável continua sendo a 1.3.1. A atualização cria um backup, e <code>orquestrador-maestro rollback</code> desfaz.</p>
             <div className="v2-actions">
               <Link className="v2-button v2-button-primary" to="/docs/releases/v1.5.0/">Notas e guia de atualização</Link>
               <Link className="v2-button v2-button-quiet" to="/docs/installation/">Instalar do zero</Link>
@@ -147,7 +147,7 @@ export default function WhatsNew(){
           </div>
           <div className="v2-terminal">
             <header><span>JÁ USO O MAESTRO</span></header>
-            <pre><code>{`npm install -g @iapro/orquestrador-maestro-cli@latest
+            <pre><code>{`npm install -g @iapro/orquestrador-maestro-cli@next
 orquestrador-maestro update
 orquestrador-maestro verify
 

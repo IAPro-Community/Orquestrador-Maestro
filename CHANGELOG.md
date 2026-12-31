@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.5.0
+## 1.5.0-rc.0
+
+> **Versão de teste (`1.5.0-rc.0`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.
 
 **A IA trabalha, você decide.** Com o novo `maestro-cli`, a IA edita uma cópia do projeto, o Maestro roda os testes e mostra o resultado. Seus arquivos só mudam quando você escolhe **Aplicar**.
 

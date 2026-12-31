@@ -10,13 +10,13 @@
 
 Orquestrador Maestro is for people who use Codex, Claude, OpenCode, Cursor, Gemini, and other AI tools on real projects. It is not a model and does not replace your preferred tool. It prepares the environment so tools spend less context, behave more predictably, and provide evidence before declaring work complete.
 
-## New in 1.5.0: your AI works, you decide
+## Testing in 1.5.0: your AI works, you decide
 
 Ask for a change in the terminal with `maestro-cli`. The AI edits a copy of your project, Maestro runs the tests and shows the result. Your files change only when you choose **Apply**.
 
 A strong model plans and a lighter one edits. You can change either. If the tests fail, Maestro can retry up to 3 times.
 
-`maestro-cli` is experimental and has been validated on Linux. Its interface and guides are in Portuguese: [what changed and how to update](docs/releases/v1.5.0.md) · [first task](docs/maestro-cli/1-comecar.md).
+`maestro-cli` is part of the `1.5.0-rc.0` test release (`npm install -g @iapro/orquestrador-maestro-cli@next`). It is experimental and has been validated on Linux. Its interface and guides are in Portuguese: [what changed and how to update](docs/releases/v1.5.0.md) · [first task](docs/maestro-cli/1-comecar.md).
 
 ### Choose your next step
 
