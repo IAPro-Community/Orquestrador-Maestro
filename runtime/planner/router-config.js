@@ -10,9 +10,9 @@ const reported = new Set();
 // because routing goes on without the skills it configures.
 function readRouterConfig(root, filename) {
   const file = path.join(root, filename);
-  const info = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!info) return null;
   try {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!info) return null;
     if (info.isFile() && info.size <= MAX_CONFIG_BYTES) {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;

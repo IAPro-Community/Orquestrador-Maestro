@@ -167,7 +167,7 @@ function appendAuditEntry(workspacePath, entry, options = {}) {
       fd = fs.openSync(file, flags, 0o600);
       const opened = fs.fstatSync(fd);
       if (!opened.isFile() || opened.nlink !== 1) return fail("unsafe-ledger");
-      if (opened.size + lineBytes > MAX_LEDGER_BYTES) return fail("ledger-full");
+      // Others may have filled it since the check above: keep the record, the next one makes room.
       try { fs.fchmodSync(fd, 0o600); } catch { /* best effort (e.g. Windows) */ }
       const buffer = Buffer.from(line, "utf8");
       let offset = 0;
@@ -189,22 +189,28 @@ function appendAuditEntry(workspacePath, entry, options = {}) {
   }
 }
 
+// Processes that write at the same moment can take the file slightly past the limit. Only its last MAX_LEDGER_BYTES are
+// read then, without the line cut at the start.
 function readLedgerFile(file) {
-  let stat;
-  try {
-    stat = fs.lstatSync(file);
-  } catch {
-    return [];
-  }
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || stat.size > MAX_LEDGER_BYTES) return [];
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
   let fd;
   let raw;
   try {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) return [];
     fd = fs.openSync(file, flags);
     const opened = fs.fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.size > MAX_LEDGER_BYTES) return [];
-    raw = fs.readFileSync(fd, "utf8");
+    if (!opened.isFile() || opened.nlink !== 1) return [];
+    const start = Math.max(0, opened.size - MAX_LEDGER_BYTES);
+    const buffer = Buffer.alloc(opened.size - start);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = fs.readSync(fd, buffer, offset, buffer.length - offset, start + offset);
+      if (!read) break;
+      offset += read;
+    }
+    raw = buffer.subarray(0, offset).toString("utf8");
+    if (start > 0) raw = raw.slice(raw.indexOf("\n") + 1);
   } catch {
     return [];
   } finally {
@@ -212,7 +218,6 @@ function readLedgerFile(file) {
       try { fs.closeSync(fd); } catch { /* ignore */ }
     }
   }
-  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_LEDGER_BYTES) return [];
   const entries = [];
   for (const line of raw.split("\n")) {
     const text = line.trim();

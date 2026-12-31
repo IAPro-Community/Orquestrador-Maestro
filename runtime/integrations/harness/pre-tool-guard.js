@@ -84,10 +84,11 @@ function fromCurrentFolder(toolInput, cwd) {
 
 function normalizeToolInput(toolName, toolInput) {
   // Claude Code NotebookEdit targets `notebook_path`; the shared guard only
-  // reads its canonical path fields, so forward it as `file_path`.
+  // reads its canonical path fields, so forward it next to any other path in the call.
   if ((toolName === "notebookedit" || toolName === "notebook_edit") &&
-      Object.hasOwn(toolInput, "notebook_path") && !Object.hasOwn(toolInput, "file_path")) {
-    return { ...toolInput, file_path: toolInput.notebook_path };
+      Object.hasOwn(toolInput, "notebook_path")) {
+    const paths = Object.hasOwn(toolInput, "paths") ? [].concat(toolInput.paths) : [];
+    return { ...toolInput, paths: [...paths, toolInput.notebook_path] };
   }
   return toolInput;
 }

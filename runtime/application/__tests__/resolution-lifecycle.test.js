@@ -41,10 +41,10 @@ class Adapter {
   }
 }
 
-function createApp(root, adapters) {
+function createApp(root, adapters, filePath = path.join(root, "runs.json")) {
   return new MaestroApplication({
     projectRoot: root,
-    store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }),
+    store: new JsonFileRunStore({ filePath }),
     providers: new ProviderRegistry(adapters),
     skills: { get: () => null }
   });
@@ -104,7 +104,7 @@ test("provider handoff checkpoint binds the workspace git state", async () => {
 
   const primary = new Adapter("primary", 1);
   const fallback = new Adapter("fallback", 0);
-  const app = createApp(root, [primary, fallback]);
+  const app = createApp(root, [primary, fallback], path.join(root, ".orquestrador", "runtime", "runs.json"));
   const outcome = await app.executeTaskWithHandoff({
     providerId: "primary",
     providerFallbacks: ["fallback"],
@@ -128,23 +128,15 @@ test("provider handoff checkpoint binds the workspace git state", async () => {
   assert.match(binding.worktreeHash, /^[0-9a-f]{64}$/);
   assert.equal(JSON.stringify(artifact.metadata).includes(root), false);
 
-  // HEAD cannot move during a handoff (no commits), but the local run store
-  // may rewrite files inside the workspace, so the worktree may legitimately
-  // read as stale. Both outcomes must stay fail-closed and reconcilable.
-  const fresh = captureGitState(root);
-  assert.equal(fresh.head, binding.head);
-  const plan = checkpointResumePlan(artifact.metadata, { allowedProviders: ["primary", "fallback"], currentGit: fresh });
-  assert.ok(plan.gitBinding === "verified" || plan.gitBinding === "stale");
-  if (plan.gitBinding === "stale") {
-    assert.equal(plan.reason, "CHECKPOINT_STALE_WORKTREE");
-    assert.equal(plan.resumable, false);
-    const reconciled = checkpointResumePlan(artifact.metadata, {
-      allowedProviders: ["primary", "fallback"],
-      currentGit: { ...fresh, worktreeHash: binding.worktreeHash }
-    });
-    assert.equal(reconciled.resumable, true);
-    assert.equal(reconciled.gitBinding, "verified");
-  }
+  // The project does not ignore .orquestrador/. Maestro's own records are not a change of the project.
+  const status = () => spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout;
+  assert.match(status(), /\.orquestrador\//);
+  const resume = () => checkpointResumePlan(artifact.metadata, { allowedProviders: ["primary", "fallback"], currentGit: captureGitState(root) });
+  assert.equal(resume().gitBinding, "verified");
+  assert.equal(resume().resumable, true);
+  fs.writeFileSync(path.join(root, "tracked.txt"), "changed\n");
+  assert.equal(resume().reason, "CHECKPOINT_STALE_WORKTREE");
+  assert.equal(resume().resumable, false);
 });
 
 test("deterministic validation failure does not switch provider", async () => {

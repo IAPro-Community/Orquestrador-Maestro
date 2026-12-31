@@ -23,6 +23,9 @@ const REASONS = {
   WORKTREE_STATE_INCOMPLETE: "WORKTREE_STATE_INCOMPLETE"
 };
 
+// Maestro writes its own records here, including the checkpoint itself. They are not a change of the project.
+const PROJECT_FILES = ["--", ":(exclude).orquestrador"];
+
 function unavailableState(reason) {
   return Object.freeze({
     schemaVersion: SCHEMA_VERSION,
@@ -174,7 +177,7 @@ function captureGitState(workspacePath, options = {}) {
   if (!branch.ok) return incompleteState(REASONS.WORKTREE_STATE_INCOMPLETE);
   const branchName = safeBranchName(branch.stdout.toString("utf8").trim());
 
-  const status = runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { timeoutMs, maxBufferBytes });
+  const status = runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all", ...PROJECT_FILES], { timeoutMs, maxBufferBytes });
   if (!status.ok) {
     return status.reason
       ? incompleteState(status.reason)
@@ -186,7 +189,7 @@ function captureGitState(workspacePath, options = {}) {
 
   if (untrackedPaths.length > maxUntrackedFiles) return incompleteState(REASONS.WORKTREE_STATE_INCOMPLETE);
 
-  const diff = runGit(cwd, ["diff", "--binary", "HEAD"], { timeoutMs, maxBufferBytes });
+  const diff = runGit(cwd, ["diff", "--binary", "HEAD", ...PROJECT_FILES], { timeoutMs, maxBufferBytes });
   if (!diff.ok) {
     return diff.reason
       ? incompleteState(diff.reason)

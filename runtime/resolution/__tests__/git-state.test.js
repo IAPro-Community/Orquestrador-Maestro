@@ -62,6 +62,28 @@ test("captureGitState changes the worktree hash for tracked, untracked, and untr
   assert.equal(captureGitState(root).worktreeHash, clean);
 });
 
+test("captureGitState ignores Maestro's own records, tracked or not, and nothing else", () => {
+  const root = makeGitRepo();
+  fs.mkdirSync(path.join(root, ".orquestrador"));
+  fs.mkdirSync(path.join(root, "sub"));
+  fs.writeFileSync(path.join(root, ".orquestrador", "tracked.json"), "1");
+  fs.writeFileSync(path.join(root, "sub", "a.txt"), "1");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "records"]);
+  const clean = captureGitState(root);
+  fs.writeFileSync(path.join(root, ".orquestrador", "tracked.json"), "2");
+  fs.writeFileSync(path.join(root, ".orquestrador", "run.json"), "x".repeat(200 * 1024));
+  assert.deepEqual(captureGitState(root), clean);
+  assert.equal(clean.clean, true);
+  // A name that only looks like it, and a change seen from a subfolder, still count.
+  fs.writeFileSync(path.join(root, ".orquestrador-notes"), "1");
+  assert.notEqual(captureGitState(root).worktreeHash, clean.worktreeHash);
+  fs.rmSync(path.join(root, ".orquestrador-notes"));
+  const sub = captureGitState(path.join(root, "sub")).worktreeHash;
+  fs.writeFileSync(path.join(root, "tracked.txt"), "two\n");
+  assert.notEqual(captureGitState(path.join(root, "sub")).worktreeHash, sub);
+});
+
 test("captureGitState fails closed for non-git directories", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-not-git-"));
   const state = captureGitState(root);

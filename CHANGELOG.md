@@ -60,6 +60,10 @@
   - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark; o mesmo vale para credenciais nos diagnósticos;
   - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.
 - Mais correções de revisão:
+  - o ponto de retomada de uma tarefa que trocou de provider não é mais recusado (`CHECKPOINT_STALE_WORKTREE`) por causa dos registros do próprio Maestro, em projetos que não ignoram `.orquestrador/`;
+  - o histórico de auditoria continua legível quando vários processos gravam ao mesmo tempo, e uma trava abandonada não o apaga;
+  - formas abreviadas das opções do Git que executam outro programa voltam a ser bloqueadas; `NotebookEdit` com dois caminhos tem os dois verificados;
+  - pasta de configuração sem permissão de leitura gera um aviso em vez de interromper o roteamento;
   - desfazer reverte só a alteração mostrada na confirmação, mesmo com outra janela aberta no projeto;
   - o modo automático executa os modelos e as contas confirmados na tela; se o perfil mudar no meio, nada roda (`PROFILE_CHANGED`), e a conta escolhida vale também no perfil integrado;
   - o diff da tela mostra linhas que começam com `++ ` ou `-- `;

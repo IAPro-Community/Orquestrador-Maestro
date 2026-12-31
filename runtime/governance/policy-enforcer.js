@@ -51,6 +51,9 @@ function isDeniedCommand(command) {
   return null;
 }
 
+// Git also accepts shortened long options ("--op") and grouped short ones ("-lO<program>").
+const RUNS_PROGRAM = /^(?:-O|--op|--ext|--textc)/;
+const GREP_RUNS_PROGRAM = /^-(?!-).*O/;
 const GIT_READ = new Set(["log", "show", "shortlog", "blame", "rev-list", "diff", "grep"]);
 
 // Same policy for a program started directly with separate arguments. `git log --grep="manual git commit"` only
@@ -60,7 +63,7 @@ function isDeniedArgv(command, args = []) {
   const text = [command, ...args].join(" ");
   const denial = isDeniedCommand(text);
   const read = /^git(?:\.exe)?$/i.test(command) && GIT_READ.has(args[0]) &&
-    !args.some((arg) => /^(?:-O|--open|--ext|--textconv)/.test(arg));
+    !args.some((arg) => RUNS_PROGRAM.test(arg) || (args[0] === "grep" && GREP_RUNS_PROGRAM.test(arg)));
   if (!denial || !read) return denial;
   const secret = DENY_RULES.find((rule) => rule.id === "deny:secret-in-command");
   return secret.pattern.test(text) ? Object.freeze({ denied: true, rule: secret.id, description: secret.description }) : null;
