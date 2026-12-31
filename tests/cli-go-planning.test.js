@@ -231,5 +231,5 @@ test("CLI go finalizes canonical mission on unexpected planning or execution err
   assert.match(cliContent, /failureStage: "planning"/u);
   assert.match(cliContent, /failureStage: "approval"/u);
   assert.match(cliContent, /failureStage: "execution"/u);
-  assert.match(cliContent, /finally \{\s*process\.off\("SIGINT", onInterrupt\);\s*process\.off\("SIGTERM", onInterrupt\);\s*lifecycleMonitor\.detach\(\);\s*\}/u);
+  assert.match(cliContent, /finally \{\s*process\.off\("SIGINT", onInterrupt\);\s*process\.off\("SIGTERM", onInterrupt\);\s*process\.off\("SIGHUP", onInterrupt\);\s*lifecycleMonitor\.detach\(\);\s*\}/u);
 });

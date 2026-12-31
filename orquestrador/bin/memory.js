@@ -143,10 +143,12 @@ class Memory {
   redactContent(content) {
     if (typeof content !== "string") return content;
     // Whole values first: schemes, quotes and key blocks included.
-    const text = redactBasic(redactAuthorization(redactQuotedSecrets(redactPrivateKeys(content, "[PRIVATE_KEY_REDACTED]"), "[REDACTED]"), "[REDACTED]"), "[REDACTED]")
+    // A GitHub token keeps its own label, also after "token:".
+    const labelled = content.replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[GITHUB_TOKEN_REDACTED]");
+    const text = redactBasic(redactAuthorization(redactQuotedSecrets(redactPrivateKeys(labelled, "[PRIVATE_KEY_REDACTED]"), "[REDACTED]"), "[REDACTED]"), "[REDACTED]")
       .replace(/(?:mysql|postgres|postgresql|mongodb):\/\/[^\s`"']+/gi, "[CONNECTION_STRING_REDACTED]")
       .replace(/\b(bearer)\s+(?=[A-Za-z._~+/-]*[0-9=])[A-Za-z0-9._~+/=-]{8,}/giu, "$1 [REDACTED]")
-      .replace(/(api[_-]?key|token|secret|passwd|password|bearer)\\{0,7}["']?\s*[:=]\s*(?!\[REDACTED\])[^\s`"']+/giu, "$1=[REDACTED]")
+      .replace(/(api[_-]?key|token|secret|passwd|password|bearer)\\{0,7}["']?\s*[:=]\s*(?!\[(?:GITHUB_TOKEN_)?REDACTED\])[^\s`"']+/giu, "$1=[REDACTED]")
       // Command flags take the value after a space: --token VALUE.
       .replace(/(-(?:[a-z0-9]{1,20}[-_]){0,4}(?:api[_-]?key|token|secret|passwd|password)\s+)(?![-\["'\\])[^\s`"'\\]+/giu, "$1[REDACTED]")
       .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]");
@@ -155,7 +157,6 @@ class Memory {
       .replace(/\b\d{3}[-]?\d{2}[-]?\d{4}\b/g, "[SSN_REDACTED]");
     return redactJwt(withoutContacts, "[JWT_REDACTED]")
       .replace(/(?:sk-|pk-|rk-|sk-ant-|sk-proj-)[A-Za-z0-9_-]{20,}/g, "[API_KEY_REDACTED]")
-      .replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[GITHUB_TOKEN_REDACTED]")
       .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, "[GITLAB_TOKEN_REDACTED]")
       .replace(/\bAIza[A-Za-z0-9_-]{35}\b/g, "[GOOGLE_KEY_REDACTED]")
       .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[AWS_KEY_REDACTED]")

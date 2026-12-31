@@ -188,7 +188,9 @@ const install = (home, ...args) => {
   const [command, prefix] = windows
     ? ["powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "scripts/install.ps1"), "-HomePath", home]]
     : ["bash", [path.join(root, "scripts/install.sh"), "--home-path", home]];
-  const result = spawnSync(command, [...prefix, ...args], { cwd: root, encoding: "utf8", timeout: 240000, env: { ...process.env, HOME: home, USERPROFILE: home } });
+  const result = spawnSync(command, [...prefix, ...args], { cwd: root, encoding: "utf8", timeout: 240000,
+    // CI runs as administrator on Windows; the target is always a temporary home.
+    env: { ...process.env, HOME: home, USERPROFILE: home, ORQUESTRADOR_ALLOW_ROOT_INSTALL: "1" } });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return result.stdout;
 };
