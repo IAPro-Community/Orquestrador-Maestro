@@ -40,7 +40,16 @@ function evaluatePromotionGate(dataset, { candidatePolicyFingerprint, policy = D
     throw new TypeError("maxQualityRegressions must be a non-negative integer");
   }
 
-  const candidate = dataset.samples.filter((sample) =>
+  const seenPairIds = new Set();
+  const duplicatePairIds = [];
+  const uniqueSamples = dataset.samples.filter((sample) => {
+    const pairId = typeof sample?.pairId === "string" ? sample.pairId.trim() : "";
+    if (!pairId) return true;
+    if (seenPairIds.has(pairId)) { duplicatePairIds.push(pairId); return false; }
+    seenPairIds.add(pairId);
+    return true;
+  });
+  const candidate = uniqueSamples.filter((sample) =>
     sample.evidenceLevel === EVIDENCE_LEVELS.HARD_VALIDATED
     && sample.policyFingerprint === candidatePolicyFingerprint);
   const bound = candidate.filter((sample) => sample.policyBound === true);
@@ -70,6 +79,7 @@ function evaluatePromotionGate(dataset, { candidatePolicyFingerprint, policy = D
   const durationSavings = durationComparable.map((sample) => sample.baseline.durationMs - sample.treatment.durationMs);
 
   const blockers = [];
+  if (duplicatePairIds.length > 0) blockers.push(`duplicate-pair-ids:${[...new Set(duplicatePairIds)].length}`);
   if (merged.requirePolicyBinding && bound.length < merged.minHardValidatedPairs) {
     blockers.push(`policy-bound-hard-pairs-below-minimum:${bound.length}/${merged.minHardValidatedPairs}`);
   } else if (candidate.length < merged.minHardValidatedPairs) {

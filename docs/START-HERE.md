@@ -2,7 +2,9 @@
 
 Se você nunca usou o Orquestrador Maestro, siga esta página na ordem. Ela diz **o que fazer**, **onde está a informação** e **o que esperar** em cada passo.
 
-Tempo estimado: 10 minutos para os passos 1–3. Os passos 4–5 são o uso diário.
+Reserve cerca de dez minutos para os passos 1 a 3. Os dois últimos descrevem o uso diário.
+
+**Para pedir mudanças pelo terminal e aprovar antes de aplicar**, siga os passos 1 e 2 e depois abra [Começar com o Maestro CLI](maestro-cli/1-comecar.md). O `maestro-cli` é experimental e foi validado no Linux. Você pode experimentar a [seleção de modelos por conversa](maestro-cli/6-orquestrar.md) ou [usar seu cliente em uma cópia revisável](maestro-cli/7-chat.md).
 
 ## Passo 1 — Entenda a ideia (2 min)
 

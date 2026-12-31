@@ -150,3 +150,13 @@ test("quality improvement cannot hide a different scenario regression", () => {
   assert.equal(result.promotionReady, false);
   assert.ok(result.blockers.includes("quality-regressions:1/0"));
 });
+
+
+test("duplicate pair ids cannot inflate promotion evidence", () => {
+  const samples = Array.from({ length: 19 }, (_, index) => sample(index));
+  samples.push(sample(0));
+  const result = evaluatePromotionGate({ samples }, { candidatePolicyFingerprint: POLICY_IDENTITIES.PROGRESSIVE_PLANNING_V3.fingerprint });
+  assert.equal(result.promotionReady, false);
+  assert.equal(result.evidence.validHardPairs, 19);
+  assert.ok(result.blockers.includes("duplicate-pair-ids:1"));
+});

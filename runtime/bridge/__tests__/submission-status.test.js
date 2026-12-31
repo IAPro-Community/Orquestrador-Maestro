@@ -246,6 +246,102 @@ test("Bridge projects measured run usage only with real evidence and omits it ot
   assert.deepEqual(polled.usage, measured.usage);
 });
 
+test("multi-task submissions aggregate measured usage only when every bound Run is measured", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-bridge-multi-usage-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const rows = [
+    { id: "submission-multi-sum-001", projectId: "project-multi-usage", status: "COMPLETED",
+      runId: "run-sum-a", taskRuns: { a: "run-sum-a", b: "run-sum-b" }, taskCount: 2,
+      providers: ["opencode", "opencode"] },
+    { id: "submission-multi-missing-002", projectId: "project-multi-usage", status: "COMPLETED",
+      runId: "run-missing-a", taskRuns: { a: "run-missing-a", b: "run-missing-b" }, taskCount: 2,
+      providers: ["opencode", "opencode"] },
+    { id: "submission-multi-fields-003", projectId: "project-multi-usage", status: "COMPLETED",
+      runId: "run-field-a", taskRuns: { a: "run-field-a", b: "run-field-b" }, taskCount: 2,
+      providers: ["opencode", "opencode"] }
+  ];
+  const telemetry = (input, output, cached, reasoning, duration) => ({
+    metadata: { cognitiveTelemetry: {
+      tokenSource: "provider-reported", tokenInput: input, tokenOutput: output,
+      cachedInputTokens: cached, reasoningTokens: reasoning, durationMs: duration
+    } }
+  });
+  const runs = [
+    { id: "run-sum-a", status: "completed", ...telemetry(500, 120, 200, 42, 2500) },
+    { id: "run-sum-b", status: "failed", ...telemetry(300, 80, 100, 8, 1500) },
+    { id: "run-missing-a", status: "completed", ...telemetry(100, 20, null, null, 300) },
+    { id: "run-missing-b", metadata: {} },
+    { id: "run-field-a", status: "blocked", ...telemetry(100, 10, null, null, 100) },
+    { id: "run-field-b", status: "running", ...telemetry(50, 20, null, null, 200) }
+  ];
+  let listRunsCalls = 0;
+  let listRunsFilters = null;
+  const store = {
+    listProjects: async () => [{ id: "project-multi-usage", path: root }],
+    listRunSubmissions: async () => rows,
+    getRunSubmission: async (id) => rows.find((row) => row.id === id),
+    listRuns: async (filters) => { listRunsCalls++; listRunsFilters = filters; return runs; },
+    getRun: async (id) => runs.find((run) => run.id === id) || null
+  };
+  const bridge = createBridge({ projectRoot: root, services: { runStore: store } });
+  await bridge.handle(request("initialize"));
+  const detail = async (submissionId) =>
+    (await bridge.handle(request("runs.submissions.get", { submissionId }))).result;
+
+  assert.deepEqual((await detail("submission-multi-sum-001")).usage, {
+    schemaVersion: 1,
+    evidence: "RUN_STORE_OBSERVED",
+    tokensInput: 800,
+    tokensOutput: 200,
+    tokensCached: 300,
+    tokensReasoning: 50,
+    durationMs: 4000
+  });
+  assert.deepEqual((await detail("submission-multi-sum-001")).tasks, [
+    { taskId: "a", runId: "run-sum-a", preserved: false, status: "completed" },
+    { taskId: "b", runId: "run-sum-b", preserved: false, status: "failed" }
+  ]);
+  assert.equal("usage" in (await detail("submission-multi-missing-002")), false,
+    "a missing measured Run must not turn the other Run into a partial total");
+  assert.deepEqual((await detail("submission-multi-missing-002")).tasks, [
+    { taskId: "a", runId: "run-missing-a", preserved: false, status: "completed" },
+    { taskId: "b", runId: "run-missing-b", preserved: false, status: "unknown" }
+  ]);
+  const preservedRow = {
+    id: "submission-preserved-004", projectId: "project-multi-usage", status: "COMPLETED",
+    runId: "run-sum-a", taskRuns: { b: "run-sum-b" }, taskCount: 2,
+    providers: ["opencode", "opencode"],
+    correction: { preserved: { a: { runId: "run-sum-a", submissionId: "submission-multi-sum-001" } } }
+  };
+  rows.push(preservedRow);
+  assert.deepEqual((await detail("submission-preserved-004")).tasks, [
+    { taskId: "a", runId: "run-sum-a", preserved: true, status: "completed" },
+    { taskId: "b", runId: "run-sum-b", preserved: false, status: "failed" }
+  ]);
+  const missingRow = {
+    id: "submission-missing-005", projectId: "project-multi-usage", status: "PENDING_WORKER",
+    runId: null, taskRuns: { a: "run-not-present" }, taskCount: 1, providers: ["opencode"]
+  };
+  rows.push(missingRow);
+  assert.deepEqual((await detail("submission-missing-005")).tasks, [
+    { taskId: "a", runId: "run-not-present", preserved: false, status: "missing" }
+  ]);
+  assert.deepEqual((await detail("submission-multi-fields-003")).usage, {
+    schemaVersion: 1,
+    evidence: "RUN_STORE_OBSERVED",
+    tokensInput: 150,
+    tokensOutput: 30,
+    tokensCached: null,
+    tokensReasoning: null,
+    durationMs: 300
+  });
+  const listed = await bridge.handle(request("runs.submissions.list", { limit: 10 }));
+  assert.equal(listRunsCalls, 1, "one listRuns read serves the whole list projection");
+  assert.deepEqual(listRunsFilters, { projectId: "project-multi-usage" });
+  assert.equal(listed.result.submissions.find((item) =>
+    item.submissionId === "submission-multi-sum-001").usage.tokensInput, 800);
+});
+
 test("usage projection is fail-closed without getRun and poll cursors change when usage appears", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-bridge-usage-cursor-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -376,4 +472,42 @@ test("two Bridge clients sharing one real RunStore see durable scoped cancellati
     submissionId: second.id
   }))).result.status, "CANCEL_REQUESTED");
   assert.equal((await left.getRunSubmission(second.id)).status, "CANCEL_REQUESTED");
+});
+
+test("Bridge fails closed on malformed project or submission collections", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-bridge-malformed-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const malformedProjects = createBridge({
+    projectRoot: root,
+    services: { runStore: {
+      listProjects: async () => null,
+      listRunSubmissions: async () => [],
+      getRunSubmission: async () => null
+    } }
+  });
+  assert.equal((await malformedProjects.handle(request("runs.submissions.list"))).error.code, -32602);
+
+  const malformedRows = createBridge({
+    projectRoot: root,
+    services: { runStore: {
+      listProjects: async () => [{ id: "project-bound-001", path: root }],
+      listRunSubmissions: async () => ({ bad: true }),
+      getRunSubmission: async () => null
+    } }
+  });
+  assert.equal((await malformedRows.handle(request("runs.submissions.list"))).error.code, -32602);
+  assert.equal((await malformedRows.handle(request("runs.submissions.poll"))).error.code, -32602);
+
+  const mixedRows = createBridge({
+    projectRoot: root,
+    services: { runStore: {
+      listProjects: async () => [{ id: "project-bound-001", path: root }],
+      listRunSubmissions: async () => [null, { id: "s1", projectId: "project-bound-001", status: "COMPLETED", taskCount: 1, providers: [] }],
+      getRunSubmission: async () => "not-an-object"
+    } }
+  });
+  const listed = await mixedRows.handle(request("runs.submissions.list"));
+  assert.equal(listed.result.total, 1);
+  assert.equal(listed.result.submissions[0].submissionId, "s1");
+  assert.equal((await mixedRows.handle(request("runs.submissions.get", { submissionId: "s1" }))).result, null);
 });

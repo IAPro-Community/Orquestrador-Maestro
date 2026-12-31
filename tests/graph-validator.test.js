@@ -87,3 +87,13 @@ test("GraphValidator catches DAG cycles and converts them to DAG_VALIDATION_FAIL
   assert.equal(res.valid, false);
   assert.ok(res.blockers.some((b) => b.code === "DAG_VALIDATION_FAILED"));
 });
+
+test("GraphValidator rejects malformed task containers instead of crashing", () => {
+  const res = GraphValidator.validate({ tasks: "not-an-array", blockers: null, warnings: "bad" });
+  assert.equal(res.valid, false);
+  assert.ok(res.blockers.some((blocker) => blocker.code === "INVALID_TASK_GRAPH"));
+  assert.ok(res.blockers.some((blocker) => blocker.code === "EMPTY_TASK_GRAPH"));
+  const malformedTask = GraphValidator.validate({ tasks: [null, { id: "t1", title: "Valid", objective: "Valid", dependsOn: null }] });
+  assert.equal(malformedTask.valid, false);
+  assert.ok(malformedTask.blockers.length > 0);
+});

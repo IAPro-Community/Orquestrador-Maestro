@@ -381,3 +381,180 @@ test("OpenCode automatic install refuses V1 and unverified versions without modi
   assert.equal(result.results[0].reason, "opencode-v2-version-unverified");
   assert.equal(fs.readFileSync(file, "utf8"), original);
 });
+
+
+test("harness capabilities CLI is read-only and leaks no paths or secrets", (t) => {
+  const home = makeHome(t);
+  // Plant a host secret in the settings file; the report must never echo it.
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({
+    apiKey: "sk-super-secret-value",
+    hooks: {}
+  }), "utf8");
+
+  // Empty PATH keeps the probe deterministic and fast: no real host binary
+  // from the developer machine can leak into the report.
+  const cli = (args) => spawnSync(process.execPath, [cliPath, "harness", ...args], {
+    cwd: repoRoot, encoding: "utf8", env: { ...process.env, PATH: path.join(home, "empty-bin") }
+  });
+
+  const single = cli(["capabilities", "claude", "--home-path", home, "--json"]);
+  assert.equal(single.status, 0, single.stderr);
+  const report = JSON.parse(single.stdout);
+  assert.equal(report.harnessId, "claude");
+  assert.equal(report.claimPolicy, "descriptive-only");
+  assert.equal(report.promotionAllowed, false);
+  assert.equal(report.capabilities.length, 11);
+  assert.equal(report.capabilities.find((c) => c.id === "goalLifecycle").status, "unverified");
+  assert.equal(report.capabilities.find((c) => c.id === "blockTool").status, "unverified");
+  assert.equal(report.capabilities.some((c) => c.status === "supported"), false);
+  assert.equal(single.stdout.includes(home), false, "home path leaked");
+  assert.equal(single.stdout.includes("sk-super-secret-value"), false, "secret leaked");
+
+  const all = cli(["capabilities", "--home-path", home, "--json"]);
+  assert.equal(all.status, 0, all.stderr);
+  const catalog = JSON.parse(all.stdout);
+  assert.equal(catalog.promotionAllowed, false);
+  assert.equal(catalog.summary.promoted, 0);
+  assert.ok(catalog.reports.claude && catalog.reports.codex && catalog.reports.opencode);
+  assert.equal(all.stdout.includes(home), false, "home path leaked in catalog");
+
+  const human = cli(["capabilities", "--home-path", home]);
+  assert.equal(human.status, 0, human.stderr);
+  assert.match(human.stdout, /promotionAllowed=false/);
+  assert.equal(human.stdout.includes(home), false, "home path leaked in human output");
+
+  // Capabilities is read-only: host settings stay byte-identical.
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")), {
+    apiKey: "sk-super-secret-value",
+    hooks: {}
+  });
+});
+
+test("installed host without a configured hook is not supported for blockTool", (t) => {
+  const home = makeHome(t);
+  const { capabilityReport } = require("../runtime/integrations/harness/registry");
+  const report = capabilityReport("claude", { home, probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  const byId = Object.fromEntries(report.capabilities.map((c) => [c.id, c]));
+  assert.equal(report.compatibilityLevel, "portable");
+  assert.equal(byId.blockTool.status, "unverified");
+  assert.equal(byId.blockTool.reason, "PRETOOLUSE_CONTRACT_NOT_HOST_HOMOLOGATED");
+  assert.equal(byId.hooks.status, "unverified");
+  assert.equal(byId.observeEvents.status, "unverified");
+  assert.equal(byId.injectContext.status, "unverified");
+  assert.equal(byId.goalLifecycle.status, "unverified");
+  for (const cap of report.capabilities) {
+    if (cap.status !== "supported") assert.equal(cap.failClosed, true);
+  }
+});
+
+test("a configured hook never becomes Goal lifecycle support", (t) => {
+  const home = makeHome(t);
+  installHarnessAdapter("gemini", { home, packageRoot: repoRoot });
+  const { capabilityReport } = require("../runtime/integrations/harness/registry");
+  const report = capabilityReport("gemini", { home, probeCommand: () => ({ installed: true, version: "0.62.0" }) });
+  const byId = Object.fromEntries(report.capabilities.map((c) => [c.id, c]));
+  assert.equal(report.compatibilityLevel, "governed");
+  assert.equal(byId.hooks.status, "supported");
+  assert.equal(byId.observeEvents.status, "supported");
+  assert.equal(byId.injectContext.status, "advisory");
+  assert.equal(byId.blockTool.status, "unsupported");
+  assert.equal(byId.goalLifecycle.status, "unverified");
+  assert.equal(byId.goalLifecycle.failClosed, true);
+  assert.match(byId.goalLifecycle.reason, /NOT_CERTIFIED/);
+  assert.equal(report.promotionAllowed, false);
+  assert.ok(report.unavailabilityReasons.includes("NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"));
+});
+
+test("OpenCode plugin report depends on verified adapter health, not installation", () => {
+  const { buildCapabilityReport } = require("../runtime/integrations/harness/capabilities");
+  const base = {
+    displayName: "OpenCode",
+    installed: true,
+    version: "opencode v2.4.1",
+    surfaces: ["cli", "tui", "desktop", "headless"],
+    compatibilityLevel: "portable",
+    maxSupportedLevel: "governed",
+    adapterMode: "opencode-v2-plugin",
+    unavailabilityReasons: ["NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"]
+  };
+  const spec = {
+    displayName: "OpenCode",
+    adapterMode: "opencode-v2-plugin",
+    nativeGoalSurface: "tui/desktop (v2.2.1+)",
+    capabilities: { hooks: true, plugin: true }
+  };
+
+  // V1 / unverified version: adapter reported unhealthy, plugin stays unverified.
+  const v1 = buildCapabilityReport({
+    harnessId: "opencode",
+    spec,
+    inspected: {
+      ...base,
+      version: "1.18.29",
+      adapterState: { supported: true, installed: true, registered: true, healthy: false, detail: "opencode-v2-version-unverified" }
+    },
+    surfaces: base.surfaces,
+    surface: "tui"
+  });
+  assert.equal(v1.capabilities.find((c) => c.id === "plugin").status, "unverified");
+  assert.equal(v1.capabilities.find((c) => c.id === "observeEvents").status, "unverified");
+  assert.equal(v1.compatibilityLevel, "portable");
+  assert.equal(v1.promotionAllowed, false);
+
+  // Verified V2 health: plugin/observe supported, context advisory only.
+  const v2 = buildCapabilityReport({
+    harnessId: "opencode",
+    spec,
+    inspected: {
+      ...base,
+      compatibilityLevel: "governed",
+      adapterState: { supported: true, installed: true, registered: true, healthy: true, detail: "opencode-v2-plugin-ready" }
+    },
+    surfaces: base.surfaces,
+    surface: "tui"
+  });
+  assert.equal(v2.capabilities.find((c) => c.id === "plugin").status, "supported");
+  assert.equal(v2.capabilities.find((c) => c.id === "observeEvents").status, "supported");
+  assert.equal(v2.capabilities.find((c) => c.id === "injectContext").status, "advisory");
+  assert.equal(v2.capabilities.find((c) => c.id === "blockTool").status, "unsupported");
+  assert.equal(v2.capabilities.find((c) => c.id === "goalLifecycle").status, "unverified");
+  assert.equal(v2.promotionAllowed, false);
+});
+
+test("a healthy Codex desktop plugin is not evidence of hooks or context delivery", () => {
+  const { buildCapabilityReport } = require("../runtime/integrations/harness/capabilities");
+  const spec = {
+    displayName: "Codex",
+    adapterMode: "desktop-plugin-and-headless",
+    nativeGoalSurface: "cli/tui (experimental interactive /goal)",
+    capabilities: { hooks: true, plugin: true }
+  };
+  // desktopPluginStatus only proves manifest/marketplace/version match, so a
+  // healthy plugin keeps event observation and context injection unverified.
+  const report = buildCapabilityReport({
+    harnessId: "codex",
+    spec,
+    inspected: {
+      displayName: "Codex",
+      installed: true,
+      version: "0.172.0",
+      surfaces: ["cli", "tui", "desktop", "headless"],
+      compatibilityLevel: "governed",
+      maxSupportedLevel: "governed",
+      adapterMode: "desktop-plugin-and-headless",
+      adapterState: { supported: true, installed: true, registered: true, healthy: true, detail: "desktop-plugin-ready" },
+      unavailabilityReasons: ["NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"]
+    },
+    surfaces: ["cli", "tui", "desktop", "headless"]
+  });
+  const byId = Object.fromEntries(report.capabilities.map((c) => [c.id, c]));
+  assert.equal(byId.plugin.status, "supported");
+  assert.equal(byId.observeEvents.status, "unverified");
+  assert.equal(byId.injectContext.status, "unverified");
+  assert.equal(byId.observeEvents.reason, "HOOK_EVENT_DELIVERY_NOT_VERIFIED");
+  assert.equal(byId.hooks.status, "unverified");
+  assert.equal(byId.goalLifecycle.status, "unverified");
+  assert.equal(byId.blockTool.status, "unsupported");
+  assert.equal(report.promotionAllowed, false);
+});

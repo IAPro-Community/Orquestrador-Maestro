@@ -387,6 +387,20 @@ test("unpriced tokens never become a number, and prior spend is added once", asy
   assert.equal(incomplete.reason, "USAGE_INCOMPLETE");
 });
 
+test("a dispatch with no usage record cannot turn partial spend into a complete total", async () => {
+  const { collectSubmissionCost } = require("../goal-loop-driver");
+  const known = { metadata: { usage: { costUSD: 1, costSource: "provider-reported" } } };
+  const submission = { taskRuns: { first: "run-first", second: "run-second" } };
+  for (const records of [[], [{ metadata: { reason: "interrupted" } }], [{ metadata: { usage: null } }]]) {
+    const store = { listExecutions: async ({ runId }) => runId === "run-first" ? [known] : records };
+    const cost = await collectSubmissionCost({ store, submission });
+    assert.equal(cost.currentUSD, null);
+    assert.equal(cost.totalCostUSD, null);
+    assert.equal(cost.reason, "USAGE_UNRECORDED");
+    assert.equal(cost.invocations, 2);
+  }
+});
+
 test("a per-iteration cost can never exceed the recorded cumulative total", () => {
   const record = {
     id: "goal-cost-coherence", schemaVersion: 1, submissionId: "sub-cost-01",
@@ -403,4 +417,32 @@ test("a per-iteration cost can never exceed the recorded cumulative total", () =
   assert.equal(validateGoalLoopDecision({
     ...record, usage: { ...record.usage, iterationCostUSD: 0.5 }
   }).usage.iterationCostUSD, 0.5);
+  const corrective = { ...record, decision: "CORRECTIVE_REVIEW",
+    usage: { ...record.usage, iterationCostUSD: 0.5 },
+    failedTaskIds: ["task-failed"], affectedTaskIds: ["task-failed"], preservedTaskIds: [] };
+  assert.deepEqual([...validateGoalLoopDecision(corrective).affectedTaskIds], ["task-failed"]);
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: [] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, preservedTaskIds: ["task-failed"] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: ["task-failed", "task-failed"] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: ["task-failed", ...Array.from({ length: 32 }, (_, i) => `task-${i}`)] }), { code: "RUN_STORE_CORRUPTED" });
+});
+
+
+test("cumulative Goal cost keeps mixed provenance and preserves prior basis on no-op corrections", async () => {
+  const { collectSubmissionCost } = require("../goal-loop-driver");
+  const store = {
+    async listExecutions({ runId }) {
+      if (runId === "run-new") return [{ metadata: { usage: { costUSD: 1, costSource: "provider-reported" } } }];
+      return [];
+    }
+  };
+  const submission = { taskRuns: { task: "run-new" } };
+  const history = [{ iteration: 1, usage: { totalCostUSD: 2, costBasis: "pricing-table" } }];
+  const mixed = await collectSubmissionCost({ store, submission, history });
+  assert.equal(mixed.totalCostUSD, 3);
+  assert.equal(mixed.basis, "mixed");
+
+  const noInvocations = await collectSubmissionCost({ store, submission: { taskRuns: {} }, history });
+  assert.equal(noInvocations.totalCostUSD, 2);
+  assert.equal(noInvocations.basis, "pricing-table");
 });

@@ -1,0 +1,4 @@
+{ "version": 2, "id": "haiku-luna",
+  "planner":  { "provider": "claude", "model": "claude-haiku-5-5" },
+  "executor": { "provider": "codex", "model": "gpt-6-luna" },
+  "limits": { "planMaxTurns": 6, "implementMaxTurns": 12, "timeoutMs": 300000 } }

@@ -179,13 +179,13 @@ O pacote npm instala a CLI. Os arquivos do usuário só são alterados quando in
 Windows PowerShell:
 
 ~~~powershell
-irm https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/v1/scripts/bootstrap-install.ps1 | iex
+irm https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/main/scripts/bootstrap-install.ps1 | iex
 ~~~
 
 Linux ou macOS:
 
 ~~~bash
-curl -fsSL https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/v1/scripts/bootstrap-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/main/scripts/bootstrap-install.sh | bash
 ~~~
 
 Para uma instalação normal, não use sudo nem abra o PowerShell como Administrador. Os bootstraps configuram a instalação no perfil do usuário, ajustam o PATH, instalam a CLI e executam a verificação.

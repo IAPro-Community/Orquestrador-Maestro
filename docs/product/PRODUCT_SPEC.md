@@ -28,6 +28,9 @@ entender → recuperar contexto → selecionar capacidades → planejar
 → executar → verificar → validar o outcome → registrar evidência → continuar depois
 ```
 
+**Frases que valem para qualquer divulgação.** “Você escolhe a IA. O Maestro organiza o trabalho.” e, para o
+`maestro-cli`: “Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova.” Sem promessa de economia de tokens, velocidade ou autonomia sem benchmark válido.
+
 **Princípios.** Local-first; privacidade por construção (sanitização e
 efemeridade); evidência antes de claim; menor contexto suficiente; zero
 dependência obrigatória nova; compatibilidade Node 20+ / Windows / Linux / macOS.
@@ -41,8 +44,7 @@ ORQUESTRADOR MAESTRO
 ├── Maestro Runtime — missions, tasks, task graph, planning, providers,
 │   Resolution Engine, runs, workspaces, worktrees, verification,
 │   artifacts, telemetry, evidence
-└── Maestro Cockpit — projects, missions, task graph, agents, terminals,
-    skills, attention, notifications, inspection
+└── Superfícies — CLI `orquestrador-maestro` e, experimental, `maestro-cli`
 ```
 
 - **Protocol** é o contrato (instalação, regras, memória, skills). Funciona sem
@@ -90,26 +92,34 @@ runs e evidência. Dependem do provider: execução, sessão, permissões e stre
 ## 5. Capabilities comprovadas
 
 Ver `CAPABILITY_MATRIX.json` (`status: stable`, `publicClaimAllowed: true`):
-protocolo, contexto progressivo, DEV, memória episódica, roteamento de 75 skills públicas (52 canônicas),
+protocolo, contexto progressivo, DEV, memória episódica, roteamento de 82 skills públicas,
 governança, 4 providers, runs/artefatos, verificação, worktrees, observação
 Git, observabilidade de uso, telemetria opt-in, benchmark com evidence gate,
 Maestro Resolution Engine, Validated Outcome, Proof Bundle, provider handoff
 e Bridge v1 por stdio.
 
-### Em avaliação (experimental, sem claim público)
+### Em avaliação (experimental)
 
+- **`maestro-cli` (em teste na 1.5.0-rc.0, validado no Linux):** Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova. Usa o OMP como tela opcional, com planejador,
+  implementador e revisor configuráveis. Para tarefas pequenas com `@arquivo` pula o planejador; nas demais custa
+  mais que o harness sozinho ([medições](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/architecture/OMP_BENCHMARK.md)). No Windows e no macOS, os testes automatizados passam, mas o uso real não foi homologado.
+  Guia: [`docs/maestro-cli/`](../maestro-cli/README.md).
 - **Admissão durável de Runs:** `runs.submit` persiste manifesto imutável,
   recibo autoverificável e ACK `PENDING_WORKER`; um worker Maestro-owned executa
-  o DAG em ordem topológica, com fencing e um Run por tarefa.
+  o DAG com fencing e um Run por tarefa, em ordem topológica e com lanes
+  paralelas para tarefas independentes em worktrees distintos.
+  `run report` projeta o DAG por tarefa e o Bridge agrega `usage` apenas quando todos os Runs vinculados têm telemetria medida.
 - **Goal Loop:** avalia `COMPLETED`, `FAILED`, `BLOCKED` e `TIMED_OUT`. `PASS`
   exige Resolution validada e evidência vinculada; correções permanecem
   bloqueadas sem custo real medido e nunca são re-despachadas automaticamente.
 - **Observação de submissões:** `runs.submissions.list/get/poll/cancel` com
-  escopo de projeto, redaction e `usage` medido opcional.
+  escopo de projeto, redaction, `usage` medido opcional e projeção opcional
+  `tasks` (status por tarefa, Run preservado e status `missing`/`unknown`).
 
-O caminho tem testes automatizados e E2E com provider shim; a suíte completa
-passou na CI pública para Linux, Windows e macOS. A lista vigente de limites
-está em [Execução durável de Runs](../architecture/DURABLE_RUN_ADMISSION.md).
+O caminho tem testes automatizados e E2E com provider shim; o baseline histórico
+1.2.x registrou a suíte completa na CI pública para Linux, Windows e macOS, mas
+para o candidato local 1.5.0 Windows e macOS permanecem `NOT_TESTED`. A lista
+vigente de limites está em [Execução durável de Runs](../architecture/DURABLE_RUN_ADMISSION.md).
 
 ## 6. Limitações explícitas
 

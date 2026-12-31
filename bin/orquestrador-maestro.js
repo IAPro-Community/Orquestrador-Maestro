@@ -110,7 +110,7 @@ Uso:
   orquestrador-maestro context inspect --intent TEXT [--project-path PATH]
   orquestrador-maestro workflow-lock <generate|validate> [opcoes]
   orquestrador-maestro workflow-state <init|get|validate|approve|advance> [opcoes]
-  orquestrador-maestro route explain [--json] [--complexity LEVEL] "objetivo"
+  orquestrador-maestro route explain [--json] [--complexity LEVEL] [--benchmark-evidence PATH] "objetivo"
   orquestrador-maestro governance <status|set> [opcoes]
   orquestrador-maestro interaction <list|get|set|reset> [opcoes]
   orquestrador-maestro status [--json] [--task-id ID] [--lockfile PATH] [--project-path PATH]
@@ -126,9 +126,12 @@ Uso:
   orquestrador-maestro memory status
   orquestrador-maestro memory cleanup [--project PATH]
   orquestrador-maestro benchmark list
-  orquestrador-maestro benchmark run [scenario] [--scenario ID] [--condition CONDITION] [opcoes]
+  orquestrador-maestro benchmark run --scenario ID [--condition CONDITION] [opcoes]
   orquestrador-maestro benchmark validate <scenario>
-  orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|suite> [opcoes]
+  orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|compare-arms|history|suite> [opcoes]
+  orquestrador-maestro session [--project-path PATH] [--profile-file JSON]
+  orquestrador-maestro orchestrate [--discover [--json] | --review | --configure] [--conversation NOME] [--project-path PATH]
+      [--profile ID | --profile-file JSON | --preference economy|balanced|deep] ["tarefa"]
   orquestrador-maestro run [--provider ID] [--profile ID] [--policy ID] [--workspace PATH] "tarefa"
   orquestrador-maestro go [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
   orquestrador-maestro plan [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"
@@ -157,7 +160,7 @@ Uso:
   orquestrador-maestro providers goals [--project-path PATH]
   orquestrador-maestro bridge --stdio [--with-worker] [--project-path PATH]
   orquestrador-maestro desktop-plugin <install|status|doctor|stats|remove> [opcoes]
-  orquestrador-maestro harness <status|install|update|remove|rollback|doctor> [alvo] [opcoes]
+  orquestrador-maestro harness <status|capabilities|install|update|remove|rollback|doctor> [alvo] [opcoes]
   orquestrador-maestro harness --render|--merge|--remove claude|gemini
   orquestrador-maestro harness --preview-review|--verify-review [APPROVAL_DIGEST] (JSON via stdin)
   orquestrador-maestro adapters <list|paths|validate> [id]
@@ -186,6 +189,8 @@ Opcoes de install/update/uninstall:
   --list-targets              Lista os destinos conhecidos
   --non-interactive           Evita prompts interativos
   --verbose-paths             Mostra caminhos reais nos relatorios
+
+  Variavel ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE=1: update nao atualiza o pacote npm da CLI.
 
   Opcoes de targets:
   targets add <id> [--force]  Instala e habilita uma integracao
@@ -331,20 +336,38 @@ function resolveGlobalCliPath() {
   return cliPath;
 }
 
+function runsFromGlobalShim(platform = process.platform, packageRoot = path.resolve(__dirname, "..")) {
+  if (platform !== "win32") return false;
+  const result = runNpm(["root", "-g"], { encoding: "utf8" });
+  if (result.error || result.status !== 0 || !result.stdout.trim()) return false;
+  const installed = path.join(result.stdout.trim(), "@iapro", "orquestrador-maestro-cli");
+  return path.resolve(installed).toLowerCase() === packageRoot.toLowerCase();
+}
+
 function runCliUpdate(args) {
   if (process.env.ORQUESTRADOR_MAESTRO_SKIP_CLI_UPDATE === "1") {
     return null;
   }
 
   const target = resolveUpdateTarget();
+  // Install the exact version just resolved, never a moving dist-tag.
+  const spec = target.version && target.version !== packageJson.version
+    ? `${packageJson.name}@${target.version}`
+    : target.spec;
+  if (runsFromGlobalShim()) {
+    // Windows locks the running .cmd shim: npm would leave the CLI without a binary.
+    console.log(`No Windows a CLI não pode substituir a si mesma. Para atualizar, execute:\n  npm install -g ${spec} && orquestrador-maestro update`);
+    console.log("Prosseguindo com a versão instalada.");
+    return null;
+  }
   if (target.promotedFrom) {
     console.log(`Release candidate disponível: ${target.promotedFrom} → ${target.channel} (${target.version}).`);
   }
-  console.log(`Atualizando a CLI npm para ${target.spec}...`);
+  console.log(`Atualizando a CLI npm para ${spec}...`);
   // Capture npm output to classify permission failures without exposing raw
   // registry/auth diagnostics. npm still writes its own local debug log.
   const result = runNpm([
-    "install", "-g", target.spec, "--force", "--prefer-online"
+    "install", "-g", spec, "--force", "--prefer-online"
   ], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const { npmPermissionHint } = require("../orquestrador/lib/install-diagnostics");
   const hint = npmPermissionHint(result);
@@ -592,7 +615,7 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
 
   const operations = [];
   const stateGroups = new Map();
-  const seenSkills = new Set();
+  const seenSkills = new Map();
   for (const operation of report.operations) {
     if (!operation || !/^[A-Za-z0-9._-]+$/u.test(operation.program || "") ||
         !/^[A-Za-z0-9._-]+$/u.test(operation.skill || "") ||
@@ -607,8 +630,16 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
       throw new Error(`Rollback recusado: raiz nativa ausente ou insegura: ${operation.targetRoot}`);
     }
     const skillKey = `${operation.targetRoot}/${operation.skill}`.toLowerCase();
-    if (seenSkills.has(skillKey)) throw new Error(`Backup incompatível: skill duplicada no relatório: ${operation.skill}`);
-    seenSkills.add(skillKey);
+    const first = seenSkills.get(skillKey);
+    if (first) {
+      // Releases up to 1.3.1 synchronised one skill twice. A second pass that changed nothing adds no work to
+      // undo; any other repetition is still refused.
+      if (operation.action === "unchanged" && operation.program === first.program &&
+          operation.installedTreeSha256 === first.installedTreeSha256 &&
+          operation.sourceTreeSha256 === first.sourceTreeSha256) continue;
+      throw new Error(`Backup incompatível: skill duplicada no relatório: ${operation.skill}`);
+    }
+    seenSkills.set(skillKey, operation);
     const destination = rollbackSafeRelativePath(homePath, `${operation.targetRoot}/${operation.skill}`);
     const skillInfo = rollbackPathInfo(destination);
     if (skillInfo && (skillInfo.isSymbolicLink() || !skillInfo.isDirectory())) {
@@ -726,6 +757,24 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
   return { operations, stateRestores };
 }
 
+// Skills an uninstall removed, kept in its backup as ".agents__skills__name". One that exists again is left alone.
+// Update backups describe their skills in the native report instead.
+function readRemovedSkills(homePath, backupDirectory) {
+  if (rollbackPathInfo(path.join(backupDirectory, "update-artifacts", "native-skills"))) return [];
+  const found = [];
+  for (const name of fs.readdirSync(backupDirectory).sort()) {
+    const match = /^(\.(?:codex|opencode|agents|claude|cursor|gemini|windsurf|antigravity-skills))__skills__(\.system|[a-z0-9][a-z0-9._-]*)$/iu.exec(name);
+    if (!match) continue;
+    const source = path.join(backupDirectory, name);
+    const info = rollbackPathInfo(source);
+    const isState = match[2] === "state.json";
+    if (info.isSymbolicLink() || (isState ? !info.isFile() : !info.isDirectory())) continue;
+    const destination = rollbackSafeRelativePath(homePath, [match[1], "skills", isState ? ".orquestrador-managed-skills.json" : match[2]].join("/"));
+    if (!rollbackPathInfo(destination)) found.push({ source, destination, type: isState ? "file" : "directory" });
+  }
+  return found;
+}
+
 function rollbackCoreSnapshot(homePath, backupDirectory) {
   const coreNames = [".orquestrador", ".orquestrador-maestro"];
   const backupCores = [];
@@ -744,12 +793,14 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
   if (agentsInfo && (agentsInfo.isSymbolicLink() || !agentsInfo.isFile())) {
     throw new Error("Backup incompatível: AGENTS.md não é um arquivo comum.");
   }
-  if (backupCores.length === 0 && !agentsInfo) {
+  const removedSkills = readRemovedSkills(homePath, backupDirectory);
+  if (backupCores.length === 0 && !agentsInfo && removedSkills.length === 0) {
     throw new Error(`Backup vazio ou incompatível: ${backupDirectory}`);
   }
 
   const nonce = crypto.randomUUID();
   const nativePlan = readNativeRollbackPlan(homePath, backupDirectory);
+  let preservedAgents = null;
   const mutations = [];
   const previous = new Map();
   const published = new Set();
@@ -772,6 +823,14 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
     }
   }
   if (agentsInfo) {
+    const currentAgents = path.join(homePath, "AGENTS.md");
+    if (rollbackPathInfo(currentAgents)?.isFile() && !fs.readFileSync(currentAgents).equals(fs.readFileSync(backupAgents))) {
+      // Written after the backup: keep a copy, because the restored file takes its place.
+      const kept = path.join(backupDirectory, "update-artifacts", "rollback-preserved");
+      fs.mkdirSync(kept, { recursive: true });
+      preservedAgents = path.join(kept, `AGENTS.md.${nonce}`);
+      fs.copyFileSync(currentAgents, preservedAgents, fs.constants.COPYFILE_EXCL);
+    }
     const stage = path.join(homePath, `.AGENTS.md.rollback-stage-${nonce}`);
     mutations.push({ destination: path.join(homePath, "AGENTS.md"), stage, type: "file" });
     fs.copyFileSync(backupAgents, stage, fs.constants.COPYFILE_EXCL);
@@ -800,6 +859,12 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
       mutations.push({ destination, stage: null, type: "directory" });
     }
   }
+  for (const { source, destination, type } of removedSkills) {
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const stage = `${destination}.rollback-stage-${nonce}`;
+    mutations.push({ destination, stage, type, onlyIfAbsent: true });
+    fs.cpSync(source, stage, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+  }
   for (const state of nativePlan.stateRestores) {
     const stage = state.source ? `${state.destination}.rollback-stage-${nonce}` : null;
     mutations.push({ destination: state.destination, stage, type: "file" });
@@ -812,13 +877,15 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
       }
     }
     for (const mutation of mutations) {
-      if (!rollbackPathInfo(mutation.destination)) continue;
+      // A removed skill is never put over one that appeared meanwhile.
+      if (mutation.onlyIfAbsent || !rollbackPathInfo(mutation.destination)) continue;
       const old = `${mutation.destination}.rollback-previous-${nonce}`;
       fs.renameSync(mutation.destination, old);
       previous.set(mutation.destination, old);
     }
     for (const mutation of mutations) {
       if (!mutation.stage) continue;
+      if (mutation.onlyIfAbsent && rollbackPathInfo(mutation.destination)) { rollbackRemove(mutation.stage); continue; }
       fs.renameSync(mutation.stage, mutation.destination);
       published.add(mutation.destination);
     }
@@ -845,6 +912,8 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
   return {
     restoredCore: backupCores.map((entry) => entry.name),
     restoredAgents: Boolean(agentsInfo),
+    preservedAgents,
+    restoredRemovedSkills: removedSkills.filter(({ type, destination }) => type === "directory" && published.has(destination)).length,
     restoredNativeSkills: nativePlan.operations.filter(({ operation }) => ["updated", "copied"].includes(operation.action)).length,
   };
 }
@@ -895,7 +964,9 @@ function runRollback(args) {
   const stamp = to || stamps[stamps.length - 1];
   const src = path.join(backupRoot, stamp);
   if (!fs.existsSync(src)) throw new Error(`Backup não encontrado: ${src}`);
-  rollbackCoreSnapshot(path.resolve(homePath), src);
+  const restored = rollbackCoreSnapshot(path.resolve(homePath), src);
+  if (restored.restoredRemovedSkills) console.log(`Skills restauradas: ${restored.restoredRemovedSkills}.`);
+  if (restored.preservedAgents) console.log(`O AGENTS.md atual era diferente. Uma cópia dele ficou em ${restored.preservedAgents}`);
   console.log(`Rollback concluído a partir de ${stamp}. Reexecute 'orquestrador-maestro verify' para confirmar.`);
   return 0;
 }
@@ -1167,10 +1238,14 @@ function runBenchmarkCommand(args) {
     BENCHMARK_MAESTRO_VERSION: packageJson.version,
     BENCHMARK_MAESTRO_BINARY: path.join(rootDir, "bin", "orquestrador-maestro.js")
   };
-  return run(process.execPath, ["--import", "tsx", path.join(rootDir, "benchmark-harness", "src", "cli", "index.ts"), ...forwarded], { cwd: rootDir, env: benchmarkEnv });
+  // Paths such as --evidence belong to the folder the user is in; only the loader comes from this package.
+  const loader = require("node:url").pathToFileURL(require.resolve("tsx")).href;
+  return run(process.execPath, ["--import", loader, path.join(rootDir, "benchmark-harness", "src", "cli", "index.ts"), ...forwarded], { cwd: process.cwd(), env: benchmarkEnv });
 }
 
 async function dispatch(command, args) {
+  if (command === "session") return require("../cli/commands/session").handleSessionCommand(args);
+  if (command === "orchestrate") return require("../cli/commands/orchestrate").handleOrchestrateCommand(args);
   if (command === "go" || command === "plan") {
     return handleGoCommand(args, command === "plan");
   }

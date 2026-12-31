@@ -119,7 +119,7 @@
     "Interactive support comes from published documentation, NOT from an installed binary.",
     "A detected binary only fills the environment block; it never fills a goal capability.",
     "unknown fields never grant permission or promise headless support.",
-    "No managed corrective dispatch has been certified yet; all overnight combinations remain blocked.",
+    "Maestro-managed bounded correction is separate and opt-in (MAESTRO_GOAL_LOOP=bounded); native goal control remains unimplemented and blocked.",
     "Default autonomy flag is OFF."
   ]
 }

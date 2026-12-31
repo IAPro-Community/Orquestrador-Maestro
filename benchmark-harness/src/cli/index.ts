@@ -11,7 +11,7 @@
  */
 
 import { readFile, readdir, writeFile, mkdir, stat } from 'node:fs/promises';
-import { join, resolve, basename, dirname } from 'node:path';
+import { join, resolve, basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -29,7 +29,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { loadScenario, loadAllScenarios } from '../scenarios/loader.js';
 import { validateScenario } from '../scenarios/index.js';
-import { orchestrateRun, orchestratePair } from '../orchestrator/index.js';
+import { orchestrateRun, orchestratePair, orchestrateArms } from '../orchestrator/index.js';
 import { OpenCodeDriver } from '../drivers/opencode.js';
 import { MaestroDriver } from '../drivers/maestro.js';
 import { ContainerRunner } from '../container/runner.js';
@@ -37,10 +37,21 @@ import { generateMarkdownReport } from '../reporter/markdown.js';
 import { generateJSONReport } from '../reporter/json.js';
 import { generateCsvReport } from '../reporter/csv.js';
 import { runCmd } from '../utils/run-cmd.js';
-import type { BenchmarkRunReport } from '../types/run.js';
-import type { BenchmarkReport } from '../types/report.js';
+import type { BenchmarkRunReport, Condition } from '../types/run.js';
+import type { BenchmarkReport, PairedComparison, RunSummary as PairedRunSummary } from '../types/report.js';
 import type { BenchmarkScenario } from '../types/scenario.js';
 import { summarizeActionability } from '../metrics/actionability.js';
+import { compareCurrentAgainstHistory, compareConditionArms, sanitizeRunsForHistory, isIdentified } from '../metrics/history.js';
+import {
+  ARM_DEFINITIONS,
+  BENCHMARK_CONDITIONS,
+  DEFAULT_PAIR_CONDITIONS,
+  parseCondition,
+  resolveArmsSpec,
+  deterministicArmsPairId,
+  isSafePairId,
+  unsupportedConditionMessage,
+} from '../conditions.js';
 
 const HELP = `
 Benchmark Harness v3 — Maestro vs Vanilla
@@ -55,11 +66,15 @@ Usage:
   benchmark preflight [--scenario <path>]           Check environment readiness
   benchmark inspect  <run-id>                       Show detailed run evidence
   benchmark compare  <dir-a> <dir-b>                Compare two evidence sets
+  benchmark history   --evidence <dir> [--since <dir>]  Compare current runs with previous history
+  benchmark compare-arms --evidence <dir> [--format json|table]  Descriptive A/B/C/D arm comparison (offline)
   benchmark suite    [options]                       Run all scenarios in both conditions
   benchmark --help                                  Show this help
 
 Options:
   --condition <vanilla|maestro|maestro-focus|maestro-adaptive>  Condition to run (default: vanilla)
+  --arms <list>                  Explicit arms to run on pair (e.g. A,B,C,D or conditions)
+  --pair-id <id>                 Grouping id for matched runs (required for adaptive via run)
   --container                    Run in container (mandatory for official)
   --evidence <dir>               Evidence output directory
   --model <name>                 Model identifier
@@ -110,6 +125,10 @@ async function main(): Promise<CLIResult> {
       return handleInspect(args.slice(1));
     case 'compare':
       return handleCompare(args.slice(1));
+    case 'history':
+      return handleHistory(args.slice(1));
+    case 'compare-arms':
+      return handleCompareArms(args.slice(1));
     case 'suite':
       return handleSuite(args.slice(1));
     default:
@@ -148,10 +167,11 @@ async function handleRun(args: string[]): Promise<CLIResult> {
     return { exitCode: 1, message: 'Error: --scenario is required' };
   }
 
-  const condition = String(values.condition ?? 'vanilla') as 'vanilla' | 'maestro' | 'maestro-focus' | 'maestro-adaptive';
-  if (!['vanilla', 'maestro', 'maestro-focus', 'maestro-adaptive'].includes(condition)) {
-    return { exitCode: 1, message: `Error: unsupported --condition '${condition}'` };
+  const parsedCondition = parseCondition(String(values.condition ?? 'vanilla'));
+  if (!parsedCondition) {
+    return { exitCode: 1, message: `Error: ${unsupportedConditionMessage(String(values.condition ?? ''))}` };
   }
+  const condition = parsedCondition;
   const requestedPairId = values['pair-id'] ? String(values['pair-id']) : undefined;
   if (condition === 'maestro-adaptive' && !requestedPairId) {
     return { exitCode: 1, message: 'Error: maestro-adaptive requires --pair-id for matched hard evidence' };
@@ -301,9 +321,29 @@ async function handlePair(args: string[]): Promise<CLIResult> {
       image: { type: 'string', default: 'node:20-slim' },
       container: { type: 'boolean', default: true },
       'no-container': { type: 'boolean', default: false },
+      arms: { type: 'string' },
+      'pair-id': { type: 'string' },
     },
     strict: false,
   });
+
+  let requestedConditions: Condition[] | null = null;
+  if (values.arms !== undefined) {
+    const resolved = resolveArmsSpec(values.arms);
+    if (!resolved.valid) {
+      return { exitCode: 1, message: `Error: ${resolved.message}` };
+    }
+    requestedConditions = resolved.conditions;
+  }
+  const explicitPairId = values['pair-id'] !== undefined ? String(values['pair-id']) : undefined;
+  if (explicitPairId !== undefined && !isSafePairId(explicitPairId)) {
+    return { exitCode: 1, message: 'Error: --pair-id must be an opaque non-sensitive identifier' };
+  }
+  if (requestedConditions?.includes('maestro-adaptive')) {
+    if (!process.env.BENCHMARK_ADAPTIVE_POLICY_ID || !process.env.BENCHMARK_ADAPTIVE_POLICY_FINGERPRINT) {
+      return { exitCode: 1, message: 'Error: maestro-adaptive requires canonical benchmark policy identity (launch via orquestrador-maestro benchmark or set BENCHMARK_ADAPTIVE_POLICY_ID/BENCHMARK_ADAPTIVE_POLICY_FINGERPRINT)' };
+    }
+  }
 
   const scenarioPath = String(values.scenario ?? '');
   if (!scenarioPath) {
@@ -336,6 +376,38 @@ async function handlePair(args: string[]): Promise<CLIResult> {
     binaryPath: process.env.BENCHMARK_MAESTRO_BINARY,
     version: process.env.BENCHMARK_MAESTRO_VERSION ?? 'unknown',
   });
+
+  if (requestedConditions) {
+    const adaptiveRequested = requestedConditions.includes('maestro-adaptive');
+    const pairId = explicitPairId ?? deterministicArmsPairId(scenario, requestedConditions);
+    const armsResult = await orchestrateArms({
+      scenario,
+      conditions: requestedConditions,
+      driver: vanillaDriver,
+      maestroDriver,
+      evidenceBase: evidenceDir,
+      useContainer,
+      env: { BENCHMARK_IMAGE: pairImage },
+      model: String(values.model ?? process.env.BENCHMARK_MODEL ?? 'deepseek/deepseek-v4-flash'),
+      pairId,
+      timeouts: Object.fromEntries(requestedConditions.map((condition) => [condition, parseInt(String(values.timeout ?? '300000'), 10)])),
+    });
+    const lines = [`Arms run: ${scenario.id} (pairId=${armsResult.pairId})`];
+    let allSucceeded = true;
+    for (const condition of requestedConditions) {
+      const result = armsResult.results[condition];
+      if (!result) continue;
+      if (!result.success) allSucceeded = false;
+      const arm = ARM_DEFINITIONS.find((definition) => definition.condition === condition)?.arm ?? '?';
+      lines.push(`  ${arm} ${condition}: ${result.report.status} (${(result.report.results.acceptanceRate * 100).toFixed(1)}% acceptance, ${result.report.tokens.total ?? 'N/A'} tokens)`);
+    }
+    if (adaptiveRequested) {
+      lines.push('  maestro-adaptive requires runtime-confirmed policy metadata; missing or mismatched confirmation is a benchmark-integrity-violation, never inferred.');
+    }
+    lines.push('  Descriptive offline aggregation only: use `benchmark compare-arms --evidence <dir>`; this run never grants promotion.');
+    return { exitCode: allSucceeded ? 0 : 1, message: lines.join('\n') };
+  }
+
   const pair = await orchestratePair({
     scenario,
     driver: vanillaDriver,
@@ -346,6 +418,7 @@ async function handlePair(args: string[]): Promise<CLIResult> {
     maestroEnv: { BENCHMARK_IMAGE: pairImage },
     maestroFocusEnv: { BENCHMARK_IMAGE: pairImage, MAESTRO_INTERACTION_PROFILE: 'focus' },
     model: String(values.model ?? process.env.BENCHMARK_MODEL ?? 'deepseek/deepseek-v4-flash'),
+    pairId: explicitPairId,
     vanillaTimeoutMs: parseInt(String(values.timeout ?? '300000'), 10),
     maestroTimeoutMs: parseInt(String(values.timeout ?? '300000'), 10),
     maestroFocusTimeoutMs: parseInt(String(values.timeout ?? '300000'), 10),
@@ -497,8 +570,17 @@ async function handleReport(args: string[]): Promise<CLIResult> {
     return { exitCode: 1, message: `No run reports found in ${evidenceDir}` };
   }
 
+  // Fail closed: an unknown condition must never be silently dropped from reports.
+  for (const run of runs) {
+    if (!parseCondition(run.condition)) {
+      return { exitCode: 1, message: `Error: ${unsupportedConditionMessage(run.condition)} in run ${run.runId}` };
+    }
+  }
+
   // Build benchmark report
-  const report = buildBenchmarkReport(runs);
+  const evidencePath = relative(dirname(outputPath), evidenceDir).split(sep).join('/') || '.';
+  // On another Windows drive there is no relative path, and an absolute one would expose the user's folders.
+  const report = buildBenchmarkReport(runs, isAbsolute(evidencePath) ? basename(evidenceDir) : evidencePath);
 
   // Generate output
   const format = String(values.format ?? 'both');
@@ -599,28 +681,16 @@ async function handlePreflight(args: string[]): Promise<CLIResult> {
   type PreflightCheck = { name: string; ok: boolean; detail: string };
   const checks: PreflightCheck[] = [];
 
-  // Docker
-  try {
-    const { stdout } = await runCmd('docker', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'Docker', ok: stdout.includes('Docker version'), detail: stdout.trim() || 'not available' });
-  } catch {
-    checks.push({ name: 'Docker', ok: false, detail: 'not found' });
-  }
-
-  // Node.js
-  try {
-    const { stdout } = await runCmd('node', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'Node.js', ok: true, detail: stdout.trim() });
-  } catch {
-    checks.push({ name: 'Node.js', ok: false, detail: 'not found' });
-  }
-
-  // OpenCode CLI
-  try {
-    const { stdout, exitCode } = await runCmd('opencode', ['--version'], { timeout: 5_000 });
-    checks.push({ name: 'OpenCode CLI', ok: exitCode === 0, detail: stdout.trim() || 'available' });
-  } catch {
-    checks.push({ name: 'OpenCode CLI', ok: false, detail: 'not found' });
+  // runCmd resolves a missing executable with exitCode 1 and empty stdout.
+  for (const [name, command, pattern] of [
+    ['Docker', 'docker', /^Docker version /i],
+    ['Node.js', 'node', /^v\d+\.\d+\.\d+/],
+    ['OpenCode CLI', 'opencode', /^(?:opencode\s+)?v?\d+\.\d+\.\d+/i],
+  ] as const) {
+    const { stdout, exitCode } = await runCmd(command, ['--version'], { timeout: 5_000 });
+    const version = stdout.trim();
+    const ok = exitCode === 0 && pattern.test(version);
+    checks.push({ name, ok, detail: ok ? version : 'not found or --version failed' });
   }
 
   // API key: accept the generic harness key and the provider keys used by CI.
@@ -774,6 +844,118 @@ async function handleInspect(args: string[]): Promise<CLIResult> {
   return { exitCode: 0, message: lines.join('\n') };
 }
 
+
+async function handleHistory(args: string[]): Promise<CLIResult> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      evidence: { type: 'string', default: join(CLI_HARNESS_ROOT, 'evidence') },
+      since: { type: 'string' },
+      format: { type: 'string', default: 'table' },
+    },
+    strict: false,
+  });
+  const currentDir = resolve(String(values.evidence ?? join(CLI_HARNESS_ROOT, 'evidence')));
+  const current = await loadRunReports(currentDir);
+  if (current.length === 0) {
+    return { exitCode: 1, message: `No run reports found in ${currentDir}` };
+  }
+  for (const run of current) {
+    if (!parseCondition(run.condition)) {
+      return { exitCode: 1, message: `Error: ${unsupportedConditionMessage(run.condition)} in run ${run.runId}` };
+    }
+  }
+  const previousDir = values.since ? resolve(String(values.since)) : currentDir;
+  const previous = values.since ? await loadRunReports(previousDir) : [];
+  const comparison = compareCurrentAgainstHistory(current, previous);
+  if (String(values.format) === 'json') {
+    return { exitCode: 0, message: JSON.stringify({
+      schemaVersion: 1,
+      currentDir,
+      previousDir: values.since ? previousDir : null,
+      comparison,
+      sanitizedCurrent: sanitizeRunsForHistory(current),
+    }, null, 2) };
+  }
+  const previousLabel = values.since ? `${previousDir} (${previous.length} runs)` : 'none';
+  const lines = ['Benchmark history:', `  Current: ${currentDir} (${current.length} runs)`, `  Previous: ${previousLabel}`, `  Trusted token samples: ${comparison.current.trustedTokenSamples}`, ''];
+  for (const group of comparison.current.groups) {
+    lines.push(`  ${group.arm} ${group.label} • runs=${group.runs} accepted=${group.accepted} rate=${group.acceptRate === null ? 'N/A' : (group.acceptRate * 100).toFixed(1) + '%'} medianTokens=${group.medianTokens === null ? 'N/A' : group.medianTokens}`);
+  }
+  for (const delta of comparison.deltas) {
+    if (!delta.comparable) {
+      const currentGroup = comparison.current.groups.find((group) => group.arm === delta.arm);
+      const previousGroup = comparison.previous.groups.find((group) => group.arm === delta.arm);
+      if ((currentGroup?.runs ?? 0) > 0 && (previousGroup?.runs ?? 0) > 0) {
+        lines.push(`  Delta ${delta.arm}: not comparable (no shared scenario/model/driver evidence)`);
+      }
+      continue;
+    }
+    if (delta.acceptRateDelta === null && delta.medianTokenDelta === null) continue;
+    lines.push(`  Delta ${delta.arm}: acceptance=${delta.acceptRateDelta === null ? 'N/A' : (delta.acceptRateDelta * 100).toFixed(1) + 'pp'} tokens=${delta.medianTokenDelta === null ? 'N/A' : delta.medianTokenDelta}`);
+  }
+  lines.push('', '  ' + comparison.current.limitation);
+  return { exitCode: 0, message: lines.join('\n') };
+}
+
+async function handleCompareArms(args: string[]): Promise<CLIResult> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      evidence: { type: 'string', default: join(CLI_HARNESS_ROOT, 'evidence') },
+      format: { type: 'string', default: 'table' },
+    },
+    strict: false,
+  });
+  const format = String(values.format ?? 'table');
+  if (format !== 'table' && format !== 'json') {
+    return { exitCode: 1, message: `Error: unsupported --format '${format}' (expected table or json)` };
+  }
+  const evidenceDir = resolve(String(values.evidence ?? join(CLI_HARNESS_ROOT, 'evidence')));
+  const runs = await loadRunReports(evidenceDir);
+  if (runs.length === 0) {
+    return { exitCode: 1, message: `No run reports found in ${evidenceDir}` };
+  }
+
+  // Fail closed on unknown conditions before any aggregation.
+  for (const run of runs) {
+    if (!parseCondition(run.condition)) {
+      return { exitCode: 1, message: `Error: ${unsupportedConditionMessage(run.condition)} in run ${run.runId}` };
+    }
+  }
+  const comparison = compareConditionArms(runs);
+  if (format === 'json') {
+    return {
+      exitCode: 0,
+      message: JSON.stringify({
+        evidenceDir,
+        runs: runs.length,
+        schemaVersion: comparison.schemaVersion,
+        groups: comparison.groups,
+        comparable: comparison.comparable,
+        sharedScenarios: comparison.sharedScenarios,
+        trustedTokenSamples: comparison.trustedTokenSamples,
+        limitation: comparison.limitation,
+        promotionEligible: false,
+      }, null, 2),
+    };
+  }
+  const lines = [
+    'Comparison arms A/B/C/D (descriptive only, offline):',
+    `  Evidence: ${evidenceDir} (${runs.length} runs)`,
+    `  Comparable: ${comparison.comparable ? 'yes' : 'no'}`,
+    `  Shared scenarios: ${comparison.sharedScenarios}`,
+    `  Trusted token samples: ${comparison.trustedTokenSamples}`,
+    '',
+  ];
+  for (const group of comparison.groups) {
+    lines.push(`  ${group.arm} ${group.label} [${group.conditions.join(', ')}] • runs=${group.runs} accepted=${group.accepted} rate=${group.acceptRate === null ? 'N/A' : (group.acceptRate * 100).toFixed(1) + '%'} medianTokens=${group.medianTokens === null ? 'N/A' : group.medianTokens} trustedTokens=${group.trustedTokenSamples ?? 0}`);
+  }
+  lines.push('', '  Promotion: not eligible. This comparison never grants promotion or public claims.');
+  lines.push(`  ${comparison.limitation}`);
+  return { exitCode: 0, message: lines.join('\n') };
+}
+
 async function handleCompare(args: string[]): Promise<CLIResult> {
   const { values, positionals } = parseArgs({
     args,
@@ -800,6 +982,11 @@ async function handleCompare(args: string[]): Promise<CLIResult> {
 
   if (runsA.length === 0 && runsB.length === 0) {
     return { exitCode: 1, message: `No run reports found in either directory:\n  A: ${dirA}\n  B: ${dirB}` };
+  }
+  for (const run of [...runsA, ...runsB]) {
+    if (!parseCondition(run.condition)) {
+      return { exitCode: 1, message: `Error: ${unsupportedConditionMessage(run.condition)} in run ${run.runId}` };
+    }
   }
 
   // Group by scenario for each side
@@ -934,7 +1121,7 @@ async function handleSuite(args: string[]): Promise<CLIResult> {
         if (useContainer) runArgs.push('--container');
 
         // Delegate to CLI via process.argv[0] (node) + this script
-        const result = await runCmd(process.execPath, [process.argv[1], ...runArgs], { timeout: timeout + 10_000 });
+        const result = await runCmd(process.execPath, [...process.execArgv, process.argv[1], ...runArgs], { timeout: timeout + 10_000 });
         totalRuns++;
         if (result.exitCode === 0) passedRuns++;
         process.stdout.write(` ${result.exitCode === 0 ? 'PASS' : 'FAIL'}\n`);
@@ -1018,7 +1205,12 @@ async function loadRunReports(evidenceDir: string): Promise<BenchmarkRunReport[]
   return runs;
 }
 
-function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
+function buildBenchmarkReport(runs: BenchmarkRunReport[], rawEvidencePath = './evidence'): BenchmarkReport {
+  for (const run of runs) {
+    if (!parseCondition(run.condition)) {
+      throw new Error(unsupportedConditionMessage(run.condition));
+    }
+  }
   // Group by scenario
   const byScenario = new Map<string, BenchmarkRunReport[]>();
   for (const run of runs) {
@@ -1036,6 +1228,10 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
   const vanillaRuns = runs.filter((r) => r.condition === 'vanilla');
   const maestroRuns = runs.filter((r) => r.condition === 'maestro');
   const maestroFocusRuns = runs.filter((r) => r.condition === 'maestro-focus');
+  const maestroAdaptiveRuns = runs.filter((r) => r.condition === 'maestro-adaptive');
+  const pairs = scenarios.flatMap((scenario) => scenario.pairs);
+  const pairedIds = new Set(pairs.flatMap((pair) => [pair.vanilla, pair.maestro, pair.maestroFocus, pair.maestroAdaptive]
+    .flatMap((run) => (run ? [run.runId] : []))));
 
   return {
     benchmarkId: `benchmark-${Date.now()}`,
@@ -1049,16 +1245,20 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
       goldenFixture: true,
     },
     scenarios,
-    pairs: buildPairs(runs),
+    pairs,
+    unpairedRuns: runs.filter((run) => !pairedIds.has(run.runId))
+      .map((run) => ({ ...summarizeForPair(run), scenarioId: run.scenarioId, condition: run.condition })),
     summary: {
       totalRuns: runs.length,
       vanillaRuns: vanillaRuns.length,
       maestroRuns: maestroRuns.length,
       maestroFocusRuns: maestroFocusRuns.length,
+      maestroAdaptiveRuns: maestroAdaptiveRuns.length,
       acceptanceRates: {
         vanilla: computeAcceptanceRate(vanillaRuns),
         maestro: computeAcceptanceRate(maestroRuns),
         maestroFocus: computeAcceptanceRate(maestroFocusRuns),
+        maestroAdaptive: computeAcceptanceRate(maestroAdaptiveRuns),
       },
       actionability: summarizeActionability(runs),
     },
@@ -1068,51 +1268,54 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
       'Single model and driver configuration',
       'Container environment may not reflect all real-world conditions',
     ],
-    rawEvidencePath: './evidence',
+    rawEvidencePath,
   };
 }
 
-function buildPairs(runs: BenchmarkRunReport[]): Array<{
-  pairId: string;
-  scenarioId: string;
-  vanilla: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-  maestro: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-  maestroFocus?: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-}> {
+/** Only the numbers: a report never carries the raw agent output of the run. */
+const summarizeForPair = (r: BenchmarkRunReport): PairedRunSummary => ({
+  runId: r.runId,
+  status: r.status,
+  accepted: r.results.accepted ?? false,
+  tokens: r.tokens.total,
+  durationMs: r.timing.durationMs,
+  acceptanceRate: r.results.acceptanceRate,
+});
+
+/** Runs belong together only when they say so (pair id) and ran the same thing; the folder order means nothing. */
+function buildPairs(runs: BenchmarkRunReport[]): PairedComparison[] {
+  const groups = new Map<string, BenchmarkRunReport[]>();
+  for (const run of [...runs].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+    if (!run.pairId || !isIdentified(run)) continue;
+    const key = [run.scenarioId, run.pairId, run.model ?? '', run.taskHash ?? '', run.fixtureHash ?? run.fixture?.hash ?? ''].join('\u0000');
+    groups.set(key, [...(groups.get(key) ?? []), run]);
+  }
+  return [...groups.values()].flatMap(pairGroup);
+}
+
+function pairGroup(runs: BenchmarkRunReport[]): PairedComparison[] {
   const vanillaRuns = runs.filter((r) => r.condition === 'vanilla');
   const maestroRuns = runs.filter((r) => r.condition === 'maestro');
   const maestroFocusRuns = runs.filter((r) => r.condition === 'maestro-focus');
+  const maestroAdaptiveRuns = runs.filter((r) => r.condition === 'maestro-adaptive');
 
-  const pairs: Array<{
-    pairId: string;
-    scenarioId: string;
-    vanilla: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-    maestro: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-    maestroFocus?: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-  }> = [];
-
-  const maxLen = Math.max(vanillaRuns.length, maestroRuns.length, maestroFocusRuns.length);
+  const pairs: PairedComparison[] = [];
+  const maxLen = Math.max(vanillaRuns.length, maestroRuns.length, maestroFocusRuns.length, maestroAdaptiveRuns.length);
   for (let i = 0; i < maxLen; i++) {
     const v = vanillaRuns[i];
     const m = maestroRuns[i];
     const mf = maestroFocusRuns[i];
-    // Both vanilla and maestro are required to form a pair; maestroFocus is optional
+    const ma = maestroAdaptiveRuns[i];
+    // Both vanilla and maestro are required to form a pair; focus/adaptive are optional.
     if (v && m) {
-      const pair: {
-        pairId: string;
-        scenarioId: string;
-        vanilla: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-        maestro: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-        maestroFocus?: { runId: string; status: string; accepted: boolean; tokens: number | null; durationMs: number; acceptanceRate: number };
-      } = {
-        pairId: `pair-${i}`,
+      const pair: PairedComparison = {
+        pairId: v.pairId ?? m.pairId ?? `pair-${i}`,
         scenarioId: v.scenarioId,
-        vanilla: { runId: v.runId, status: v.status, accepted: v.results.accepted ?? false, tokens: v.tokens.total, durationMs: v.timing.durationMs, acceptanceRate: v.results.acceptanceRate },
-        maestro: { runId: m.runId, status: m.status, accepted: m.results.accepted ?? false, tokens: m.tokens.total, durationMs: m.timing.durationMs, acceptanceRate: m.results.acceptanceRate },
+        vanilla: summarizeForPair(v),
+        maestro: summarizeForPair(m),
       };
-      if (mf) {
-        pair.maestroFocus = { runId: mf.runId, status: mf.status, accepted: mf.results.accepted ?? false, tokens: mf.tokens.total, durationMs: mf.timing.durationMs, acceptanceRate: mf.results.acceptanceRate };
-      }
+      if (mf) pair.maestroFocus = summarizeForPair(mf);
+      if (ma) pair.maestroAdaptive = summarizeForPair(ma);
       pairs.push(pair);
     }
   }

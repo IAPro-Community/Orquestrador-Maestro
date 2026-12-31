@@ -8,6 +8,8 @@ const config = {
   projectName: 'Orquestrador-Maestro',
   trailingSlash: true,
   onBrokenLinks: 'throw',
+  onDuplicateRoutes: 'throw',
+  plugins: [require('./scripts/react-html.cjs')],
   markdown: {
     hooks: {
       onBrokenMarkdownLinks: 'throw'
@@ -40,6 +42,7 @@ const config = {
       title: 'Orquestrador Maestro',
       logo: { alt: 'Logo do Orquestrador Maestro', src: 'img/orquestrador-maestro-logo.png' },
       items: [
+        { to: '/novidades', label: 'Novidades', position: 'left' },
         { to: '/como-funciona', label: 'Como funciona', position: 'left' },
         { to: '/skills', label: 'Skills', position: 'left' },
         { to: '/simulador', label: 'Simulador', position: 'left' },
@@ -65,6 +68,7 @@ const config = {
           { label: 'Contribuir', href: 'https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/CONTRIBUTING.md' }
         ]},
         { title: 'Referência', items: [
+          { label: 'Novidades', to: '/novidades' },
           { label: 'Como funciona', to: '/como-funciona' },
           { label: 'Skills', to: '/skills' },
           { label: 'Roteador', to: '/simulador' },

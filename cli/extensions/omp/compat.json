@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "omp": { "package": "@oh-my-pi/pi-coding-agent", "tested": "19.8.2", "min": "19.8.2", "below": "19.9.0" },
+  "bun": { "package": "bun", "install": "1.4.5", "min": "1.4.4" },
+  "note": "Contract homologated only for the tested OMP version (tests/e2e). Raise 'below' only after re-running the e2e suite."
+}

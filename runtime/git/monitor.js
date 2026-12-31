@@ -69,6 +69,10 @@ function isSensitivePath(filePath) {
     || /(?:^|[-_.])(?:credentials?|secrets?|passwords?|tokens?)(?:[-_.]|$)/u.test(segment)
     || /^(?:private|certs?|certificates?)$/u.test(segment));
   if (parentSensitive) return true;
+  // These dotfiles can embed registry, HTTP, Docker and cluster credentials.
+  // A path rule is deterministic even when the file has already been staged.
+  if ([".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".pgpass"].includes(basename)) return true;
+  if (/(?:^|\/)(?:\.docker\/config\.json|\.kube\/config|\.config\/gcloud\/application_default_credentials\.json)$/u.test(normalized)) return true;
   // `.env.example` is a checked-in placeholder template, not a secret: it must
   // stay reviewable instead of fail-closing every ChangeSet that touches it.
   // Only the root-level or non-sensitive-directory template is allowed.
@@ -84,6 +88,31 @@ function isSensitivePath(filePath) {
     || /(?:^|[-_.])(?:credentials?|secrets?|passwords?|tokens?)(?:[-_.]|$)/u.test(segment)
     || /^(?:private|certs?|certificates?)$/u.test(segment));
 }
+
+// npm options that hold no credential. Anything else in an .npmrc (a registry line, a token, a comment) keeps the
+// whole file hidden from the reviewer.
+const NPMRC_OPTION = /^(?:engine-strict|save-exact|package-lock|legacy-peer-deps|strict-peer-dependencies|strict-peer-deps|auto-install-peers|prefer-offline|prefer-dedupe|ignore-scripts|shamefully-hoist|fund|audit)\s*=\s*(?:true|false)$|^save-prefix\s*=\s*[~^]?$/;
+function plainNpmrc(cwd, filePath) {
+  const directory = path.posix.dirname(String(filePath).replaceAll("\\", "/"));
+  if (path.posix.basename(String(filePath)) !== ".npmrc" || isSensitivePath(directory + "/file")) return false;
+  const versions = [];
+  try {
+    const absolute = path.resolve(cwd, filePath);
+    if (!fs.lstatSync(absolute).isFile()) return false;
+    versions.push(fs.readFileSync(absolute, "utf8"));
+  } catch (error) { if (error.code !== "ENOENT") return false; }
+  // The staged and committed versions appear in the patch as well.
+  for (const revision of ["HEAD:", ":"]) {
+    const name = revision + "./" + filePath;
+    if (runGit(["cat-file", "-e", name], cwd) === null) continue;
+    const text = runGit(["show", name], cwd);
+    if (text === null) return false;
+    versions.push(text);
+  }
+  return versions.length > 0 && versions.every((text) => text.split(/\r?\n/).every((line) => !line.trim() || NPMRC_OPTION.test(line.trim())));
+}
+// What must stay out of the reviewer's ChangeSet. Copies of the project use isSensitivePath, without this exception.
+const hiddenFromReview = (cwd, filePath) => isSensitivePath(filePath) && !plainNpmrc(cwd, filePath);
 
 function fileSize(cwd, filePath) {
   try { return fs.statSync(path.resolve(cwd, filePath)).size; } catch { return 0; }
@@ -129,7 +158,7 @@ function untrackedContent(cwd, files) {
       // Sensitivity first: git collapses wholly-untracked directories into a
       // single `dir/` entry, so a sensitive directory must be flagged even
       // though it is not a regular file.
-      if (isSensitivePath(file.path)) {
+      if (hiddenFromReview(cwd, file.path)) {
         sensitiveFiles.push(sensitiveMetadata(cwd, file.path, file.status));
         patchComplete = false;
         omitted.push({ path: file.path, status: file.status, size: stat.isFile() ? stat.size : 0, reason: "sensitive" });
@@ -264,17 +293,17 @@ function diff(cwd) {
   const binaryFiles = [...untracked.binaryFiles];
   const sensitiveFiles = [...untracked.sensitiveFiles];
   for (const item of [...changed, ...staged]) {
-    if (item.previousPath && isSensitivePath(item.previousPath)
+    if (item.previousPath && hiddenFromReview(cwd, item.previousPath)
       && !sensitiveFiles.some((candidate) => candidate.path === item.previousPath)) {
       sensitiveFiles.push(sensitiveMetadata(cwd, item.previousPath, item.status));
     }
-    if (isSensitivePath(item.path)
+    if (hiddenFromReview(cwd, item.path)
       && !sensitiveFiles.some((candidate) => candidate.path === item.path)) {
       sensitiveFiles.push(sensitiveMetadata(cwd, item.path, item.status));
     }
   }
   for (const stat of [...stats, ...stagedStats]) {
-    if (isSensitivePath(stat.file)) {
+    if (hiddenFromReview(cwd, stat.file)) {
       if (!sensitiveFiles.some((item) => item.path === stat.file)) sensitiveFiles.push(sensitiveMetadata(cwd, stat.file, statusFor(stat.file, statusFiles, changed, staged), stat.binary));
     } else if (stat.binary && !binaryFiles.some((item) => item.path === stat.file)) {
       binaryFiles.push(binaryMetadata(cwd, stat.file, statusFor(stat.file, statusFiles, changed, staged)));

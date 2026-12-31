@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { normalizeAdmission, validateID, validateWorker, isWorkspaceOccupied, validateAdmissionLedger, bad } = require("../runs/submission-admission");
+const { normalizeAdmission, validateID, validateTaskID, validateWorker, isWorkspaceOccupied, isPausedCorrection, validateAdmissionLedger, bad } = require("../runs/submission-admission");
 const { RunStore } = require("./run-store");
 const { matchesDurableTask } = require("../core/task-identity");
 const { normalizeExecutableManifest, validateStoredExecutableManifest } = require("../runs/executable-manifest");
@@ -34,17 +34,19 @@ function assertKnownCollection(collection) {
  * Linux, and macOS. Each mutation atomically replaces one private JSON file.
  */
 class JsonFileRunStore extends RunStore {
-  constructor({ filePath, lockTimeoutMs = 60_000, lockStaleMs = 30_000, lockRetryMs = 25 } = {}) {
+  constructor({ filePath, lockTimeoutMs = 60_000, lockStaleMs = 30_000, lockRetryMs = 25, readOnly = false } = {}) {
     super();
     if (typeof filePath !== "string" || filePath.trim() === "") throw new TypeError("filePath must be a non-empty string");
     for (const [name, value] of Object.entries({ lockTimeoutMs, lockStaleMs, lockRetryMs })) {
       if (!Number.isInteger(value) || value <= 0) throw new TypeError(`${name} must be a positive integer`);
     }
+    if (typeof readOnly !== "boolean") throw new TypeError("readOnly must be a boolean");
     this.filePath = path.resolve(filePath);
     this.lockPath = `${this.filePath}.lock`;
     this.lockTimeoutMs = lockTimeoutMs;
     this.lockStaleMs = lockStaleMs;
     this.lockRetryMs = lockRetryMs;
+    this.readOnly = readOnly;
     this._state = null;
     this._mutation = Promise.resolve();
     this._lastWriteMtime = null;
@@ -55,6 +57,10 @@ class JsonFileRunStore extends RunStore {
     if (this._state) return;
     if (this._initializing) return this._initializing;
     this._initializing = (async () => {
+      if (this.readOnly) {
+        await this._reloadFromDisk({ createIfMissing: false });
+        return;
+      }
       await fs.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
       const release = await this._acquireFileLock();
       try {
@@ -259,15 +265,32 @@ class JsonFileRunStore extends RunStore {
     return this._list("runSubmissions", filters, ["projectId", "status"]);
   }
 
-  async claimRunSubmission(submissionId, { workerId, leaseMs = 30000 } = {}) {
+  // Durable pause of a queued correction: no worker, whatever its version, claims it until one resumes it on purpose.
+  async pauseRunSubmissionCorrection(submissionId) {
+    validateID(submissionId, "submissionId");
+    return this._mutate(async () => {
+      const row = this._state.runSubmissions.find((record) => record.id === submissionId);
+      if (!row) return null;
+      if (row.status !== "PENDING_WORKER" || !row.correction) return clone(row);
+      row.status = "RECONCILIATION_REQUIRED";
+      row.updatedAt = new Date().toISOString();
+      row.pause = { reason: "GOAL_LOOP_PAUSED", at: row.updatedAt };
+      await this._flush();
+      return clone(row);
+    });
+  }
+
+  // resumePaused resumes and claims in one write, so a paused correction is never left claimable in between.
+  async claimRunSubmission(submissionId, { workerId, leaseMs = 30000, resumePaused = false } = {}) {
     validateID(submissionId, "submissionId");
     validateWorker(workerId, undefined, leaseMs);
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       if (!row) return null;
-      if (row.status !== "PENDING_WORKER") {
+      if (row.status !== "PENDING_WORKER" && !(resumePaused === true && isPausedCorrection(row))) {
         throw bad("submission cannot be claimed from status " + row.status, "SUBMISSION_NOT_CLAIMABLE");
       }
+      delete row.pause;
       row.fence += 1;
       row.status = "CLAIMED";
       row.workerId = workerId;
@@ -309,7 +332,7 @@ class JsonFileRunStore extends RunStore {
     validateID(submissionId, "submissionId");
     validateWorker(workerId, fence);
     validateID(runId, "runId");
-    if (taskId !== undefined) validateID(taskId, "taskId");
+    if (taskId !== undefined) validateTaskID(taskId);
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       this._requireCurrentWorker(row, workerId, fence);
@@ -337,8 +360,9 @@ class JsonFileRunStore extends RunStore {
           throw bad("task Run binding does not match the manifest task", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns = row.taskRuns || {};
-        if (row.taskRuns[taskId] !== undefined && row.taskRuns[taskId] !== runId) {
-          throw bad("task already bound to another Run", "RUN_PROVENANCE_MISMATCH");
+        if (row.taskRuns[taskId] !== undefined &&
+            (row.taskRuns[taskId] !== runId || row.preparedRunId !== runId)) {
+          throw bad("task is already dispatched or bound to another Run", "RUN_PROVENANCE_MISMATCH");
         }
         row.taskRuns[taskId] = runId;
         row.preparedRunId = runId;
@@ -362,8 +386,8 @@ class JsonFileRunStore extends RunStore {
       this._requireCurrentWorker(row, workerId, fence);
       // Single-task dispatch keeps the strict CLAIMED gate; multi-task DAG
       // dispatches later tasks while the submission is already DISPATCHED.
-      if (row.status !== "CLAIMED" &&
-          !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) {
+      if ((row.status !== "CLAIMED" && !(row.status === "DISPATCHED" && row.taskRuns !== undefined)) ||
+          (row.manifestId && (taskId === undefined || row.preparedRunId !== runId))) {
         throw bad("submission was already dispatched or cancelled", "SUBMISSION_NOT_CLAIMABLE");
       }
       if (row.preparedRunId != null && row.preparedRunId !== runId && row.taskRuns === undefined) {
@@ -381,6 +405,9 @@ class JsonFileRunStore extends RunStore {
         if (row.taskRuns?.[taskId] !== runId || !matchesDurableTask(persistedRun, persistedTask, row, taskId)) {
           throw bad("dispatched Run does not match the bound manifest task", "RUN_PROVENANCE_MISMATCH");
         }
+        // Consume the binding atomically. taskRuns keeps provenance, but
+        // only a newly prepared DAG step can dispatch after this write.
+        row.preparedRunId = null;
       }
       if (row.runId === null) row.runId = runId;
       row.status = "DISPATCHED";
@@ -434,10 +461,21 @@ class JsonFileRunStore extends RunStore {
           const dependencies = task.dependsOn.map(resolve);
           const dependencyFailed = dependencies.some((value) => value !== "completed");
           const bound = bindings.get(taskId);
+          const preserved = row.correction?.preserved[taskId];
           let value;
-          if (!bound) {
-            // Only a genuinely blocked descendant may lack a Run.
-            if (!dependencyFailed) throw invalid();
+          if (preserved) {
+            // A correction reuses the validated Run of an earlier submission.
+            const run = this._state.runs.find((item) => item.id === preserved.runId);
+            const owner = this._state.runSubmissions.find((item) => item.id === preserved.submissionId);
+            if (bound || dependencyFailed || !owner || owner.manifestId !== row.manifestId ||
+                !matchesDurableTask(run, this._state.tasks.find((item) => item.id === run?.taskId), owner, taskId) ||
+                run.status !== "completed") throw invalid();
+            value = "completed";
+          } else if (!bound) {
+            // Only a genuinely blocked descendant may lack a Run, or a task that
+            // no longer fits the approved Goal limits. Either way it is blocked,
+            // so the submission can never be recorded as completed.
+            if (!dependencyFailed && !manifest.goalPolicy) throw invalid();
             value = "blocked";
           } else {
             const run = this._state.runs.find((item) => item.id === bound);
@@ -498,18 +536,20 @@ class JsonFileRunStore extends RunStore {
     });
   }
 
-  async requestRunSubmissionCancellation(submissionId) {
+  async requestRunSubmissionCancellation(submissionId, { reason } = {}) {
     validateID(submissionId, "submissionId");
     return this._mutate(async () => {
       const row = this._state.runSubmissions.find((record) => record.id === submissionId);
       if (!row) return null;
-      if (row.status === "PENDING_WORKER") {
+      if (row.status === "PENDING_WORKER" || isPausedCorrection(row)) {
+        delete row.pause;
         row.status = "CANCELLED";
       } else if (row.status === "CLAIMED" || row.status === "DISPATCHED") {
         row.status = "CANCEL_REQUESTED"; // only worker can confirm actual cancellation
       } else {
         return clone(row); // completed, already cancelling, or reconciliation required
       }
+      if (/^[A-Z][A-Z0-9_]{1,63}$/.test(reason || "")) row.cancelReason = reason;
       row.updatedAt = new Date().toISOString();
       await this._flush();
       return clone(row);
@@ -637,6 +677,7 @@ class JsonFileRunStore extends RunStore {
   }
 
   async _mutate(operation) {
+    if (this.readOnly) throw new Error("RunStore is read-only");
     const next = this._mutation.then(async () => {
       await this.initialize();
       const release = await this._acquireFileLock();
@@ -712,15 +753,18 @@ class JsonFileRunStore extends RunStore {
     const startedAt = Date.now();
     const token = `${process.pid}-${crypto.randomUUID()}`;
     while (true) {
+      let handle = null;
+      let created = false;
       try {
-        const handle = await fs.open(this.lockPath, "wx", 0o600);
-        try {
-          await handle.writeFile(JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), "utf8");
-        } finally {
-          await handle.close();
-        }
+        handle = await fs.open(this.lockPath, "wx", 0o600);
+        created = true;
+        await handle.writeFile(JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() }), "utf8");
+        await handle.close();
+        handle = null;
         return async () => this._releaseFileLock(token);
       } catch (error) {
+        if (handle) { try { await handle.close(); } catch { /* best-effort */ } }
+        if (created) { try { await fs.unlink(this.lockPath); } catch { /* best-effort */ } }
         // On Windows, opening an existing/contended lock with "wx" may
         // surface as EPERM or EBUSY instead of EEXIST. Treat EPERM/EBUSY as contention only
         // when the lock path can actually be observed; otherwise preserve the
@@ -820,20 +864,12 @@ class JsonFileRunStore extends RunStore {
 
   _validateState(state) {
     if (!state || typeof state !== "object" || Array.isArray(state) || state.version !== 1) throw new Error(`RunStore data has an unsupported schema: ${this.filePath}`);
-    // `terminals` is an optional, additive collection in the v1 file format.
-    // Older runtime files stay readable and receive it on their next mutation.
-    if (!Array.isArray(state.missions)) state.missions = [];
-    if (!Array.isArray(state.terminals)) state.terminals = [];
-    if (!Array.isArray(state.evidence)) state.evidence = [];
-    if (!Array.isArray(state.projectSnapshots)) state.projectSnapshots = [];
-    if (!Array.isArray(state.intentSessions)) state.intentSessions = [];
-    if (!Array.isArray(state.missionBriefs)) state.missionBriefs = [];
-    if (!Array.isArray(state.taskGraphs)) state.taskGraphs = [];
-    if (!Array.isArray(state.attention)) state.attention = [];
-    if (state.runSubmissions === undefined) state.runSubmissions = [];
-    if (state.executableManifests === undefined) state.executableManifests = [];
-    if (state.approvalReceipts === undefined) state.approvalReceipts = [];
-    if (state.goalLoopDecisions === undefined) state.goalLoopDecisions = [];
+    // Only absent collections are legacy v1 data. Replacing a corrupt value
+    // here would discard the original on the next unrelated mutation.
+    for (const name of ["missions", "terminals", "evidence", "projectSnapshots", "intentSessions", "missionBriefs",
+      "taskGraphs", "attention", "runSubmissions", "executableManifests", "approvalReceipts", "goalLoopDecisions"]) {
+      if (state[name] === undefined) state[name] = [];
+    }
     if (!Array.isArray(state.executableManifests)) throw new Error("RunStore executable manifests are invalid");
     const manifestIds = new Set();
     for (const row of state.executableManifests) {
@@ -848,6 +884,15 @@ class JsonFileRunStore extends RunStore {
       receiptIds.add(row.id);
     }
     validateAdmissionLedger(state.runSubmissions);
+    const decisionIds = new Set();
+    const decisionSubmissions = new Set();
+    for (const row of state.goalLoopDecisions || []) {
+      const decision = validateGoalLoopDecision(row);
+      if (decisionIds.has(decision.id)) throw new Error("RunStore has duplicate goal loop decision");
+      if (decisionSubmissions.has(decision.submissionId)) throw new Error("RunStore has multiple goal loop decisions for one submission");
+      decisionIds.add(decision.id);
+      decisionSubmissions.add(decision.submissionId);
+    }
     for (const collection of COLLECTIONS) {
       if (!Array.isArray(state[collection])) throw new Error(`RunStore data is missing collection: ${collection}`);
     }

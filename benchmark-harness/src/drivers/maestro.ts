@@ -157,6 +157,8 @@ export function extractMissionTokenUsage(output: string, expectedNonce?: string)
 export class MaestroDriver implements AgentDriver {
   readonly name = 'maestro';
   readonly version: string;
+  /** The tool Maestro runs underneath (see `--provider` above): that is what the vanilla arm is compared with. */
+  readonly runtimeProvider = 'opencode';
 
   private readonly binaryPath: string;
   private readonly interactionProfile?: string;

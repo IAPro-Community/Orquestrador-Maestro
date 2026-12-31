@@ -20,7 +20,11 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 class FakeOpenCode {
   constructor() { this.id = "opencode"; this.calls = 0; }
   async detect() { return { id: this.id, installed: true, executable: "fake-opencode" }; }
-  async capabilities() { return capabilities({ headless: true, streaming: true }); }
+  async capabilities() { return capabilities({ headless: true, streaming: true, sandboxControl: this.id === "agy" }); }
+  supportsExplicitModelLock(model) { return this.id === "opencode" && /^[A-Za-z0-9._:+-]+\/[A-Za-z0-9._:+-]+$/u.test(String(model || "")); }
+  async observeModelLock(model) {
+    return { requested: model, observed: [model], source: "test-provider-events", verified: true, code: null };
+  }
   async execute(request) {
     this.calls++;
     this.lastRequest = request;
@@ -34,7 +38,7 @@ class FakeOpenCode {
     };
   }
 }
-async function fixture(t, { testScript, providerId = "opencode", sandbox = "none" } = {}) {
+async function fixture(t, { testScript, providerId = "opencode", sandbox = "none", modelId = "default" } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-executable-once-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const projectRoot = path.join(tmp, "project");
@@ -52,6 +56,10 @@ async function fixture(t, { testScript, providerId = "opencode", sandbox = "none
   await store.createProject({ id: projectId, path: projectRoot });
   const provider = new FakeOpenCode();
   provider.id = providerId;
+  if (modelId === "default") {
+    provider.supportsExplicitModelLock = undefined;
+    provider.observeModelLock = undefined;
+  }
   const app = new MaestroApplication({
     projectRoot, store, providers: new ProviderRegistry([provider]),
     skills: { get: () => null }
@@ -63,7 +71,7 @@ async function fixture(t, { testScript, providerId = "opencode", sandbox = "none
     schemaVersion: 1, projectId, planDigest: hash("plan"), artifactDigest: hash("artifact"),
     maxCostUSD: 0, tasks: [{
       taskId: "task-executable-001", dependsOn: [], providerId: provider.id,
-      modelId: "default", workspaceFingerprint: binding.fingerprint,
+      modelId, workspaceFingerprint: binding.fingerprint,
       headCommit: binding.headCommit, branch: binding.branch,
       promptDigest: hash(description), acceptanceDigest: hash(acceptanceText),
       sandbox, maxAttempts: 1, maxDurationMs: 5000, maxCostUSD: 0
@@ -95,11 +103,29 @@ test("trusted MaestroApplication executes manifest-bound Run exactly once throug
   assert.equal(result.dispatched, true);
   assert.equal((await f.store.getRun(result.runId)).status, "completed");
   assert.equal(f.provider.calls, 1);
+  assert.equal(f.provider.lastRequest.mode, undefined, "non-AGY providers must keep their existing mode selection");
   await assert.rejects(superviseSubmissionOnce({
     store: f.store, submissionId: f.submission.id,
     workerId: "worker-executable-002", ...ports
   }), { code: "SUBMISSION_NOT_CLAIMABLE" });
   assert.equal(f.provider.calls, 1);
+});
+test("approved durable AGY execution pins accept-edits for the isolated worktree", async (t) => {
+  const f = await fixture(t, { providerId: "agy", sandbox: "enabled" });
+  const ports = createApplicationSubmissionPorts({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workspacePath: f.projectRoot, verifyApproval: f.approved,
+    resolveApprovedTask: async () => ({
+      description: f.description, acceptanceText: f.acceptanceText
+    })
+  });
+  const result = await superviseSubmissionOnce({
+    store: f.store, submissionId: f.submission.id,
+    workerId: "worker-executable-agy-001", ...ports
+  });
+  assert.equal(result.submission.status, "COMPLETED");
+  assert.equal(f.provider.lastRequest.mode, "accept-edits");
+  assert.equal(f.provider.lastRequest.sandbox, "enabled");
 });
 test("forged artifact content never calls provider or records dispatch", async (t) => {
   const f = await fixture(t);
@@ -171,7 +197,7 @@ test("supervisor cancellation reaches the real application port and provider exa
   });
   const supervision = superviseSubmissionOnce({
     store: f.store, submissionId: f.submission.id,
-    workerId: "worker-cancel-e2e-01", leaseMs: 2000, heartbeatMs: 200,
+    workerId: "worker-cancel-e2e-01", heartbeatMs: 200,
     ...ports
   });
   await started;
@@ -380,4 +406,59 @@ test("durable dispatch forwards approved sandbox, model and timeout, and uses sc
   assert.notEqual(run.taskId,f.manifest.tasks[0].taskId);
   assert.equal(run.metadata.semanticTaskId,f.manifest.tasks[0].taskId);
   assert.equal(run.metadata.durableSubmissionId,f.submission.id);
+});
+
+test("durable dispatch verifies a certified explicit model and records the observed lock", async t => {
+  const f = await fixture(t, { modelId: "flatt/deepseek-v4.1-flash" });
+  const ports = createApplicationSubmissionPorts({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workspacePath: f.projectRoot, verifyApproval: f.approved,
+    resolveApprovedTask: async () => ({ description: f.description, acceptanceText: f.acceptanceText })
+  });
+  const result = await superviseSubmissionOnce({
+    store: f.store, submissionId: f.submission.id,
+    workerId: "worker-model-lock-001", ...ports
+  });
+  assert.equal(result.submission.status, "COMPLETED");
+  assert.equal(f.provider.lastRequest.model, "flatt/deepseek-v4.1-flash");
+  const run = await f.store.getRun(result.runId);
+  assert.equal(run.metadata.modelLock.verified, true);
+  assert.deepEqual(run.metadata.modelLock.observed, ["flatt/deepseek-v4.1-flash"]);
+});
+
+test("durable dispatch records an unverified explicit model as a failed Run", async t => {
+  const f = await fixture(t, { modelId: "flatt/deepseek-v4.1-flash" });
+  f.provider.observeModelLock = async (model) => ({
+    requested: model, observed: ["flatt/another-model"], source: "test-provider-events",
+    verified: false, code: "MODEL_LOCK_MISMATCH"
+  });
+  const ports = createApplicationSubmissionPorts({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workspacePath: f.projectRoot, verifyApproval: f.approved,
+    resolveApprovedTask: async () => ({ description: f.description, acceptanceText: f.acceptanceText })
+  });
+  const result = await superviseSubmissionOnce({
+    store: f.store, submissionId: f.submission.id,
+    workerId: "worker-model-mismatch-001", ...ports
+  });
+  assert.equal(result.submission.status, "FAILED");
+  assert.equal(f.provider.calls, 1);
+  const run = await f.store.getRun(result.runId);
+  assert.equal(run.status, "failed");
+  assert.equal(run.metadata.modelLock.code, "MODEL_LOCK_MISMATCH");
+  assert.equal(run.metadata.stageBlock, "MODEL_LOCK_MISMATCH");
+});
+
+test("durable dispatch refuses an explicit model when the adapter cannot verify it", async t => {
+  const f = await fixture(t, { modelId: "flatt/deepseek-v4.1-flash" });
+  f.provider.supportsExplicitModelLock = undefined;
+  const ports = createApplicationSubmissionPorts({
+    application: f.app, store: f.store, projectRoot: f.projectRoot,
+    workspacePath: f.projectRoot, verifyApproval: f.approved,
+    resolveApprovedTask: async () => ({ description: f.description, acceptanceText: f.acceptanceText })
+  });
+  await assert.rejects(ports.prepareRun({
+    submission: f.submission, signal: new AbortController().signal
+  }), { code: "MODEL_LOCK_DISPATCH_UNSUPPORTED" });
+  assert.equal(f.provider.calls, 0);
 });

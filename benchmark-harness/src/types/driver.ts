@@ -75,6 +75,8 @@ export interface AgentDriver {
   name: string;
   /** SemVer version string. */
   version: string;
+  /** The tool that really runs the task, when the driver only wraps it (Maestro over OpenCode). Defaults to `name`. */
+  runtimeProvider?: string;
 
   /**
    * Execute a benchmark task.

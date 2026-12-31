@@ -5,6 +5,8 @@ const crypto = require("node:crypto");
 // Internal Maestro admission contract. These identifiers are bound to a
 // project and an immutable reviewed plan; they are never raw execution output.
 const SAFE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+// Task ids follow the manifest shape, which is shorter than ledger identities.
+const TASK_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/i;
 const ALLOWED_PROVIDERS = new Set(["agy", "opencode", "codex", "claude"]);
 const TERMINAL = new Set(["COMPLETED", "FAILED", "BLOCKED", "TIMED_OUT", "CANCELLED"]);
@@ -19,9 +21,40 @@ function validateID(value, name) {
   if (typeof value !== "string" || !SAFE_ID.test(value)) throw bad(name + " must be a safe id of 8..128 characters");
   return value;
 }
+function validateTaskID(value) {
+  if (typeof value !== "string" || !TASK_ID.test(value)) throw bad("taskId must be a safe id of 1..128 characters");
+  return value;
+}
 function validateDigest(value, name) {
   if (typeof value !== "string" || !HASH.test(value)) throw bad(name + " must be an SHA-256 hex digest");
   return value.toLowerCase();
+}
+
+// Links a bounded Goal correction to the chain it continues. Preserved tasks
+// keep their validated Run and are never dispatched again.
+function normalizeCorrection(input) {
+  if (!input || typeof input !== "object" || !Number.isInteger(input.iteration) ||
+      input.iteration < 1 || input.iteration > 6) throw bad("invalid correction binding");
+  const map = (value, entry) => {
+    if (value === undefined) return Object.freeze({});
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw bad("correction binding map must be an object");
+    }
+    const keys = Object.keys(value).sort();
+    if (keys.length > 32) throw bad("correction binding map exceeds 32 tasks");
+    return Object.freeze(Object.fromEntries(keys.map((taskId) =>
+      [validateTaskID(taskId), Object.freeze(entry(value[taskId]))])));
+  };
+  return Object.freeze({
+    rootSubmissionId: validateID(input.rootSubmissionId, "rootSubmissionId"),
+    parentSubmissionId: validateID(input.parentSubmissionId, "parentSubmissionId"),
+    iteration: input.iteration,
+    preserved: map(input.preserved, (value) => ({
+      runId: validateID(value?.runId, "runId"),
+      submissionId: validateID(value?.submissionId, "submissionId")
+    })),
+    feedbackRuns: map(input.feedbackRuns, (runId) => validateID(runId, "runId"))
+  });
 }
 
 function normalizeAdmission(input) {
@@ -83,7 +116,8 @@ function normalizeAdmission(input) {
     projectId, planDigest, artifactDigest, workspaceFingerprint, approvalDigest,
     taskCount, providers: Object.freeze([...providers]), maxAttempts, maxDurationMs, maxCostUSD,
     ...(manifestId ? { manifestId } : {}),
-    ...(extraWorkspaceFingerprints ? { extraWorkspaceFingerprints } : {})
+    ...(extraWorkspaceFingerprints ? { extraWorkspaceFingerprints } : {}),
+    ...(input.correction === undefined ? {} : { correction: normalizeCorrection(input.correction) })
   };
   const requestDigest = crypto.createHash("sha256").update(JSON.stringify(immutable)).digest("hex");
   return Object.freeze({ clientKey, requestDigest, ...immutable });
@@ -95,6 +129,12 @@ function validateWorker(ownerId, fence, leaseMs) {
   if (leaseMs !== undefined && (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 600_000)) {
     throw bad("leaseMs must be between 1000 and 600000");
   }
+}
+// A paused correction is stored as RECONCILIATION_REQUIRED plus this marker. Workers of older versions refuse the whole
+// store on an unknown status and ignore unknown fields, but none of them ever claims this status.
+function isPausedCorrection(row) {
+  return Boolean(row?.pause && row.correction && row.status === "RECONCILIATION_REQUIRED" &&
+    row.runId === null && row.preparedRunId == null && row.taskRuns === undefined);
 }
 function isTerminal(status) { return TERMINAL.has(status); }
 function isWorkspaceOccupied(status) { return ACTIVE.has(status); }
@@ -158,7 +198,7 @@ function validateAdmissionLedger(rows) {
       const bindings = Object.entries(row.taskRuns);
       if (bindings.length > 32) throw bad("task Run bindings exceed the manifest size", "RUN_STORE_CORRUPTED");
       for (const [taskId, runId] of bindings) {
-        if (!SAFE_ID.test(taskId) || typeof runId !== "string" || !SAFE_ID.test(runId)) {
+        if (!TASK_ID.test(taskId) || typeof runId !== "string" || !SAFE_ID.test(runId)) {
           throw bad("invalid task Run binding", "RUN_STORE_CORRUPTED");
         }
       }
@@ -210,5 +250,5 @@ function validateAdmissionLedger(rows) {
   return rows;
 }
 
-module.exports = { normalizeAdmission, validateID, validateDigest, validateWorker, isTerminal,
+module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal, isPausedCorrection,
   isWorkspaceOccupied, validateAdmissionLedger, bad };

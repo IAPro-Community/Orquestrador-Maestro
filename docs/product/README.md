@@ -8,8 +8,8 @@ Código e testes vencem documentação: tudo aqui precisa de evidência no repos
 | Arquivo | Papel |
 |---|---|
 | `CAPABILITY_MATRIX.json` | Matriz estruturada canônica (capabilities, tools, runtimeProviders). Validada por `tests/product-capability-matrix.test.js`. |
-| `PRODUCT_SPEC.md` | Referência completa do produto (identidade, arquitetura, entidades, fluxo, capabilities comprovadas, limitações). |
-| `PRODUCT_BRIEF.md` | Versão executiva (o que é, para quem, problema, funcionamento, diferenciais, começo). |
+| `PRODUCT_SPEC.md` | Documento único do produto (identidade, arquitetura, entidades, fluxo, capabilities comprovadas, limitações). |
+| `PRODUCT.md`, `PRODUCT_BRIEF.md` | Ponteiros para `PRODUCT_SPEC.md`, mantidos para não quebrar links. |
 | `POSITIONING.md` | Categoria, tagline, proposta de valor, anti-positioning. |
 | `USE_CASES.md` | Cenários reais com limites explícitos. |
 | `GLOSSARY.md` | Definições formais dos conceitos do produto. |

@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import type { AgentDriver, DriverExecuteOptions, DriverResult, ToolUsage } from '../types/driver.js';
 import type { TokenUsage } from '../types/tokens.js';
 import { TokenSource, TokenConfidence } from '../types/tokens.js';
@@ -27,25 +28,35 @@ export class OpenCodeDriver implements AgentDriver {
   private readonly binaryPath: string;
   private readonly commandPrefixArgs: string[];
   private readonly baseEnvironment: NodeJS.ProcessEnv;
+  private standalone: boolean | undefined;
 
-  constructor(options?: { binaryPath?: string; version?: string; commandPrefixArgs?: string[]; baseEnvironment?: NodeJS.ProcessEnv }) {
+  constructor(options?: { binaryPath?: string; version?: string; cliMajor?: 1 | 2; commandPrefixArgs?: string[]; baseEnvironment?: NodeJS.ProcessEnv }) {
     this.binaryPath = options?.binaryPath ?? 'opencode';
     this.commandPrefixArgs = [...(options?.commandPrefixArgs ?? [])];
     this.baseEnvironment = { ...(options?.baseEnvironment ?? process.env) };
     this.version = options?.version ?? '0.1.0';
+    // Driver version and CLI version are independent. CI pins OpenCode v1.
+    // Without an explicit major, the binary that will run the task is asked once.
+    this.standalone = options?.cliMajor === undefined ? undefined : options.cliMajor === 2;
   }
 
   async isAvailable(): Promise<boolean> {
+    return (await this.readVersion()) !== '';
+  }
+
+  /** `--version` output of the configured binary, or an empty string when it cannot run. */
+  private readVersion(): Promise<string> {
     return new Promise((resolve) => {
       const proc = spawn(this.binaryPath, [...this.commandPrefixArgs, '--version'], {
         timeout: 5_000,
+        killSignal: 'SIGKILL',
         env: this.baseEnvironment,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
       proc.stdout.on('data', (d) => (stdout += d.toString()));
-      proc.on('close', () => resolve(stdout.trim().length > 0));
-      proc.on('error', () => resolve(false));
+      proc.on('close', code => resolve(code === 0 ? stdout.trim() : ''));
+      proc.on('error', () => resolve(''));
     });
   }
 
@@ -56,11 +67,14 @@ export class OpenCodeDriver implements AgentDriver {
   }
 
   private async executeOnce(task: string, options: DriverExecuteOptions): Promise<DriverResult> {
+    // OpenCode 2.x otherwise attaches to the user's shared background service. Asked before the clock starts.
+    this.standalone ??= Number(/(\d+)\.\d+\.\d+/.exec(await this.readVersion())?.[1] ?? 0) >= 2;
     const startMs = Date.now();
 
     const args = [
       ...this.commandPrefixArgs,
       'run',
+      ...(this.standalone ? ['--standalone'] : []),
       '--model', options.model,
       '--format', 'json',
       task,
@@ -72,8 +86,13 @@ export class OpenCodeDriver implements AgentDriver {
 
     try {
       const result = await new Promise<{ stdout: string; stderr: string; code: number }>((resolve, reject) => {
+        // OpenCode v2 can start a private server outside the CLI process group.
+        const managed = this.standalone
+          ? createRequire(import.meta.url)('../../../runtime/providers/managed-process.js')
+          : null;
         const proc = spawn(this.binaryPath, args, {
           cwd: options.workspace,
+          detached: managed?.ownProcessGroup ?? false,
           stdio: ['ignore', 'pipe', 'pipe'],
           env: { ...this.baseEnvironment, ...(options.env ?? {}) },
         });
@@ -87,7 +106,8 @@ export class OpenCodeDriver implements AgentDriver {
         let timedOut = false;
         const timer = setTimeout(() => {
           timedOut = true;
-          proc.kill('SIGKILL');
+          if (managed) managed.signalManagedProcess(proc, 'SIGKILL');
+          else proc.kill('SIGKILL');
           proc.stdout.destroy();
           proc.stderr.destroy();
           resolve({ stdout, stderr: stderr + '\nagent-error: timeout', code: 1 });

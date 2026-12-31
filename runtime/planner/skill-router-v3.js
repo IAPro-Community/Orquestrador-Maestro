@@ -1,9 +1,8 @@
 "use strict";
 
-const fs = require("node:fs");
 const os = require("node:os");
-const path = require("node:path");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { readRouterConfig } = require("./router-config");
 const { SkillRegistry } = require("../skills/registry");
 const { classifyComplexity } = require("./complexity-gate");
 
@@ -103,15 +102,19 @@ function strongestEvidence(evidence) {
   )[0] || null;
 }
 
+function stringArray(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
 function routingSignalSummary(record, options = {}) {
-  const capabilities = new Set(record?.contract?.capabilities || []);
-  const stackMatches = (options.stackCapabilities || []).filter((capability) => capabilities.has(capability));
-  const scopeMatches = (options.scopeCapabilities || []).filter((capability) => capabilities.has(capability));
-  const memoryHint = (options.memorySkillHints || []).includes(record.id);
+  const capabilities = new Set(stringArray(record?.contract?.capabilities));
+  const stackMatches = stringArray(options.stackCapabilities).filter((capability) => capabilities.has(capability));
+  const scopeMatches = stringArray(options.scopeCapabilities).filter((capability) => capabilities.has(capability));
+  const memoryHint = stringArray(options.memorySkillHints).includes(record.id);
   const contextProvided = Array.isArray(options.availableContext);
-  const availableContext = new Set(options.availableContext || []);
+  const availableContext = new Set(stringArray(options.availableContext));
   const missingContext = contextProvided
-    ? (record?.contract?.context?.required || []).filter((item) => !availableContext.has(item))
+    ? stringArray(record?.contract?.context?.required).filter((item) => !availableContext.has(item))
     : [];
 
   const bonus =
@@ -122,10 +125,10 @@ function routingSignalSummary(record, options = {}) {
 
   return Object.freeze({
     bonus,
-    stackMatches: Object.freeze([...stackMatches]),
-    scopeMatches: Object.freeze([...scopeMatches]),
+    stackMatches: Object.freeze([...new Set(stackMatches)]),
+    scopeMatches: Object.freeze([...new Set(scopeMatches)]),
     memoryHint,
-    missingContext: Object.freeze([...missingContext])
+    missingContext: Object.freeze([...new Set(missingContext)])
   });
 }
 
@@ -171,9 +174,7 @@ class SkillRouterV3 {
   }
 
   _loadJson(filename, fallback) {
-    const filePath = path.join(this.maestroRoot, filename);
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return readRouterConfig(this.maestroRoot, filename) || fallback;
   }
 
   get aliases() {
@@ -204,7 +205,10 @@ class SkillRouterV3 {
     const rawIntent = String(intent || "").trim();
     const normalizedIntent = normalizeText(rawIntent);
     const complexity = classifyComplexity(rawIntent, options);
-    const records = this.registry.list();
+    const listedRecords = this.registry.list();
+    const records = Array.isArray(listedRecords)
+      ? listedRecords.filter((record) => record && typeof record === "object" && typeof record.id === "string" && record.id)
+      : [];
     const byId = new Map(records.map((record) => [record.id, record]));
     const evidenceById = new Map();
     const negativeById = new Map();
@@ -271,7 +275,7 @@ class SkillRouterV3 {
       if (!contract || !["maestro-core", "maestro-domain"].includes(contract.origin)) continue;
       if (contract.maturity === "deprecated") continue;
 
-      for (const negative of contract.routing?.doNotUseWhen || []) {
+      for (const negative of stringArray(contract.routing?.doNotUseWhen)) {
         if (negativeRouteMatches(rawIntent, negative)) {
           const matches = negativeById.get(record.id) || [];
           matches.push(negative);
@@ -279,7 +283,7 @@ class SkillRouterV3 {
         }
       }
 
-      for (const trigger of contract.routing?.useWhen || []) {
+      for (const trigger of stringArray(contract.routing?.useWhen)) {
         const normalizedTrigger = normalizeText(trigger);
         if (!normalizedTrigger) continue;
         if (normalizedIntent === normalizedTrigger) {
@@ -303,14 +307,15 @@ class SkillRouterV3 {
     }
 
     for (const [routeId, route] of Object.entries(this.routerDocument.capabilityRoutes || {})) {
-      const matched = (route.triggers || []).find((trigger) => phraseMatches(normalizedIntent, trigger));
+      if (!route || typeof route !== "object") continue;
+      const matched = stringArray(route.triggers).find((trigger) => phraseMatches(normalizedIntent, trigger));
       if (!matched) continue;
       const requiredCapabilities = CAPABILITY_ROUTE_MAP[routeId] || [];
-      for (const skillId of route.skills || []) {
+      for (const skillId of stringArray(route.skills)) {
         const record = byId.get(skillId);
         if (!record || !["maestro-core", "maestro-domain"].includes(record.contract?.origin)) continue;
         if (requiredCapabilities.length > 0
-          && !record.contract.capabilities.some((capability) => requiredCapabilities.includes(capability))) {
+          && !stringArray(record.contract?.capabilities).some((capability) => requiredCapabilities.includes(capability))) {
           rejected.push(Object.freeze({
             id: skillId,
             reason: "capability-mismatch",
@@ -342,6 +347,7 @@ class SkillRouterV3 {
 
     for (const [skillId, evidence] of evidenceById.entries()) {
       const record = byId.get(skillId);
+      if (!record) continue;
       const strongest = strongestEvidence(evidence);
       const explicit = evidence.some((item) => item.kind === "explicit" || item.kind === "alias-exact");
       const negatives = negativeById.get(skillId) || [];
@@ -382,7 +388,7 @@ class SkillRouterV3 {
 
     if (primary && complexity.budget.maxSkills > 1) {
       const chain = this.chains.chains?.[primary.id];
-      for (const allowedId of chain?.mayInvoke || []) {
+      for (const allowedId of stringArray(chain?.mayInvoke)) {
         if (selectedRecords.length >= complexity.budget.maxSkills) break;
         const candidate = candidates.find((entry) => entry.id === allowedId);
         if (!candidate || selectedRecords.some((record) => record.id === candidate.id)) continue;

@@ -6,13 +6,13 @@ O release segue um único contrato: a versão do `package.json`, do `package-loc
 
 ## Fluxo do mantenedor
 
-O cutover para publicação exclusiva pela `main` está descrito em [BRANCH_RELEASE_TRANSITION.md](architecture/BRANCH_RELEASE_TRANSITION.md). A política já exige `main`: toda release nova nasce dela, e `v1` fica congelada como referência de compatibilidade da linha 1.x. Enquanto o merge `v1` → `main` não estiver confirmado no remoto, a `main` ainda não contém a linha 1.x.
+O cutover para publicação exclusiva pela `main` está descrito em [BRANCH_RELEASE_TRANSITION.md](architecture/BRANCH_RELEASE_TRANSITION.md) e já foi executado. Toda release nova nasce de `main`, com SHA homologado e autorização explícita; `v1` fica congelada como referência histórica de compatibilidade da linha 1.x.
 
 1. Atualize `package.json`, `package-lock.json`, os dois manifestos em `plugins/maestro-openai/`, os bootstraps e `docs/product/CAPABILITY_MATRIX.json`. Crie a seção correspondente no `CHANGELOG.md`.
 2. Rode `npm ci`, `npm run verify:pr`, `npm run validate` e `npm run skills:contract-audit:strict`. O gate de ancestralidade usa `origin/main`; para validar histórico da linha 1.x, use `VERIFY_BASE_REF=origin/v1`.
-3. Integre o candidato homologado em `main`. Alterar a versão ou fazer push não autoriza criar tags nem publicar. Verifique se os workflows manuais desta revisão já estão presentes na branch de publicação antes de alterar a versão.
+3. Integre o candidato homologado em `main`. Alterar a versão ou fazer push não autoriza criar tags nem publicar. Verifique se os workflows manuais desta revisão já estão presentes em `main` antes de alterar a versão.
 
-> **Release candidate:** a linha 1.2 começou em `1.2.0-rc.1` no dist-tag npm `next`, marcada como prerelease no GitHub. Ao promover a `1.2.0` estável em `latest`, o motor de publicação gradua o canal `next` para `1.2.0` somente se ele ainda apontar para uma RC da mesma versão; a versão `1.2.0-rc.4` continua publicada e imutável. O `orquestrador-maestro update` promove a instalação RC para a estável da mesma linha `major.minor`. O gate de ancestralidade exige que o commit da tag já esteja em `origin/main`. Um número de versão já publicado no npm não pode ser reutilizado: correções saem como `1.2.0-rc.3`.
+> **Histórico de release candidate:** a linha 1.2 começou em `1.2.0-rc.1` no dist-tag npm `next`, marcada como prerelease no GitHub. Ao promover a `1.2.0` estável em `latest`, o motor de publicação graduou o canal `next` para `1.2.0` porque ainda apontava para uma RC da mesma versão; `1.2.0-rc.4` continua publicada e imutável. O `orquestrador-maestro update` promove a instalação RC para a estável da mesma linha `major.minor`. O gate de ancestralidade exige que o commit da tag já esteja em `origin/main`. Uma versão já publicada no npm nunca pode ser reutilizada; confirme no registry o identificador inédito da próxima correção ou RC.
 
 O script PowerShell local é exclusivamente validatório (inclusive RC):
 
@@ -26,7 +26,7 @@ Os parâmetros legados `-CreateTag` e `-PushTag` são rejeitados. O script usa o
 
 A criação de tags e a publicação são duas operações independentes e manuais. Nenhum push ou tag aciona a publicação nesta revisão.
 
-1. Execute Tests e Security checks na branch de release oficial, para o SHA final exato. Runs de PR não certificam o commit da tag, porque podem testar um merge sintético. O gate exige branch, SHA e tentativa exatos, os treze jobs da matriz Tests e os dois de Security, além de suas etapas obrigatórias. Rejeita runs ausentes, pendentes, cancelados, falhos ou com etapas essenciais ignoradas.
+1. Execute Tests e Security checks em `main`, para o SHA final exato. Runs de PR não certificam o commit da tag, porque podem testar um merge sintético. O gate exige branch, SHA e tentativa exatos, os treze jobs da matriz Tests e os dois de Security, além de suas etapas obrigatórias. Rejeita runs ausentes, pendentes, cancelados, falhos ou com etapas essenciais ignoradas.
 2. Dispare `Prepare authorized release tag` na branch `main`, informe `expected_sha` completo e confirme `confirm`. O workflow cria a tag anotada, mas não publica.
 3. Dispare [Release](../.github/workflows/release.yml) nessa mesma branch, com `tag`, `expected_sha` e `confirm`. O checkout da tag precisa corresponder ao SHA aprovado e estar na ancestralidade da linha oficial. O environment `npm-release` continua necessário.
 
@@ -80,7 +80,7 @@ do mantenedor, não uma aprovação automatizada de CI.
 
 ### Publicação local autorizada (alternativa administrativa à CI hospedada)
 
-O fluxo local é uma operação de mantenedor para a linha 1.x; não transforma
+O fluxo local é uma operação administrativa excepcional para a linha canônica; não transforma
 uma evidência local em aprovação da CI. Use somente se a execução hospedada
 estiver indisponível e o owner tiver autorizado a exceção na #86, indicando
 SHA, versão, SHA-256 e plataformas/gates não homologados. Não execute
@@ -89,16 +89,17 @@ do GitHub não serializa processos externos. Confirme janela exclusiva,
 restrições de tags e credenciais npm/GitHub escopadas, sem exportá-las
 para o ambiente de testes. Não desative as proteções hospedadas.
 
-1. Prepare uma versão npm inédita (por exemplo RC.2), confirme que a branch
-   oficial `v1` contém o SHA final e rode a homologação novamente nesse SHA.
+1. Prepare uma versão npm inédita (para RC, confirme o próximo identificador
+   disponível no registry), confirme que a branch canônica `main`
+   contém o SHA final e rode a homologação novamente nesse SHA.
    O diretório de evidências é exibido pelo script. Não reutilize RC.1.
 2. Com autorização separada para criar tag, confira `git rev-parse HEAD`,
    a versão e o SHA no GitHub; crie uma tag anotada imutável no SHA aprovado
-   e envie apenas essa tag (por exemplo `git tag -a v1.2.0-rc.3 -m "Release v1.2.0-rc.3"`
-   e `git push origin refs/tags/v1.2.0-rc.3`). Não force ou mova tags.
+   e envie apenas essa tag (por exemplo `git tag -a vX.Y.Z-rc.N -m "Release vX.Y.Z-rc.N"`
+   e `git push origin refs/tags/vX.Y.Z-rc.N`). Não force ou mova tags.
    Esse passo exige autorização do owner e deve respeitar o ruleset.
 3. Abra um ambiente de publicação separado, com acesso npm e `gh`
-   configurados. No checkout limpo da `v1` autorizada, execute:
+   configurados. No checkout limpo do SHA autorizado em `main`, execute:
 
    ```bash
    bash scripts/publish-local-release.sh DIRETORIO_EVIDENCIA SHA_COMPLETO SHA256_APROVADO --confirm

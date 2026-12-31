@@ -117,11 +117,12 @@ function defaultTelemetryConfig() {
 function normalizeTelemetryConfig(config) {
   const rawConfig = config && typeof config === "object" ? config : {};
   const hasCurrentConsent = rawConfig.consentVersion === telemetryConsentVersion;
+  const enabled = hasCurrentConsent && rawConfig.enabled === true;
 
   return {
     ...defaultTelemetryConfig(),
     ...rawConfig,
-    enabled: hasCurrentConsent && rawConfig.enabled !== false,
+    enabled,
     provider: rawConfig.provider || defaultTelemetryProvider,
     endpoint: rawConfig.endpoint || defaultTelemetryEndpoint(),
     consentVersion: hasCurrentConsent ? telemetryConsentVersion : (rawConfig.consentVersion || 0)
@@ -151,7 +152,8 @@ function readTelemetryConfig() {
 function writeTelemetryConfig(config) {
   const configPath = getTelemetryConfigPath();
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  fs.chmodSync(configPath, 0o600);
 }
 
 function telemetryDisabledByEnv() {
@@ -193,7 +195,8 @@ function sanitizeFlags(args) {
   const flags = [];
   for (const arg of normalized) {
     if (arg.startsWith("--")) {
-      flags.push(arg);
+      // Flag names only: --x=VALUE may carry a secret.
+      flags.push(arg.split("=", 1)[0]);
     }
   }
   return Array.from(new Set(flags)).sort();
@@ -574,17 +577,43 @@ function handleDesktopHookCommand(args) {
   return 0;
 }
 
-function handleRouteCommand(args) {
+function modelCatalogFromProfiles() {
+  const path = require("node:path");
+  const { listProfiles, getProfile } = require(path.join(rootDir, "runtime", "interaction", "profiles"));
+  try {
+    const listed = typeof listProfiles === "function" ? listProfiles() : [];
+    const profiles = (Array.isArray(listed) ? listed : []).map((item) => {
+      try { return item?.invalid ? null : getProfile(item.id); } catch { return null; }
+    }).filter(Boolean);
+    const seen = new Set();
+    const entries = [];
+    for (const profile of profiles) {
+      for (const role of ["planner", "executor", "reviewer"]) {
+        const spec = profile?.[role];
+        const model = spec?.model || (typeof spec === "string" && spec.includes("/") ? spec.split("/").slice(1).join("/") : null);
+        const provider = spec?.provider || (typeof spec === "string" && spec.includes("/") ? spec.split("/")[0] : null);
+        if (!provider || !model) continue;
+        const key = `${provider}:${model}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push({ provider, id: model, source: "profile", homologation: null });
+      }
+    }
+    return entries;
+  } catch { return []; }
+}
+
+async function handleRouteCommand(args) {
   const [subcommand = "explain", ...rest] = args;
   if (subcommand !== "explain") {
     throw new Error("Uso: orquestrador-maestro route explain [--json] \"objetivo\"");
   }
-  const options = parseRuntimeArgs(rest, ["--project-path", "--complexity"], ["--json", "--compact"]);
+  const options = parseRuntimeArgs(rest, ["--project-path", "--complexity", "--benchmark-evidence"], ["--json", "--compact"]);
   const description = options.values.join(" ").trim();
   if (!description) throw new Error('Informe a intenção: orquestrador-maestro route explain "tarefa"');
 
   const { SkillRouterV3 } = require(path.join(rootDir, "runtime", "planner", "skill-router-v3"));
-  const installedRoot = resolveMaestroRoot({ home: process.env.HOME || process.env.USERPROFILE || os.homedir() });
+  const installedRoot = resolveMaestroRoot();
   const bundledRoot = path.join(rootDir, "orquestrador");
   const maestroRoot = hasV3SkillManifest(installedRoot) ? installedRoot : bundledRoot;
   const router = new SkillRouterV3({ maestroRoot });
@@ -603,14 +632,38 @@ function handleRouteCommand(args) {
     ...routingSignals,
     overrideLevel: options.complexity || undefined
   });
+  const { routingDecision, explainRoutingDecision } = require(path.join(rootDir, "runtime", "planner", "routing-strategy"));
+  const { loadRoutingEvidence, loadBenchmarkEvidence } = require(path.join(rootDir, "runtime", "interaction", "routing-evidence"));
+  const benchmarkRuns = options.benchmarkEvidence
+    ? loadBenchmarkEvidence({ root: options.benchmarkEvidence })
+    : [];
+  const projectId = options.compact
+    ? null
+    : require(path.join(rootDir, "runtime", "application", "maestro-application")).projectIdForPath(workspacePath);
+  const evidence = await loadRoutingEvidence({
+    root: workspacePath,
+    ...(projectId ? { projectId } : {}),
+    ...(benchmarkRuns.length ? { benchmarkRuns } : {})
+  });
+  const modelRouting = routingDecision({
+    description,
+    complexity: String(explained.result.complexity?.level || "STANDARD").toLowerCase(),
+    kind: "implementation",
+    risk: routingSignals.stackCapabilities.includes("security"),
+    observed: evidence.summary,
+    modelCatalog: modelCatalogFromProfiles(),
+    domain: routingSignals.stackCapabilities[0] || routingSignals.stack[0] || null,
+    contextExtent: routingSignals.changedFiles.length * 200,
+    preference: "balanced"
+  });
 
   if (options.compact) {
     const { compactNativeRoute } = require(path.join(rootDir, "runtime", "integrations", "harness", "routing"));
     console.log(JSON.stringify(compactNativeRoute(explained.result)));
   } else if (options.json) {
-    console.log(JSON.stringify(explained.result, null, 2));
+    console.log(JSON.stringify({ ...explained.result, modelRouting }, null, 2));
   } else {
-    console.log(explained.text);
+    console.log(explained.text + "\n\n" + explainRoutingDecision(modelRouting));
   }
   return 0;
 }

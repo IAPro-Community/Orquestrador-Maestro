@@ -92,6 +92,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help
@@ -112,6 +114,39 @@ jobs:
       - name: Cleanup
         if: always() && runner.os == 'Linux'
         run: npm uninstall -g @iapro/orquestrador-maestro-cli
+
+  omp-tui:
+    name: Real OMP TUI with simulated providers (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Ubuntu blocks unprivileged namespaces by default; bubblewrap needs them to isolate the project's checks.
+      - name: Install tmux and bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tmux bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install the pinned OMP and Bun in an isolated folder
+        run: sh scripts/omp-isolated-install.sh "$RUNNER_TEMP/omp"
+
+      - name: Drive the real TUI
+        env:
+          MAESTRO_OMP_E2E_REQUIRED: "1"
+        run: MAESTRO_OMP_ISO="$RUNNER_TEMP/omp" node --test tests/e2e/omp-tui.e2e.test.js
 
   homologation:
     name: "Issue #44 homologation — ${{ matrix.os }}"
@@ -221,6 +256,8 @@ jobs:
       - name: CLI smoke tests
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help
@@ -308,6 +345,8 @@ jobs:
       - name: CLI smoke tests
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help

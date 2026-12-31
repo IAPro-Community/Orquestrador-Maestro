@@ -1,7 +1,7 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
+const { sameRealPath } = require("../path-identity");
 
 const EVENT_TYPES = new Set([
   "run.created", "run.started", "run.completed", "run.failed",
@@ -20,8 +20,7 @@ function invalid(message) {
   return error;
 }
 function sameProject(a, b) {
-  try { return fs.realpathSync(a) === fs.realpathSync(b); }
-  catch { return false; }
+  return sameRealPath(a, b);
 }
 function createRunObserver({ projectRoot, runtime }) {
   const root = path.resolve(projectRoot || process.cwd());

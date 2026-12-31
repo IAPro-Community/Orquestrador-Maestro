@@ -6,6 +6,8 @@ Escolha o ponto de entrada conforme o que você quer fazer:
 
 | Próximo passo | Guia |
 | --- | --- |
+| Saber o que mudou na 1.5.0 | [Novidades e atualização](releases/v1.5.0.md) |
+| Pedir mudanças pelo terminal | [Maestro CLI](maestro-cli/README.md) |
 | Instalar | [Guia de instalação](installation.md) |
 | Usar com uma IA | [Guia operacional](ai-agent-operating-guide.md) |
 | Entender o contexto | [Economia de contexto](context-economy.md) |

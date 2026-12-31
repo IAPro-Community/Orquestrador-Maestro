@@ -12,7 +12,8 @@ const { estimateCost, addCosts, loadPricing } = require("../telemetry/cost-estim
 const HASH = /^[a-f0-9]{64}$/;
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const DECISIONS = new Set(["PASS", "CORRECTIVE_REVIEW", "BLOCKED_NEEDS_USER"]);
-const MAX_EVIDENCE_ITEMS = 10;
+const MAX_EVIDENCE_ITEMS = 20;
+const MAX_TASK_IDS = 32;
 
 function diagnosticCode(error, fallback) {
   const code = String(error?.code || "");
@@ -53,8 +54,13 @@ function validateGoalLoopDecision(row) {
       typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt)) ||
       !Array.isArray(row.failedTaskIds) || !Array.isArray(row.affectedTaskIds) ||
       !Array.isArray(row.preservedTaskIds) ||
+      [row.failedTaskIds, row.affectedTaskIds, row.preservedTaskIds]
+        .some((ids) => ids.length > MAX_TASK_IDS || new Set(ids).size !== ids.length) ||
       [...row.failedTaskIds, ...row.affectedTaskIds, ...row.preservedTaskIds]
-        .some((id) => typeof id !== "string" || !SAFE_ID.test(id))) {
+        .some((id) => typeof id !== "string" || !SAFE_ID.test(id)) ||
+      (row.decision === "CORRECTIVE_REVIEW" &&
+        row.failedTaskIds.some((id) => !row.affectedTaskIds.includes(id))) ||
+      row.affectedTaskIds.some((id) => row.preservedTaskIds.includes(id))) {
     throw bad("malformed goal loop decision payload", "RUN_STORE_CORRUPTED");
   }
   if (row.failureFingerprints !== undefined) {
@@ -145,7 +151,11 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
     .filter((dep) => taskOutcomes[dep] && taskOutcomes[dep] !== "completed");
   const results = new Map();
   for (const task of manifest.tasks) {
-    const runId = submission.taskRuns?.[task.taskId];
+    // A correction keeps earlier validated Runs under their own submission.
+    const preserved = submission.correction?.preserved?.[task.taskId];
+    const runId = preserved?.runId || submission.taskRuns?.[task.taskId];
+    const owner = preserved ? await store.getRunSubmission(preserved.submissionId) : submission;
+    if (preserved && !owner) throw bad("preserved Run owner submission is missing", "RUN_STORE_CORRUPTED");
     if (!runId) {
       const deps = failedDeps(task.taskId);
       results.set(task.taskId, {
@@ -171,12 +181,12 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
       // trusting arbitrary provider text or cross-run receipts.
       const rawEvidence = await store.listEvidence({ runId }) || [];
       const modern = run.metadata?.durableSubmissionId || run.metadata?.durableManifestId;
-      const boundTask = (modern ? matchesDurableTask(run, await store.getTask(run.taskId), submission, task.taskId) : run.taskId === task.taskId) &&
+      const boundTask = (modern ? matchesDurableTask(run, await store.getTask(run.taskId), owner, task.taskId) : run.taskId === task.taskId) &&
         run.metadata?.semanticTaskId === task.taskId &&
         run.metadata?.semanticTask?.id === task.taskId;
       // Old, unclassified evidence or agent-reported claims are not proof.
-      // No current adapter is authorized to mint DETERMINISTIC_VERIFIED
-      // criterion receipts; the future trusted verifier must issue those.
+      // Only Maestro's run of an approved check mints DETERMINISTIC_VERIFIED
+      // criterion receipts; provider claims are recorded as AGENT_REPORTED.
       const evidence = verification?.runId === runId && boundTask &&
         run.metadata?.evidencePolicyVersion === 1
         ? rawEvidence.filter((item) => item?.runId === runId &&
@@ -184,6 +194,8 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
             item.producer === "DETERMINISTIC_VERIFIED" &&
             item.metadata?.provenance === "DETERMINISTIC_VERIFIED")
           .slice(0, MAX_EVIDENCE_ITEMS)
+          // Binding checked above: completion rules key on the plan task id.
+          .map((item) => ({ ...item, taskId: task.taskId }))
         : [];
       results.set(task.taskId, {
         status: "completed",
@@ -195,11 +207,17 @@ async function collectTaskResults({ store, manifest, submission, taskOutcomes })
     } else {
       results.set(task.taskId, {
         status: "failed",
+        // Only a verifier that ran on untouched inputs justifies a correction.
+        correctable: verification?.status === "failed" &&
+          verification.metadata?.inputIntegrity?.status === "BOUNDED_INPUTS_MATCH",
         error: `task run ended ${run.status}`,
         verification,
         failureFingerprint: failureFingerprint({
           taskId: task.taskId, runStatus: run.status,
-          verificationStatus: verification?.status
+          verificationStatus: manifest.goalPolicy
+            ? JSON.stringify((verification?.checks || []).filter((check) => check.exitCode !== 0)
+              .map((check) => [check.name, check.exitCode]))
+            : verification?.status
         })
       });
     }
@@ -250,28 +268,83 @@ async function collectSubmissionCost({ store, submission, history = [], pricing 
   const usages = [];
   const taskRuns = submission?.taskRuns && typeof submission.taskRuns === "object" ? submission.taskRuns : {};
   for (const runId of Object.values(taskRuns)) {
-    if (typeof runId !== "string" || !SAFE_ID.test(runId)) continue;
-    const executions = await store.listExecutions({ runId });
-    for (const execution of Array.isArray(executions) ? executions : []) {
-      const usage = execution?.metadata?.usage;
-      if (usage && typeof usage === "object") usages.push(usage);
-    }
+    const executions = typeof runId === "string" && SAFE_ID.test(runId)
+      ? await store.listExecutions({ runId }) : null;
+    // A dispatched Run counts at least once, as in providerCalls(). Preserve
+    // missing telemetry so the estimator marks the whole total unknown.
+    if (!Array.isArray(executions) || executions.length === 0) usages.push(null);
+    else for (const execution of executions) usages.push(execution?.metadata?.usage);
   }
   const current = estimateCost({ usages, pricing });
+  // What was certainly spent, even when another call reported nothing. Never shown as the total.
+  const knownUSD = usages.map((usage) => estimateCost({ usages: [usage], pricing }).usd)
+    .filter((usd) => usd !== null).reduce((sum, usd) => addCosts([sum, usd]), 0);
   // The stored `totalCostUSD` is cumulative, so only the highest iteration is
   // added to; summing every record would count previous spend twice.
   const latest = history.reduce((best, row) =>
     (best === null || (Number(row?.iteration) || 0) > (Number(best?.iteration) || 0) ? row : best), null);
   const priorTotal = latest ? (latest.usage?.totalCostUSD ?? null) : 0;
   const total = current.usd === null ? null : addCosts([priorTotal, current.usd]);
+  let basis = current.basis;
+  if (latest && current.usd !== null) {
+    const priorBasis = latest.usage?.costBasis ?? null;
+    const priorHasCost = typeof priorTotal === "number" && priorTotal > 0;
+    if (current.invocations === 0) basis = priorBasis || (priorHasCost ? "mixed" : basis);
+    else if (priorBasis ? priorBasis !== current.basis : priorHasCost) basis = "mixed";
+  }
   return Object.freeze({
     currentUSD: current.usd,
+    knownUSD,
     totalCostUSD: total,
-    basis: current.basis,
+    basis,
     reason: current.usd === null ? (current.unknown[0]?.reason || "COST_UNAVAILABLE") : null,
     unknown: current.unknown,
     invocations: current.invocations
   });
+}
+
+// Maximum number of corrections; a full chain has the original submission
+// plus up to six corrections (seven links), matching normalizeCorrection's
+// iteration bound.
+const GOAL_CHAIN_DEPTH = 6;
+
+/** The original submission followed by every correction up to this one. */
+async function goalChain(store, submission) {
+  const chain = [submission];
+  const seen = new Set([submission?.id]);
+  while (chain[0].correction) {
+    const parentId = chain[0].correction.parentSubmissionId;
+    if (seen.has(parentId) || chain.length > GOAL_CHAIN_DEPTH) {
+      throw bad("correction chain is corrupt or exceeds the allowed depth", "RUN_STORE_CORRUPTED");
+    }
+    const parent = await store.getRunSubmission(parentId);
+    if (!parent) throw bad("correction parent is missing", "RUN_STORE_CORRUPTED");
+    seen.add(parent.id);
+    chain.unshift(parent);
+  }
+  return chain;
+}
+
+// Calls, time and reported cost already used by an approved Goal, from the first submission on.
+async function goalUsage(store, submission, now = Date.now()) {
+  const chain = await goalChain(store, submission);
+  let knownCostUSD = 0;
+  const pricing = safeLoadPricing();
+  for (const link of chain) {
+    // Missing telemetry stays unknown here; calls and time still limit it.
+    try { knownCostUSD = addCosts([knownCostUSD, (await collectSubmissionCost({ store, submission: link, pricing })).knownUSD || 0]); } catch { /* unknown */ }
+  }
+  return { knownCostUSD, providerCalls: await providerCalls(store, chain), elapsedMs: Math.max(0, now - Date.parse(chain[0].createdAt)) };
+}
+
+async function providerCalls(store, chain) {
+  let calls = 0;
+  for (const row of chain) {
+    for (const runId of Object.values(row.taskRuns || {})) {
+      calls += Math.max(1, ((await store.listExecutions?.({ runId })) || []).length);
+    }
+  }
+  return calls;
 }
 
 /**
@@ -303,7 +376,8 @@ async function assessSubmissionGoal({
   // Run were dependency-blocked by the supervisor and never dispatched.
   const taskOutcomes = {};
   for (const task of manifest.tasks) {
-    const runId = submission.taskRuns?.[task.taskId];
+    const runId = submission.correction?.preserved?.[task.taskId]?.runId ||
+      submission.taskRuns?.[task.taskId];
     if (runId) {
       const run = await store.getRun(runId);
       taskOutcomes[task.taskId] = run?.status || "unknown";
@@ -318,9 +392,11 @@ async function assessSubmissionGoal({
   // Lineage: every prior decision over the same approved artifact, bounded.
   // Decisions of the submission under assessment are excluded: a replay of
   // the same terminal evidence must not count itself as a new iteration.
+  const chain = await goalChain(store, submission);
   const history = (await store.listGoalLoopDecisions({ projectId: submission.projectId }) || [])
     .filter((row) => row.artifactDigest === submission.artifactDigest &&
-      row.submissionId !== submissionId)
+      row.submissionId !== submissionId &&
+      chain.some((link) => link.id === row.submissionId))
     .slice(-100);
   const priorEntries = history.flatMap((row) =>
     Object.entries(row.failureFingerprints || {})
@@ -330,13 +406,18 @@ async function assessSubmissionGoal({
     if (result?.failureFingerprint) failureFingerprints[taskId] = result.failureFingerprint;
   }
 
-  const elapsedMs = Math.max(0, now.getTime() - Date.parse(submission.createdAt));
-  let cost;
+  const elapsedMs = Math.max(0, now.getTime() - Date.parse((chain?.[0] || submission).createdAt));
+  let cost, knownCostUSD = 0;
+  const prices = pricing === undefined ? safeLoadPricing() : pricing;
   try {
     cost = await collectSubmissionCost({
       store, submission, history,
-      pricing: pricing === undefined ? safeLoadPricing() : pricing
+      pricing: prices
     });
+    for (const link of chain || []) {
+      const { knownUSD } = await collectSubmissionCost({ store, submission: link, pricing: prices });
+      knownCostUSD = addCosts([knownCostUSD, knownUSD || 0]);
+    }
   } catch (error) {
     cost = Object.freeze({
       currentUSD: null, totalCostUSD: null, basis: "unavailable",
@@ -349,12 +430,16 @@ async function assessSubmissionGoal({
     results,
     planDigest: manifest.planDigest,
     limits: {
-      // v1 corrective policy: bounded audit lineage; corrective dispatch
-      // always requires fresh human approval regardless of these limits.
-      maxIterations: 3,
+      // Without an approved goalPolicy a correction always needs fresh approval.
+      maxIterations: manifest.goalPolicy ? manifest.goalPolicy.maxCorrections + 1 : 3,
       maxRepeatSameFailure: 2,
       maxTotalCostUSD: submission.maxCostUSD,
-      maxDurationMs: submission.maxDurationMs
+      maxDurationMs: manifest.goalPolicy?.maxDurationMs || submission.maxDurationMs,
+      ...(manifest.goalPolicy ? { bounded: {
+        maxProviderCalls: manifest.goalPolicy.maxProviderCalls,
+        knownCostUSD,
+        providerCalls: await providerCalls(store, chain)
+      } } : {})
     },
     usage: {
       iterations: history.length + 1,
@@ -403,4 +488,4 @@ async function assessSubmissionGoal({
   return Object.freeze({ decision: decisionFromRecord(record), record });
 }
 
-module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost };
+module.exports = { validateGoalLoopDecision, assessSubmissionGoal, failureFingerprint, collectTaskResults, collectSubmissionCost, goalChain, goalUsage };

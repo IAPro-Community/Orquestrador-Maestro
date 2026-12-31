@@ -12,6 +12,8 @@ Site público em React/Docusaurus para GitHub Pages.
 
 ## Desenvolvimento
 
+Requer Node.js 22.13 ou superior. A CLI continua aceitando Node.js 20.19.
+
 ```bash
 cd site
 npm install
@@ -24,5 +26,7 @@ npm run start
 npm run check:router-parity
 npm run build
 ```
+
+O build falha se duas páginas disputarem a mesma rota. A etapa `postbuild` verifica se cada documento indexado tem um `index.html` próprio. Ao publicar um arquivo com o mesmo nome da pasta, defina um `slug` explícito se já existir um `README.md` nessa pasta.
 
 A publicação usa `.github/workflows/pages.yml`.

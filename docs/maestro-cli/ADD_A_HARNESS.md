@@ -1,0 +1,11 @@
+# Integrar um novo harness
+
+Um harness entra no Maestro como um adapter em `runtime/providers/`. Para participar de **sessões** (plano/implementação/revisão) ele precisa cumprir as condições abaixo; sem elas o Maestro o bloqueia em vez de aceitar um modelo não verificado.
+
+1. **Executar o CLI oficial**, sem shell e sem extrair credenciais: `startProcess({ executable, args, request, providerId })`. Contas via Nexus funcionam sozinhas (`request.account` é aplicado por `startProcess`).
+2. **Provar o modelo**: implemente `supportsExplicitModelLock(model)` (rejeite apelidos) e `observeModelLock(model, result, { workspacePath, account })`. A prova vem de dados estruturados do harness (stream de eventos ou registro de sessão do próprio run), nunca do texto do modelo. Reutilize `checkModelLock` em `runtime/providers/model-lock.js` (ramo por `providerId`) ou o padrão do Codex (`codex-session-record.js`). Retorne `{ requested, observed, source, verified, code }` com `MODEL_LOCK_MISMATCH` / `MODEL_LOCK_UNVERIFIED` / `PROVIDER_REPORTED_ERROR`.
+3. **Cerca por estágio** em `execute()` via `request.sessionStage` (`plan`, `implement`, `review`): somente leitura nos dois primeiros e escrita só nos `request.sessionAllowedPaths` (Claude: `--allowedTools`; Codex: sandbox `read-only`/`workspace-write`). A checagem pós-execução por diff (`session-scope.js`) vale para todos os harnesses.
+4. **Saída reconhecível**: ensine `finalResponse()` (`task-session.js`) a extrair a resposta final e `runtime/telemetry/session-usage.js` a ler tokens **somente se o harness os reportar** (senão `null`).
+5. **Perfis**: acrescente o `provider` em `V2_PROVIDERS` (`task-session.js`) e o catálogo de modelos em `runtime/interaction/model-catalog.js` (listagem oficial = "descoberto"; caso contrário "configurado").
+6. **Testes obrigatórios**: shim do harness em `tests/fixtures/interactive-session/provider-shim.js` (envelope real do CLI), testes de model lock (sucesso, mismatch, ausente, texto do modelo não é prova), de política de sessão (argumentos) e uma sessão completa em `tests/interactive-profile-v2.test.js`. Rode `tests/security-contract.test.js`.
+7. **Homologação real** com o modelo mais barato antes de documentar como suportado: `node scripts/homologate-real-session.js --profile <perfil.json> --approve-real-usage`, registrando a evidência em `docs/architecture/`.

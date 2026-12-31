@@ -18,9 +18,9 @@
     "benchmark:report": "node --import tsx src/cli/index.ts report"
   },
   "devDependencies": {
-    "typescript": "^5.5.0",
+    "@types/node": "^20.19.43",
     "tsx": "^4.23.16",
-    "@types/node": "^26.6.11"
+    "typescript": "^5.5.0"
   },
   "engines": {
     "node": ">=20.0.0"

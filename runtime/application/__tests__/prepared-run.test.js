@@ -171,3 +171,15 @@ test("abort during asynchronous provider startup is not lost before handle attac
   assert.equal(cancelled, 1, "abort during provider startup must cancel the eventual handle");
   assert.equal(result.run.status, "cancelled");
 });
+
+test("a provider that throws after cancellation leaves Run and execution cancelled", async (t) => {
+  const { app, provider } = fixture(t);
+  const request = { providerId: "fake", description: "Validate cancelled persistence", verificationCommands: [] };
+  const controller = new AbortController();
+  provider.execute = async () => { controller.abort(); throw new Error("stopped"); };
+  const prepared = await app.createRun(request);
+  await app.executePreparedRun(prepared, request, { signal: controller.signal }).catch(() => {});
+  assert.equal((await app.getRun(prepared.run.id)).status, "cancelled");
+  const executions = await app.store.listExecutions({ runId: prepared.run.id });
+  assert.deepEqual(executions.map((entry) => entry.status), ["cancelled"]);
+});

@@ -17,6 +17,20 @@ function setMtimeSync(filePath, mtime) {
   }
 }
 
+function deadPid() {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const pid = Number(execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], {
+        encoding: "utf8", timeout: 5000
+      }).trim());
+      if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+      try { process.kill(pid, 0); }
+      catch (error) { if (error?.code === "ESRCH") return pid; }
+    } catch { /* retry */ }
+  }
+  return 999999;
+}
+
 const { Memory } = require("../orquestrador/bin/memory.js");
 const { createAdapter, DEFAULT_OBSERVATION_TYPE_MAP } = require("../orquestrador/adapters/index.js");
 const { classifyTask } = require("../orquestrador/lib/task-classifier.js");
@@ -302,7 +316,7 @@ describe("MERGE-BLOCKER CLEANUP — Regression Tests", () => {
       const crypto = require("node:crypto");
 
       const ownerIdA = crypto.randomBytes(8).toString("hex");
-      fs2.writeFileSync(lockPath, JSON.stringify({ pid: 999999, createdAt: new Date().toISOString(), ownerId: ownerIdA }));
+      fs2.writeFileSync(lockPath, JSON.stringify({ pid: deadPid(), createdAt: new Date().toISOString(), ownerId: ownerIdA }));
 
       const ownerIdB = crypto.randomBytes(8).toString("hex");
       fs2.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString(), ownerId: ownerIdB }));
@@ -337,7 +351,7 @@ describe("MERGE-BLOCKER CLEANUP — Regression Tests", () => {
 
       // 1. Write a stale lock with a dead PID (simulate dead process)
       const staleLock = JSON.stringify({
-        pid: 999999,
+        pid: deadPid(),
         createdAt: new Date(Date.now() - 60000).toISOString(),
         ownerId: "dead-process-owner"
       });
@@ -368,7 +382,7 @@ describe("MERGE-BLOCKER CLEANUP — Regression Tests", () => {
 
       // 1. Write a stale lock
       const staleLock = JSON.stringify({
-        pid: 999999,
+        pid: deadPid(),
         createdAt: new Date(Date.now() - 60000).toISOString(),
         ownerId: "dead-owner"
       });
@@ -404,7 +418,7 @@ describe("MERGE-BLOCKER CLEANUP — Regression Tests", () => {
 
       // 1. Write a stale lock
       const staleLock = JSON.stringify({
-        pid: 999999,
+        pid: deadPid(),
         createdAt: new Date(Date.now() - 60000).toISOString(),
         ownerId: "dead-owner"
       });

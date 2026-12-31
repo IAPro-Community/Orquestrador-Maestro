@@ -7,7 +7,7 @@ RUN apt-get update && \
       curl \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g opencode@latest
+RUN npm install -g opencode-ai@1.19.6
 
 RUN groupadd -r agent && useradd -r -g agent -m -s /bin/bash agent
 

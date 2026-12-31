@@ -247,7 +247,7 @@ function Copy-TreePreservingJson {
   foreach ($file in Get-TreeFiles -SourceDir $SourceDir) {
     $relative = Get-RelativePath -BasePath $SourceDir -Path $file.FullName
     $dest = Join-Path $DestinationDir $relative
-    if ($file.Extension -eq ".json" -and (Test-Path -LiteralPath $dest -PathType Leaf)) {
+    if ($file.Extension -in @(".json", ".toml") -and (Test-Path -LiteralPath $dest -PathType Leaf)) {
       $relDir = Split-Path -Parent $relative
       $fileBackupDir = if ($backupRootDir -and $relDir -and $relDir -ne ".") { Join-Path $backupRootDir $relDir } else { $backupRootDir }
       $staged = Join-Path ([System.IO.Path]::GetTempPath()) ("maestro-profile-" + [guid]::NewGuid().ToString("N") + ".json")
@@ -259,6 +259,30 @@ function Copy-TreePreservingJson {
       continue
     }
     Copy-WithPlaceholders -SourceFile $file.FullName -DestinationFile $dest
+  }
+}
+
+function Remove-QuarantineLinks {
+  # A quarantined skill that was itself a link would otherwise abort every later
+  # run. Only the link is removed (never followed); its target is recorded.
+  param([string]$CoreRoot)
+  $quarantine = Join-Path (Join-Path $CoreRoot "skill-library") "disabled-native"
+  if (-not (Test-Path -LiteralPath $quarantine -PathType Container)) { return }
+  foreach ($path in @($CoreRoot, (Join-Path $CoreRoot "skill-library"), $quarantine)) {
+    if (((Get-Item -LiteralPath $path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+  }
+  $pending = New-Object System.Collections.Generic.Stack[string]
+  $pending.Push($quarantine)
+  while ($pending.Count -gt 0) {
+    foreach ($child in @(Get-ChildItem -LiteralPath $pending.Pop() -Force)) {
+      # Other reparse points (a OneDrive placeholder, for example) are the user's files, not links.
+      if ($child.LinkType -in @("Junction", "SymbolicLink")) {
+        Add-Content -LiteralPath (Join-Path $quarantine "removed-links.txt") -Value "$($child.FullName) -> $($child.Target)" -Encoding UTF8
+        $child.Delete()
+      } elseif ($child.PSIsContainer -and ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+        $pending.Push($child.FullName)
+      }
+    }
   }
 }
 
@@ -429,19 +453,45 @@ function Remove-EmptyParentsUnderRoot {
   }
 }
 
+function Test-InstalledTemplate {
+  param([string]$SourceFile, [string]$InstalledFile)
+  $item = Get-Item -LiteralPath $InstalledFile -Force
+  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $rendered = [System.IO.Path]::GetTempFileName()
+  try {
+    Copy-WithPlaceholders -SourceFile $SourceFile -DestinationFile $rendered
+    # Not Get-FileHash: Windows PowerShell started from PowerShell 7 does not find it.
+    return [Convert]::ToBase64String([IO.File]::ReadAllBytes($rendered)) -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName))
+  } finally {
+    Remove-Item -LiteralPath $rendered -Force
+  }
+}
+
 function Uninstall-MappedDirectory {
-  param([string]$SourceDir, [string]$DestinationDir)
+  param([string]$SourceDir, [string]$DestinationDir, [string]$ManagedTool)
   if (-not (Test-Path -LiteralPath $DestinationDir)) { return }
   if (-not (Test-PathUnderRoot -Path $DestinationDir -Root $HomePath)) {
     throw "Refusing to uninstall target outside home: $DestinationDir"
   }
+  # The library inside the core belongs to Maestro; everywhere else the user may have edited or written the file.
+  $checkContent = -not (Test-PathUnderRoot -Path $DestinationDir -Root $TargetSkillLibrary)
   foreach ($sourceFile in Get-TreeFiles -SourceDir $SourceDir) {
     $relative = Get-RelativePath -BasePath $SourceDir -Path $sourceFile.FullName
     $dest = Join-Path $DestinationDir $relative
     if (Test-Path -LiteralPath $dest) {
+      if ($checkContent -and -not (Test-InstalledTemplate -SourceFile $sourceFile.FullName -InstalledFile $dest)) {
+        Write-Host "Preserved customized file: ~/$((Get-RelativePath -BasePath $HomePath -Path $dest) -replace '\\', '/')"
+        continue
+      }
       Remove-Item -LiteralPath $dest -Force
       Remove-EmptyParentsUnderRoot -Path (Split-Path -Parent $dest) -Root $DestinationDir
     }
+  }
+  $marker = Join-Path $DestinationDir ".maestro-managed"
+  if ($ManagedTool -and (Test-Path -LiteralPath $marker -PathType Leaf) -and
+      -not ((Get-Item -LiteralPath $marker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+      [IO.File]::ReadAllText($marker) -ceq "managed by orquestrador-maestro`ntool: $ManagedTool`n") {
+    Remove-Item -LiteralPath $marker -Force
   }
   Remove-EmptyParentsUnderRoot -Path $DestinationDir -Root $HomePath
 }
@@ -500,6 +550,28 @@ function Test-SyncMirrorSelected {
   if ($SelectedComponents -contains $normalized) { return $true }
   if ($normalized -eq "agents" -and $SelectedComponents -contains "freebuff") { return $true }
   return $false
+}
+
+# Of the managed skills found in a mirror, the ones uninstall must leave alone: customized by the user or not installed by
+# Maestro. Without an answer, all of them.
+# Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
+# An empty folder with this name is not an installation.
+$env:MAESTRO_CORE_PRESENT = "0"
+foreach ($core in @($TargetOrquestrador, $LegacyOrquestrador)) {
+  foreach ($coreFile in @("rules.md", "SKILLS_INDEX.md", "SKILLS_MANIFEST.json")) {
+    if (Test-Path -LiteralPath (Join-Path $core $coreFile) -PathType Leaf) { $env:MAESTRO_CORE_PRESENT = "1" }
+  }
+}
+
+function Get-KeptMirrorNames {
+  param([string]$MirrorRoot, [string[]]$Present, [string]$Relative)
+  if ($Present.Count -eq 0) { return @() }
+  $kept = @(& node (Join-Path $RepoRoot "scripts/install-profile-state.js") keep-mirrors $MirrorRoot $RepoRoot @Present)
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Could not check the skills in ~/$Relative; they were preserved."
+    return $Present
+  }
+  return $kept
 }
 
 function Uninstall-SyncedMirrorDirectory {
@@ -692,12 +764,13 @@ if ($ListTargets -or $DryRun) {
     foreach ($spec in Get-SyncMirrorSpecs) {
       if (-not (Test-SyncMirrorSelected -Program $spec.Program)) { continue }
       $dryRunMirrorRoot = Join-Path $HomePath $spec.Relative
-      foreach ($managedName in $dryRunManagedNames) {
+      $dryRunPresent = @($dryRunManagedNames | Where-Object { Test-Path -LiteralPath (Join-Path $dryRunMirrorRoot $_) })
+      $dryRunKept = @(Get-KeptMirrorNames -MirrorRoot $dryRunMirrorRoot -Present $dryRunPresent -Relative $spec.Relative)
+      foreach ($managedName in $dryRunPresent) {
         $dryRunCandidate = Join-Path $dryRunMirrorRoot $managedName
-        if (Test-Path -LiteralPath $dryRunCandidate) {
-          $dryRunDisplay = if ($VerbosePaths) { $dryRunCandidate } else { "$($spec.LabelPrefix)__$managedName" }
-          Write-Output "- Would remove synced mirror: $dryRunDisplay"
-        }
+        $dryRunDisplay = if ($VerbosePaths) { $dryRunCandidate } else { "$($spec.LabelPrefix)__$managedName" }
+        if ($dryRunKept -ccontains $managedName) { Write-Output "- Would keep skill not managed by Maestro or customized: $dryRunDisplay" }
+        else { Write-Output "- Would remove synced mirror: $dryRunDisplay" }
       }
     }
   }
@@ -708,6 +781,8 @@ if ($ListTargets -or $DryRun) {
 
 if ($Uninstall) {
   if ($includeCore) {
+    Remove-QuarantineLinks -CoreRoot $TargetOrquestrador
+    Remove-QuarantineLinks -CoreRoot $LegacyOrquestrador
     Backup-Path -Path $TargetOrquestrador -Label $TargetOrquestradorName
     Backup-Path -Path $LegacyOrquestrador -Label $LegacyOrquestradorName
     Backup-Path -Path $TargetAgents -Label "AGENTS.md"
@@ -735,17 +810,25 @@ if ($Uninstall) {
     if (-not (Test-PathUnderRoot -Path $TargetAgents -Root $HomePath)) {
       throw "Refusing to remove target outside home: $TargetAgents"
     }
-    Remove-Item -LiteralPath $TargetAgents -Force
+    if ($env:MAESTRO_CORE_PRESENT -eq "1" -and (Test-InstalledTemplate -SourceFile $SourceAgents -InstalledFile $TargetAgents)) {
+      Remove-Item -LiteralPath $TargetAgents -Force
+    } else {
+      Write-Host "Preserved AGENTS.md: it differs from the installed file or Maestro is not installed here."
+    }
   }
   foreach ($target in $extraTargets) {
-    Uninstall-MappedDirectory -SourceDir $target.Source -DestinationDir $target.Destination
+    Uninstall-MappedDirectory -SourceDir $target.Source -DestinationDir $target.Destination -ManagedTool $target.ManagedTool
   }
   foreach ($target in $extraFileTargets) {
     if (Test-Path -LiteralPath $target.Destination) {
       if (-not (Test-PathUnderRoot -Path $target.Destination -Root $HomePath)) {
         throw "Refusing to remove target outside home: $($target.Destination)"
       }
-      Remove-Item -LiteralPath $target.Destination -Force
+      if (Test-InstalledTemplate -SourceFile $target.Source -InstalledFile $target.Destination) {
+        Remove-Item -LiteralPath $target.Destination -Force
+      } else {
+        Write-Host "Preserved customized tool configuration."
+      }
     }
   }
   $managedMirrorNames = Get-ManagedMirrorNames -SourceRoot $SourceOrquestrador
@@ -753,11 +836,19 @@ if ($Uninstall) {
     if (-not (Test-SyncMirrorSelected -Program $spec.Program)) { continue }
     $mirrorRoot = Join-Path $HomePath $spec.Relative
     if (-not (Test-Path -LiteralPath $mirrorRoot)) { continue }
-    foreach ($managedName in $managedMirrorNames) {
+    $present = @($managedMirrorNames | Where-Object { Test-Path -LiteralPath (Join-Path $mirrorRoot $_) })
+    $kept = @(Get-KeptMirrorNames -MirrorRoot $mirrorRoot -Present $present -Relative $spec.Relative)
+    foreach ($managedName in $present) {
       $candidate = Join-Path $mirrorRoot $managedName
-      if (Test-Path -LiteralPath $candidate) {
+      if ($kept -ccontains $managedName) {
+        Write-Host "Preserved skill not managed by Maestro or customized: ~/$($spec.Relative)/$managedName"
+      } else {
         Uninstall-SyncedMirrorDirectory -DestinationDir $candidate -Label "$($spec.LabelPrefix)__$managedName"
       }
+    }
+    if ($script:BackupDirCreated -and (Test-Path -LiteralPath (Join-Path $mirrorRoot ".orquestrador-managed-skills.json") -PathType Leaf)) {
+      & node (Join-Path $RepoRoot "scripts/install-profile-state.js") retire-mirror $mirrorRoot $BackupDir $spec.LabelPrefix
+      if ($LASTEXITCODE -ne 0) { throw "Failed to archive managed skills metadata." }
     }
     Remove-EmptyParentsUnderRoot -Path $mirrorRoot -Root $HomePath
   }
@@ -772,6 +863,8 @@ if ($Uninstall) {
   return
 }
 
+Remove-QuarantineLinks -CoreRoot $TargetOrquestrador
+Remove-QuarantineLinks -CoreRoot $LegacyOrquestrador
 Backup-Path -Path $TargetOrquestrador -Label $TargetOrquestradorName
 Backup-Path -Path $LegacyOrquestrador -Label $LegacyOrquestradorName
 Backup-Path -Path $TargetAgents -Label "AGENTS.md"
@@ -846,6 +939,11 @@ try {
     & node (Join-Path $RepoRoot "scripts/managed-files.js") preserve $TargetOrquestrador $StagedOrquestrador (Join-Path $BackupDir "update-artifacts")
     if ($LASTEXITCODE -ne 0) { throw "Staged user-file preservation failed." }
   }
+  $legacyBackup = Join-Path $BackupDir $LegacyOrquestradorName
+  if (Test-Path -LiteralPath $legacyBackup -PathType Container) {
+    & node (Join-Path $RepoRoot "scripts/update-migrations.js") restore-interaction $StagedOrquestrador $legacyBackup
+    if ($LASTEXITCODE -ne 0) { throw "Legacy interaction settings migration failed." }
+  }
 
   $previousMoved = $false
   if (Test-Path -LiteralPath $TargetOrquestrador) {
@@ -872,7 +970,8 @@ try {
     if (-not (Test-PathUnderRoot -Path $LegacyOrquestrador -Root $HomePath)) {
       throw "Refusing to remove legacy target outside home: $LegacyOrquestrador"
     }
-    Remove-Item -LiteralPath $LegacyOrquestrador -Recurse -Force
+    & node (Join-Path $RepoRoot "scripts/update-migrations.js") remove-legacy $LegacyOrquestrador
+    if ($LASTEXITCODE -ne 0) { throw "Legacy folder cleanup failed." }
   }
 } finally {
   if (Test-Path -LiteralPath $StagedOrquestrador) {
@@ -884,7 +983,7 @@ Copy-WithPlaceholders -SourceFile $SourceAgents -DestinationFile $TargetAgents
 
 foreach ($target in $extraTargets) {
   $markerPath = Join-Path $target.Destination ".maestro-managed"
-  if ($target.ManagedTool -and ((Test-Path -LiteralPath $markerPath -PathType Leaf) -or ($target.ManagedTool -eq "opencode" -and (Test-Path -LiteralPath (Join-Path $target.Destination "opencode.json") -PathType Leaf)))) {
+  if ($target.ManagedTool) {
     Copy-TreePreservingJson -SourceDir $target.Source -DestinationDir $target.Destination -BackupDirLabel $target.Label
   } else {
     Copy-TreeWithPlaceholders -SourceDir $target.Source -DestinationDir $target.Destination
@@ -898,7 +997,18 @@ foreach ($target in $extraTargets) {
   }
 }
 foreach ($target in $extraFileTargets) {
-  Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $target.Destination
+  if (Test-Path -LiteralPath $target.Destination -PathType Leaf) {
+    $staged = [System.IO.Path]::GetTempFileName()
+    try {
+      Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $staged
+      & node (Join-Path $RepoRoot "scripts/install-profile-file.js") install $staged $target.Destination
+      if ($LASTEXITCODE -ne 0) { throw "Failed to merge managed tool settings." }
+    } finally {
+      Remove-Item -LiteralPath $staged -Force
+    }
+  } else {
+    Copy-WithPlaceholders -SourceFile $target.Source -DestinationFile $target.Destination
+  }
 }
 
 if (-not $SkipSkillSync) {

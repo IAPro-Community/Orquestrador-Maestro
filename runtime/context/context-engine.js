@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { createContextLedger } = require("./context-ledger");
 const { gatherPreflight } = require("../planner/context-preflight");
 const { ContextBudget } = require("./context-budget");
 const { rankEvidenceCandidates } = require("../resolution/evidence-ranker");
@@ -66,7 +67,12 @@ class ContextEngine {
   }
 
   getLastBuildMetrics() {
-    return this.lastBuildMetrics ? JSON.parse(JSON.stringify(this.lastBuildMetrics)) : null;
+    if (!this.lastBuildMetrics) return null;
+    try {
+      return JSON.parse(JSON.stringify(this.lastBuildMetrics));
+    } catch {
+      return null;
+    }
   }
 
   async _discoverFacts(intent, options = {}) {
@@ -201,6 +207,20 @@ class ContextEngine {
   }
 
   async buildContext(intent, maxTokens = 8000, options = {}) {
+    if (!Number.isInteger(maxTokens) || maxTokens <= 0) {
+      const error = new Error("INVALID_CONTEXT_BUDGET: maxTokens must be a positive integer");
+      error.code = "INVALID_CONTEXT_BUDGET";
+      throw error;
+    }
+    const resolutionMode = options.resolutionMode || "shadow";
+    if (!["shadow", "advisory", "enforce"].includes(resolutionMode)) {
+      throw new TypeError("resolutionMode must be shadow, advisory, or enforce");
+    }
+    if (resolutionMode === "enforce" && options.enforceAuthorized !== true) {
+      const error = new Error("RESOLUTION_ENFORCE_NOT_READY: context selection enforce requires explicit authorization");
+      error.code = "RESOLUTION_ENFORCE_NOT_READY";
+      throw error;
+    }
     const mode = options.adaptiveResolutionMode || "shadow";
     const contract = normalizeContextExperiment({ mode, experiment: options.adaptiveResolutionExperiment });
     const requestedMaxChars = requestedBriefMaxChars(contract);
@@ -251,15 +271,6 @@ class ContextEngine {
     }
 
     const { primary, duplicates } = deduplicateBriefCoveredDevItems(items);
-    const resolutionMode = options.resolutionMode || "shadow";
-    if (!["shadow", "advisory", "enforce"].includes(resolutionMode)) {
-      throw new TypeError("resolutionMode must be shadow, advisory, or enforce");
-    }
-    if (resolutionMode === "enforce" && options.enforceAuthorized !== true) {
-      const error = new Error("RESOLUTION_ENFORCE_NOT_READY: context selection enforce requires explicit authorization");
-      error.code = "RESOLUTION_ENFORCE_NOT_READY";
-      throw error;
-    }
     const resolutionStrategy = options.resolutionStrategy
       || contract?.strategy
       || (maxTokens <= 4000 ? "targeted" : maxTokens >= 12000 ? "deep" : "balanced");
@@ -297,6 +308,12 @@ class ContextEngine {
     const contextDigest = crypto.createHash("sha256").update(serializedContext, "utf8").digest("hex");
     const briefItem = budgetedItems.find((item) => item.key === "context.brief");
     const briefUsedChars = briefItem?.value?.content?.length || 0;
+    const ledger = createContextLedger({ maxEntries: Math.min(4096, Math.max(64, budgetedItems.length)), maxBytes: 4 * 1024 * 1024 });
+    let deduplicatedContextEntries = 0;
+    for (const item of budgetedItems) {
+      const recorded = ledger.record({ key: item.key, content: item.value, kind: item.kind, source: item.sources?.[0]?.path || item.sources?.[0]?.type || null });
+      if (recorded.added === false && recorded.duplicate === true) deduplicatedContextEntries += 1;
+    }
     const experiment = buildContextExperimentMetrics({
       contract,
       requestedMaxChars,
@@ -312,7 +329,10 @@ class ContextEngine {
     });
 
     const actualEvidenceIds = budgetedItems
-      .map((item) => candidateByKey.get(item.key)?.id)
+      .map((item) => candidateByKey.get(item.key)?.id
+        || buildContextEvidenceCandidate(intent, item, {
+          estimatedTokens: ContextBudget.estimateItemTokens(item)
+        }).id)
       .filter(Boolean);
     this.lastBuildMetrics = Object.freeze({
       version: 2,
@@ -323,6 +343,9 @@ class ContextEngine {
       discoveredItems: items.length,
       selectedItems: budgetedItems.length,
       deduplicatedItems: briefSelected ? duplicates.length : 0,
+      contextLedgerEntries: ledger.snapshot().entries.length,
+      contextLedgerBytes: ledger.totalBytes(),
+      contextLedgerDeduplicated: deduplicatedContextEntries,
       briefSelected,
       briefMaxChars: effectiveMaxChars,
       briefUsedChars,

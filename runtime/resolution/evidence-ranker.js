@@ -20,6 +20,11 @@ function clampUnit(value) {
   return Math.max(0, Math.min(1, numeric));
 }
 
+function safeWeight(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : 0;
+}
+
 function normalizeSignalProvenance(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return Object.freeze({});
   const allowed = ["relevance", "reliability", "freshness", "failureRelation", "dependencyProximity"];
@@ -63,12 +68,12 @@ function normalizeCandidate(candidate, index) {
 function scoreCandidate(candidate, policy = DEFAULT_POLICY) {
   const weights = policy.weights || DEFAULT_POLICY.weights;
   const informationValue =
-    candidate.relevance * Number(weights.relevance ?? 0) +
-    candidate.reliability * Number(weights.reliability ?? 0) +
-    candidate.freshness * Number(weights.freshness ?? 0) +
-    candidate.failureRelation * Number(weights.failureRelation ?? 0) +
-    candidate.dependencyProximity * Number(weights.dependencyProximity ?? 0);
-  const tokenScale = Math.max(1, Number(policy.tokenScale || DEFAULT_POLICY.tokenScale));
+    candidate.relevance * safeWeight(weights.relevance) +
+    candidate.reliability * safeWeight(weights.reliability) +
+    candidate.freshness * safeWeight(weights.freshness) +
+    candidate.failureRelation * safeWeight(weights.failureRelation) +
+    candidate.dependencyProximity * safeWeight(weights.dependencyProximity);
+  const tokenScale = Math.max(1, safeWeight(policy.tokenScale) || DEFAULT_POLICY.tokenScale);
   const costFactor = 1 / (1 + candidate.estimatedTokens / tokenScale);
   return Object.freeze({
     ...candidate,
@@ -105,8 +110,9 @@ function rankEvidenceCandidates(candidates = [], { strategy = "targeted", tokenB
   const { unique, duplicates } = deduplicateCandidates(scored);
   const required = unique.filter((item) => item.required).sort((a, b) => b.priorityScore - a.priorityScore || a.id.localeCompare(b.id));
   const optional = unique.filter((item) => !item.required).sort((a, b) => b.priorityScore - a.priorityScore || a.id.localeCompare(b.id));
-  const maxCandidates = Number(policy.maxCandidates[strategy]);
-  const minimumPriorityScore = Number(policy.minimumPriorityScore ?? 0);
+  const maxCandidates = Number.isInteger(policy.maxCandidates?.[strategy]) && policy.maxCandidates[strategy] > 0
+    ? policy.maxCandidates[strategy] : DEFAULT_POLICY.maxCandidates[strategy];
+  const minimumPriorityScore = safeWeight(policy.minimumPriorityScore);
 
   const selected = [];
   const skipped = [];

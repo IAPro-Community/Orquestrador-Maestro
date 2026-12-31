@@ -1,0 +1,101 @@
+{
+  "generatedAt": "2026-12-18T21:36:25.131Z",
+  "model": "claude-haiku-5-5",
+  "account": "claude:<perfil>",
+  "runsPerCell": 3,
+  "results": {
+    "simple": {
+      "1-harness-nativo": {
+        "n": 3,
+        "passRate": "3/3",
+        "strategy": "",
+        "durationS": 11.4,
+        "calls": 1,
+        "turns": 8,
+        "freshInput": 14442,
+        "cachedInput": 117300,
+        "output": 1286,
+        "costUSD": 0.0047032,
+        "errors": [],
+        "accountWaits": 0
+      },
+      "3-maestro-plano+implementacao": {
+        "n": 3,
+        "passRate": "2/3",
+        "strategy": "planned",
+        "durationS": 20.8,
+        "calls": 2,
+        "turns": 6,
+        "freshInput": 25448,
+        "cachedInput": 71275,
+        "output": 1910,
+        "costUSD": 0.00678185,
+        "errors": [
+          "PLAN_INVALID"
+        ],
+        "accountWaits": 0
+      },
+      "4-maestro-com-gate": {
+        "n": 3,
+        "passRate": "3/3",
+        "strategy": "direct",
+        "durationS": 8.6,
+        "calls": 1,
+        "turns": 3,
+        "freshInput": 12494,
+        "cachedInput": 45880,
+        "output": 448,
+        "costUSD": 0.0031815100000000002,
+        "errors": [],
+        "accountWaits": 0
+      }
+    },
+    "standard": {
+      "1-harness-nativo": {
+        "n": 3,
+        "passRate": "3/3",
+        "strategy": "",
+        "durationS": 12.7,
+        "calls": 1,
+        "turns": 7,
+        "freshInput": 14423,
+        "cachedInput": 95555,
+        "output": 1456,
+        "costUSD": 0.00469065,
+        "errors": [],
+        "accountWaits": 0
+      },
+      "3-maestro-plano+implementacao": {
+        "n": 3,
+        "passRate": "3/3",
+        "strategy": "planned",
+        "durationS": 26.9,
+        "calls": 2,
+        "turns": 9,
+        "freshInput": 26478,
+        "cachedInput": 91330,
+        "output": 2613,
+        "costUSD": 0.0075142,
+        "errors": [],
+        "accountWaits": 2
+      },
+      "4-maestro-com-gate": {
+        "n": 3,
+        "passRate": "3/3",
+        "strategy": "planned",
+        "durationS": 27.4,
+        "calls": 2,
+        "turns": 9,
+        "freshInput": 26422,
+        "cachedInput": 91287,
+        "output": 2704,
+        "costUSD": 0.007531059999999999,
+        "errors": [],
+        "accountWaits": 0
+      }
+    }
+  },
+  "notMeasured": [
+    "2-omp-agentes-nativos: exige modelo/login próprio no OMP (OAuth interativo); não executado"
+  ]
+}

@@ -1,0 +1,15 @@
+!evidence/
+evidence/*
+!evidence/baseline.md
+!evidence/conselho.md
+!evidence/engenharia.md
+!evidence/orquestracao.md
+!evidence/pareceres-produto.md
+!evidence/rollback.md
+!evidence/roteamento.md
+!evidence/superficies.md
+!evidence/ux-terminal.md
+!evidence/ux-web.md
+!evidence/ux-catalogo-82.png
+!evidence/ux-catalogo-anterior.png
+!evidence/ux-inicio-anterior.png

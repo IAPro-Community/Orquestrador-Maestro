@@ -15,6 +15,16 @@ async function handleGoCommand(args, planningOnly = false) {
   const options = parseRuntimeArgs(args, ["--project-path", "--provider", "--fallback-providers", "--interviewer", "--model", "--max-cost", "--max-parallel", "--profile", "--interaction", "--resolution-mode", "--router-version", "--complexity"], ["--auto", "--plan"]);
   const description = options.values.join(" ").trim();
   if (!description) throw new Error('Informe a intenção: orquestrador-maestro go "tarefa"');
+  const resolutionMode = options.resolutionMode || "shadow";
+  if (!["shadow", "advisory"].includes(resolutionMode)) {
+    throw new Error("--resolution-mode aceita apenas shadow ou advisory; enforce permanece bloqueado pelo promotion gate.");
+  }
+  const maxParallel = options.maxParallel === undefined
+    ? 3
+    : (/^[0-9]+$/u.test(String(options.maxParallel)) ? Number(options.maxParallel) : NaN);
+  if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 16) {
+    throw new Error("--max-parallel aceita apenas inteiro entre 1 e 16.");
+  }
 
   const core = require(path.join(rootDir, "runtime", "core"));
   const { IntentRouter } = require(path.join(rootDir, "runtime", "planner", "intent-router"));
@@ -36,13 +46,9 @@ async function handleGoCommand(args, planningOnly = false) {
   const { MissionUsageMeter } = require(path.join(rootDir, "runtime", "telemetry", "mission-usage-meter"));
   const missionUsageMeter = new MissionUsageMeter();
   missionUsageMeter.instrumentRegistry(app.providers);
-  const resolutionMode = options.resolutionMode || "shadow";
-  if (!["shadow", "advisory"].includes(resolutionMode)) {
-    throw new Error("--resolution-mode aceita apenas shadow ou advisory; enforce permanece bloqueado pelo promotion gate.");
-  }
 
   const p = require("@clack/prompts");
-  const notifier = require("node-notifier");
+  const notifier = require("../desktop-notifier");
   p.intro("◆ Orquestrador Maestro");
 
   const updateTitle = (title) => process.stdout.write(`\x1b]0;Maestro: ${title}\x07`);
@@ -52,7 +58,7 @@ async function handleGoCommand(args, planningOnly = false) {
   const s = p.spinner();
   s.start("Classificando intenção");
   const routerV2 = new IntentRouter({});
-  const installedRouterRoot = resolveMaestroRoot({ home: process.env.HOME || process.env.USERPROFILE || os.homedir() });
+  const installedRouterRoot = resolveMaestroRoot();
   const bundledRouterRoot = path.join(rootDir, "orquestrador");
   const routerV3 = new SkillRouterV3({
     maestroRoot: hasV3SkillManifest(installedRouterRoot)
@@ -114,6 +120,7 @@ async function handleGoCommand(args, planningOnly = false) {
     ? resolvedV3.contextBudget
     : 8000;
   const relevantContext = await contextEngine.buildContext(description, routingContextBudget, { resolutionMode });
+  const contextMetrics = contextEngine.getLastBuildMetrics();
 
   s.stop(`Codebase explorada. Itens relevantes encontrados: ${relevantContext.items.length}`);
 
@@ -128,6 +135,7 @@ async function handleGoCommand(args, planningOnly = false) {
     resolvedSkills: resolved.allSkills,
     preflightFacts: relevantContext.items.reduce((acc, item) => ({...acc, [item.key]: item.value}), {}),
     application: app,
+    workspacePath,
     intent: description,
     aiProvider: options.interviewer
   });
@@ -135,6 +143,18 @@ async function handleGoCommand(args, planningOnly = false) {
   const spec = options.auto
     ? await interviewer.runBatch()
     : await interviewer.runInteractive();
+
+  // A missing human decision is a stop condition even for batch callers.
+  // Never create a brief, ask a planner or launch a worker with that decision missing.
+  if (spec.status === "CANCELLED") {
+    p.outro("CANCELLED · Entrevista cancelada. Nenhum plano foi iniciado.");
+    return 1;
+  }
+  if (spec.status === "HUMAN_INPUT_REQUIRED") {
+    p.outro("HUMAN_INPUT_REQUIRED · O pedido precisa de uma decisão sua." +
+      (options.auto ? " Execute novamente sem --auto para responder." : " Revise os pontos pendentes e tente novamente."));
+    return 1;
+  }
 
   // Fallback interviewers may return per-dimension answers as plain strings;
   // the MissionBrief contract requires string arrays.
@@ -195,7 +215,8 @@ async function handleGoCommand(args, planningOnly = false) {
     startedAt: new Date().toISOString(),
     metadata: {
       missionBriefId: approvedBrief.id,
-      routing: routingShadow
+      routing: routingShadow,
+      ...(contextMetrics ? { contextContract: require(path.join(rootDir, "runtime", "planner", "context-contract")).persistedContextContract({ ...contextMetrics, items: relevantContext.items }) } : {})
     }
   });
 
@@ -375,7 +396,7 @@ async function handleGoCommand(args, planningOnly = false) {
   await app.updateMission(mission.id, { status: "running" });
   const executor = new LaneExecutor({
     application: app,
-    maxParallel: parseInt(options.maxParallel, 10) || 3,
+    maxParallel,
     executionProfile: options.profile,
     interactionProfile: options.interaction,
     resolutionMode
@@ -392,12 +413,20 @@ async function handleGoCommand(args, planningOnly = false) {
   });
 
   const runningTasks = new Set();
+  // The library spinner reads the keyboard itself and answers Ctrl+C with process.exit(0). While agents work, the
+  // terminal stays in its normal mode, so Ctrl+C arrives as SIGINT and the mission is recorded as cancelled.
+  const live = {
+    line: (text) => { if (process.stdout.isTTY) process.stdout.write(`\r\x1b[2K${text}`); },
+    start: (text) => p.log.step(text),
+    message: (text) => live.line(`◒  ${text}`.slice(0, Math.max(20, (process.stdout.columns || 80) - 1))),
+    stop: (text) => { live.line(""); p.log.step(text); }
+  };
   const updateSpinner = () => {
     if (runningTasks.size === 0) {
-      s.message("Aguardando tarefas...");
+      live.message("Aguardando tarefas...");
     } else {
       const runningNames = Array.from(runningTasks).join(", ");
-      s.message(`Executando (${runningTasks.size}/${tasks.length}): ${runningNames}`);
+      live.message(`Executando (${runningTasks.size}/${tasks.length}): ${runningNames}`);
     }
   };
 
@@ -419,12 +448,31 @@ async function handleGoCommand(args, planningOnly = false) {
     p.log.error(`✗ Falha: ${e.label}: ${e.error}`);
   });
 
-  s.start("Inicializando execução...");
+  live.start("Inicializando execução...");
   let results;
+  const interruptedController = new AbortController();
+  let interrupted = false;
+  const onInterrupt = () => { interrupted = true; interruptedController.abort(); };
+  process.once("SIGINT", onInterrupt);
+  process.once("SIGTERM", onInterrupt);
+  process.once("SIGHUP", onInterrupt);
+  const finishInterrupted = async () => {
+    await app.updateMission(mission.id, {
+      status: "cancelled",
+      completedAt: new Date().toISOString(),
+      metadata: { ...(mission.metadata || {}), failureStage: "interrupted" }
+    });
+    live.stop("Execução interrompida");
+    process.exitCode = 130;
+    return 130;
+  };
   try {
-    results = await executor.execute(tasks, mission.id);
-    s.stop("Execução concluída");
+    results = await executor.execute(tasks, mission.id, { signal: interruptedController.signal });
+    // The executor reports cancelled tasks instead of throwing. Work that finished before the signal still counts.
+    if (interrupted && Object.values(results).some((entry) => entry.resolutionState === "cancelled")) return await finishInterrupted();
+    live.stop("Execução concluída");
   } catch (error) {
+    if (interrupted) return await finishInterrupted();
     await app.updateMission(mission.id, {
       status: "failed",
       completedAt: new Date().toISOString(),
@@ -434,9 +482,12 @@ async function handleGoCommand(args, planningOnly = false) {
         failureCode: typeof error?.code === "string" ? error.code : "EXECUTION_FAILED"
       }
     });
-    s.stop("Execução interrompida");
+    live.stop("Execução interrompida");
     throw error;
   } finally {
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onInterrupt);
+    process.off("SIGHUP", onInterrupt);
     lifecycleMonitor.detach();
   }
 
@@ -527,13 +578,13 @@ async function handleGoCommand(args, planningOnly = false) {
     const reason = missionResolution.state === "failed"
       ? "Missão concluída com falhas."
       : "Missão interrompida: existem tarefas não validadas.";
-    notifier.notify({ title: "Maestro CLI", message: reason, sound: true });
+    await notifier.notify({ title: "Maestro CLI", message: reason, sound: true });
     p.outro(`◆ Missão não validada (${missionResolution.state}): ${missionResolution.reason}`);
     return 1;
   }
 
   updateTitle("Concluído!");
-  notifier.notify({ title: "Maestro CLI", message: "Missão validada com sucesso! 🚀", sound: true });
+  await notifier.notify({ title: "Maestro CLI", message: "Missão validada com sucesso! 🚀", sound: true });
   p.outro("◆ Missão validada com sucesso! 🚀");
   return 0;
 }

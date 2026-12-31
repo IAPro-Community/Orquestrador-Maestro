@@ -14,8 +14,11 @@ test("installer contract stays aligned with the published package", () => {
   const packageVersion = packageJson.version;
 
   assert.match(packageVersion, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u);
-  assert.match(powershellBootstrap, new RegExp(`\\$packageVersion = "${packageVersion.replaceAll(".", "\\.")}"`));
-  assert.match(shellBootstrap, new RegExp(`PACKAGE_VERSION="${packageVersion.replaceAll(".", "\\.")}"`));
+  // The one-line installer is read from main: during a release candidate it keeps installing a stable version.
+  const installed = [/\$packageVersion = "([^"]+)"/.exec(powershellBootstrap)[1], /PACKAGE_VERSION="([^"]+)"/.exec(shellBootstrap)[1]];
+  assert.equal(installed[0], installed[1]);
+  if (packageVersion.includes("-")) assert.match(installed[0], /^\d+\.\d+\.\d+$/u);
+  else assert.equal(installed[0], packageVersion);
 });
 
 test("source installer excludes local runtime state", () => {
@@ -47,13 +50,13 @@ test("published package carries the public catalog and refreshes its installed i
   assert.doesNotMatch(shellInstaller, /plugins\/cache/u);
 });
 
-test("desktop notifications keep a compatible notifier API and safe uuid override", () => {
+test("desktop notifications keep the notify API without relying on a consumer npm override", () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const notifier = require("node-notifier");
-
-  assert.equal(typeof notifier.notify, "function");
-  assert.equal(packageJson.overrides?.["node-notifier"]?.uuid, "11.1.1");
-  assert.equal(require("uuid/package.json").version, "11.1.1");
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8"));
+  assert.equal(packageJson.dependencies["node-notifier"], undefined);
+  assert.equal(packageJson.overrides?.["node-notifier"], undefined);
+  assert.deepEqual(Object.keys(lock.packages).filter(key => /node_modules\/(?:node-notifier|uuid)$/.test(key)), []);
+  assert.equal(typeof require("../cli/desktop-notifier").notify, "function");
 });
 
 

@@ -34,7 +34,7 @@ git diff -- .
 
 ## Política de integração e release
 
-O cutover para uma única branch `main` está em [BRANCH_RELEASE_TRANSITION.md](docs/architecture/BRANCH_RELEASE_TRANSITION.md) e está em execução: os workflows já exigem `main`, mas o merge `v1` → `main` e a publicação estável ainda precisam ser confirmados no remoto. As regras vigentes abaixo descrevem a política em vigor a partir da `1.2.0`.
+O cutover para uma única branch `main` foi executado e está documentado em [BRANCH_RELEASE_TRANSITION.md](docs/architecture/BRANCH_RELEASE_TRANSITION.md). `main` é a linha canônica de desenvolvimento e publicação; `v1` está congelada como referência de compatibilidade. As regras vigentes abaixo descrevem a política em vigor a partir da `1.2.0`.
 
 - A branch `main` é a linha canônica de desenvolvimento e publicação. Toda release nova nasce de `main` com SHA homologado, tag anotada imutável e autorização explícita.
 - A branch `v1` permanece como referência de compatibilidade da linha 1.x e está congelada para desenvolvimento e publicação. Não criar branch nova a partir dela nem promover código antigo a partir dela.

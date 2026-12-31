@@ -5,6 +5,8 @@ tests/.orquestrador-maestro/
 .playwright-mcp/
 .homologation/
 .omx/
+.superpowers/
+docs/superpowers/
 .test-home-router-v3/
 DEV/
 .env

@@ -3,6 +3,7 @@ param()
 
 $ErrorActionPreference = "Stop"
 $package = "@iapro/orquestrador-maestro-cli"
+# Always a published stable version: people run this file straight from main, also while a candidate is being tested.
 $packageVersion = "1.3.1"
 $bootstrapVersion = "2026.10.12.1"
 Write-Host "Orquestrador Maestro bootstrap $bootstrapVersion"
@@ -22,6 +23,14 @@ $nodeMajor = [int]$nodeVersionParts[0]
 $nodeMinor = [int]$nodeVersionParts[1]
 if ($nodeMajor -lt 20 -or ($nodeMajor -eq 20 -and $nodeMinor -lt 19)) {
   throw "Node.js 20.19 ou superior é necessário. Versão atual: $(& node --version)."
+}
+
+# Antes de alterar prefixo ou PATH: um clone pode pedir uma versão que ainda não foi publicada.
+$ErrorActionPreference = "Continue"
+$available = [string](& npm view "$package@$packageVersion" version 2>$null)
+$ErrorActionPreference = "Stop"
+if ($available.Trim() -ne $packageVersion) {
+  throw "$package@$packageVersion não está disponível no npm. Nada foi alterado. Confira a conexão. Se esta versão ainda não foi publicada, use: npm install -g $package@latest"
 }
 
 $prefix = if ($env:ORQUESTRADOR_NPM_PREFIX) {

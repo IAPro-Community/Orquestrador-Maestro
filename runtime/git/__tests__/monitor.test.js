@@ -287,3 +287,29 @@ test("sensitive staged and working-tree patches never leak bytes", () => {
   assert.doesNotMatch(changes.patch || "", /STAGED_SECRET/u);
   assert.equal(changes.patchComplete, false);
 });
+
+test("an .npmrc with plain options reaches the reviewer; anything else in it stays hidden", (t) => {
+  const run = (before, after) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-npmrc-"));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    git("init", "-q"); git("config", "user.email", "test@example.invalid"); git("config", "user.name", "test");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "a\n");
+    if (before !== null) fs.writeFileSync(path.join(cwd, ".npmrc"), before);
+    git("add", "-A"); git("commit", "-qm", "initial");
+    fs.writeFileSync(path.join(cwd, ".npmrc"), after);
+    return diff(cwd);
+  };
+  for (const before of [null, "fund=false\n"]) {
+    const plain = run(before, "engine-strict=true\nsave-prefix=\n");
+    assert.equal(plain.patchComplete, true, JSON.stringify(plain.omitted));
+    assert.match(JSON.stringify(plain), /engine-strict/);
+  }
+  const line = "//registry.example.invalid/:_authToken=synthetic";
+  for (const [before, after] of [[null, line], [line, "engine-strict=true"], ["fund=false", "# synthetic\nfund=true"], [null, "registry=https://u:synthetic@example.invalid"]]) {
+    const hidden = run(before, after);
+    assert.equal(hidden.patchComplete, false);
+    assert.doesNotMatch(JSON.stringify(hidden), /synthetic/);
+  }
+  assert.equal(isSensitivePath(".npmrc"), true, "copies of the project still leave it out");
+});

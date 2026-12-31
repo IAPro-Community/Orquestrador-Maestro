@@ -1,6 +1,50 @@
-# Universal harness coexistence — release 1.2.0
+# Universal harness coexistence — candidato 1.5.0
 
 Scope: issues #67, #82 and #86. This increment is additive; it is not native Goal certification, automated corrective execution, or a new orchestrator.
+
+## Positioning and the three axes (ADR 0070)
+
+Maestro is a **meta-harness/control plane, not a harness replacement** ("Seu
+harness executa. O Maestro decide, coordena e prova."). The decision, the
+alternatives and the non-duplication rationale are recorded in
+[ADR 0070](ADR_0070_META_HARNESS_POSITIONING.md). "Harness" is always split
+into three axes that are never collapsed: (1) **host/surface** where the agent
+loop and session live, (2) **runtime provider** that performs the dispatch
+(headless `claude -p`/`codex exec`/`opencode run`), and (3) **model provider**
+that serves the inference. ACP and MCP are protocol/planned surfaces, not
+verified harnesses, and only count as host equivalents after separate
+verification.
+
+This document stays the canonical capability matrix and the per-host
+incremental plan. The current honest status remains **0 governed and
+0 goal-integrated** (see the matrix below and
+`HARNESS_HOMOLOGATION_CHECKLIST.md`); no document may change it without
+checklist evidence. The isolated Claude Code read-only PoC
+(`runtime/integrations/harness/claude-code-poc.js`) proves only a
+shim-verified argv/capability contract — fail-closed isolation, no permissive
+retry, `MODEL_LOCK_DISPATCH_UNSUPPORTED` preserved — and is configuration
+evidence, never host homologation.
+
+The OMP extension now applies extension-level deterministic policy on `tool_call`
+while Maestro is active (deny-listed shell commands and file writes/edits
+outside the workspace, including symlink escapes) and appends bounded, sanitized
+audit entries under `.orquestrador/audit/tool-call.jsonl`; plain OMP/native mode
+stays untouched. This is extension evidence, not host-level Governed or Goal
+homologation. Provider handoff checkpoints also bind git `HEAD` and a bounded
+`worktreeHash` (no paths/content), and the advisory resume plan fails closed as
+stale/unverified when a current git capture is supplied. The registry still
+reports **0 governed and 0 goal-integrated**.
+
+Two opt-in surfaces were added without host promotion: the read-only MCP state
+server (`runtime/integrations/harness/mcp-state-server.js`) exposes
+`maestro_status`, `maestro_plan`, `maestro_checkpoint` and `maestro_audit`
+over stdio using existing projections; it is not registered in any host yet,
+so `mcp` stays `unverified`/`unsupported`. Claude Code has an opt-in
+`PreToolUse` contract (`runtime/integrations/harness/pre-tool-guard.js`,
+rendered only with `--include-pre-tool-use`) that reuses the deterministic
+guard and returns `permissionDecision: deny` for denied commands/paths; no
+live Claude event has been homologated, so Claude `blockTool` is `unverified`,
+never `supported`. The registry remains **0 governed and 0 goal-integrated**.
 
 ## Authority and compatibility levels
 
@@ -67,7 +111,18 @@ orquestrador-maestro harness update <claude|gemini|opencode|detected> [--home-pa
 orquestrador-maestro harness remove <claude|gemini|opencode> [--home-path PATH] [--dry-run]
 orquestrador-maestro harness rollback <claude|gemini|opencode> [--home-path PATH] [--to STAMP]
 orquestrador-maestro harness doctor [--home-path PATH] [--json]
+orquestrador-maestro harness capabilities [host] [--surface cli|tui|ide|desktop|headless] [--home-path PATH] [--json]
 ```
+
+`capabilities` is read-only and produces the explicit capability schema described below. It never modifies host settings, never changes `compatibilityLevel` and never promotes a host: every report carries `claimPolicy: "descriptive-only"` and `promotionAllowed: false`. The current registry state remains **0 governed** and **0 goal-integrated** until live host evidence is attached (see `docs/architecture/HARNESS_HOMOLOGATION_CHECKLIST.md`).
+
+### Capability schema (`runtime/integrations/harness/capabilities.js`)
+
+Each host/version/surface report has `schemaVersion`, `harnessId`, `version`, `surface`, `capabilities`, `compatibilityLevel`, `unavailabilityReasons`, `evidence`, `checkedAt`, `claimPolicy` and `promotionAllowed`. Each capability row (`observeEvents`, `blockTool`, `injectContext`, `setModel`, `rotateAccount`, `readUsage`, `resumeSession`, `goalLifecycle`, `mcp`, `hooks`, `plugin`) carries `status` (`supported`, `advisory`, `unsupported`, `unverified`), `failClosed`, a `reason` and `evidence` items naming the file, test, version or date that grounds the status. Statuses are derived from `HARNESS_SPECS`, `compatibilityLevel`, `adapterState` and the shared event contract; nothing is declared without evidence. `supported`/`advisory` are descriptive only: the hook surface stays fail-open and advisory, `blockTool` is `unverified` for Claude (opt-in `PreToolUse` contract, no real host event homologated) and `unsupported` for the other hosts, `mcp` stays `unverified`/`unsupported` until host registration/evidence, and `goalLifecycle` stays `unverified` even with hooks configured. `harness capabilities` is not homologation evidence — only the per-host checklist with real host events promotes a capability, and `doctor`/synthetic hooks never do.
+
+The capability status is a function of the registry probe, which memoizes per command inside one process. Re-run the report in a new process after a host install, upgrade or config change instead of trusting a long-lived process's cached probe.
+
+`healthy` não significa a mesma coisa para todos os hosts. Para Claude/Gemini o estado vem dos hooks casados com a configuração gerada no `settings.json` do host; para OpenCode, do plugin registrado no `opencode.json` com o SDK presente. Para Codex, `desktopPluginStatus` prova apenas manifesto/registro/versão do plugin — portanto `observeEvents` e `injectContext` permanecem `unverified` para Codex (`HOOK_EVENT_DELIVERY_NOT_VERIFIED`) mesmo com o plugin saudável; só `plugin` é lastreado nesse estado. Evento real entregue pelo host é o que promove (checklist de homologação).
 
 `install` and `update` merge only the generated groups into the host settings file, keep every unrelated setting and user hook, and are idempotent: a second run reports `unchanged`. `--dry-run` reports the planned change without writing the file or a backup. `remove` strips only the exact generated groups, and `rollback` restores the previous content recorded in the harness backup, or deletes a file that the integration itself created.
 
@@ -114,7 +169,7 @@ This is a local diagnostic, not an authenticated approval, sandbox, transitive i
 
 ## Release gates and follow-up
 
-- [ ] Run Tests and Security on the final release SHA (release/1.* now triggers the existing workflows without publishing); preserve v1 ancestry and execute installer/upgrade/rollback gates. The focused tests include a real npm fixture with the canonical verifier; a green fixture is not live provider certification.
+- [ ] Run Tests and Security on the final release SHA (release/1.* now triggers the existing workflows without publishing); preserve main ancestry and execute installer/upgrade/rollback gates. The focused tests include a real npm fixture with the canonical verifier; a green fixture is not live provider certification.
 - [ ] Test the plugin in actual Codex TUI and Desktop with a native Goal, ordinary prompt, repeated turn, stop, cancel, resume and compact; record whether each event is exposed.
 - [ ] Verify Claude and OpenCode separately against current supported versions and extension contracts; do not infer Goal completion from idle/Stop.
 - [ ] Exercise Gemini, Cursor and Windsurf integrations only with explicit hook trust and preserve existing user config.

@@ -59,10 +59,8 @@ class SemanticRanker {
   }
 
   static tokenize(value) {
-    return String(value || "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/u)
-      .filter(token => token.length >= 3);
+    return String(value || "").toLowerCase().split(/[^a-z0-9]+/u)
+      .filter(token => token.length >= 3).slice(0, 4096);
   }
 
   static factText(value) {

@@ -14,7 +14,16 @@ function existingDirectory(candidates) {
   });
 }
 
-function resolveMaestroRoot({ home = os.homedir(), prefer = "existing" } = {}) {
+// Home that owns Maestro state. Under a Nexus account profile HOME points at the profile,
+// so state stays in the real home and runs from every account share one registry.
+function maestroHome(env = process.env) {
+  for (const value of [env.MAESTRO_HOME, env.NEXUS_REAL_HOME]) {
+    if (typeof value === "string" && value.trim() && path.isAbsolute(value.trim())) return path.resolve(value.trim());
+  }
+  return os.homedir();
+}
+
+function resolveMaestroRoot({ home = maestroHome(), prefer = "existing" } = {}) {
   const canonical = path.resolve(home, CANONICAL_DIR_NAME);
   const legacy = path.resolve(home, LEGACY_DIR_NAME);
   if (prefer === "canonical") return canonical;
@@ -34,6 +43,7 @@ module.exports = {
   CANONICAL_DIR_NAME,
   LEGACY_DIR_NAME,
   LEGACY_CONFIG_FILE_NAME,
+  maestroHome,
   resolveMaestroRoot,
   resolveProjectMaestroRoot
 };

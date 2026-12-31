@@ -5,9 +5,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const { hookResponse, observeHarnessEvent } = require("../runtime/integrations/harness/contract");
+const { preToolResponse } = require("../runtime/integrations/harness/pre-tool-guard");
 const MAX_INPUT = 1024 * 1024;
 
-function renderHookConfig(host, script = __filename) {
+function renderHookConfig(host, script = __filename, { includePreToolUse = false } = {}) {
   if (!["claude", "gemini"].includes(host)) throw new TypeError("expected claude or gemini");
   // Config contains a shell command. Refuse ambiguous shell characters rather
   // than interpolate arbitrary paths. No host config is modified by rendering.
@@ -18,7 +19,9 @@ function renderHookConfig(host, script = __filename) {
     throw error;
   }
   const command = `node "${absolute}" ${host}`;
-  const events = host === "claude" ? ["UserPromptSubmit", "Stop"] : ["BeforeAgent", "AfterAgent"];
+  const events = host === "claude"
+    ? (includePreToolUse ? ["PreToolUse", "UserPromptSubmit", "Stop"] : ["UserPromptSubmit", "Stop"])
+    : ["BeforeAgent", "AfterAgent"];
   return { hooks: Object.fromEntries(events.map((event) => [event, [{ hooks: [{
     type: "command", command, timeout: host === "claude" ? 5 : 5000
   }] }]])) };
@@ -31,11 +34,11 @@ function isRecord(value) {
 
 // Pure merge/remove: callers review the result before replacing their settings.
 // Only exact generated groups belong to this opt-in integration.
-function editHookConfig(host, config, { remove = false, script = __filename } = {}) {
+function editHookConfig(host, config, { remove = false, script = __filename, includePreToolUse = false } = {}) {
   if (!isRecord(config) || (Object.hasOwn(config, "hooks") && !isRecord(config.hooks))) {
     throw new TypeError("existing settings must be a JSON object with an optional hooks object");
   }
-  const generated = renderHookConfig(host, script).hooks;
+  const generated = renderHookConfig(host, script, { includePreToolUse: includePreToolUse || remove }).hooks;
   const hooks = { ...config.hooks };
   for (const [name, [group]] of Object.entries(generated)) {
     const existing = Object.hasOwn(hooks, name) ? hooks[name] : [];
@@ -76,23 +79,33 @@ function parseOption(args, flag) {
 
 function firstPositional(args) {
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--home-path" || args[i] === "--to") { i += 1; continue; }
+    if (args[i] === "--home-path" || args[i] === "--to" || args[i] === "--surface") { i += 1; continue; }
     if (args[i].startsWith("--")) continue;
     return args[i];
   }
   return null;
 }
 
+function flagEnabled(args, flag) {
+  for (const arg of args) {
+    if (arg === flag) return true;
+    if (arg.startsWith(flag + "=")) return arg.slice(flag.length + 1) !== "false";
+  }
+  return false;
+}
+
 function harnessHelpText() {
   return [
     "Uso:",
     "  orquestrador-maestro harness status [--home-path PATH] [--json]",
+    "  orquestrador-maestro harness capabilities [host] [--surface cli|tui|ide|desktop|headless] [--home-path PATH] [--json]",
     "  orquestrador-maestro harness install <claude|gemini|opencode|detected> [--home-path PATH] [--dry-run]",
     "  orquestrador-maestro harness update <claude|gemini|opencode|detected> [--home-path PATH] [--dry-run]",
     "  orquestrador-maestro harness remove <claude|gemini|opencode> [--home-path PATH] [--dry-run]",
     "  orquestrador-maestro harness rollback <claude|gemini|opencode> [--home-path PATH] [--to STAMP]",
     "  orquestrador-maestro harness doctor [--home-path PATH] [--json]",
-    "  orquestrador-maestro harness --render|--merge|--remove claude|gemini",
+    "  orquestrador-maestro harness --render|--merge|--remove claude|gemini [--include-pre-tool-use]",
+    "    (--include-pre-tool-use: inclui o gancho PreToolUse opt-in do guardião de política no Claude)",
     "  orquestrador-maestro harness --preview-review|--verify-review [APPROVAL_DIGEST] (JSON via stdin)"
   ].join("\n") + "\n";
 }
@@ -104,7 +117,7 @@ async function main(args, input, output) {
     output.write(harnessHelpText());
     return 0;
   }
-  if (action === "status" || action === "doctor" || action === "install" || action === "update" || action === "remove" || action === "rollback") {
+  if (action === "status" || action === "doctor" || action === "install" || action === "update" || action === "remove" || action === "rollback" || action === "capabilities") {
     const rest = args.slice(1);
     if (rest.includes("--help") || rest.includes("-h")) {
       output.write(harnessHelpText());
@@ -115,6 +128,33 @@ async function main(args, input, output) {
     const dryRun = rest.includes("--dry-run");
     const registry = require("../runtime/integrations/harness/registry");
     const installer = require("../runtime/integrations/harness/installer");
+
+    if (action === "capabilities") {
+      const targetHost = firstPositional(rest);
+      const surface = parseOption(rest, "--surface");
+      if (targetHost) {
+        const report = registry.capabilityReport(targetHost, { home, packageRoot, surface });
+        if (json) output.write(JSON.stringify(report, null, 2) + "\n");
+        else {
+          output.write(`Capabilities ${report.harnessId}: version=${report.version || "none"} level=${report.compatibilityLevel} surface=${report.surface} promotionAllowed=${report.promotionAllowed}\n`);
+          for (const cap of report.capabilities) {
+            output.write(`- ${cap.id}: ${cap.status}${cap.reason ? ` (${cap.reason})` : ""}\n`);
+          }
+        }
+        return 0;
+      }
+      const report = registry.capabilityReports({ home, packageRoot, surface });
+      if (json) output.write(JSON.stringify(report, null, 2) + "\n");
+      else {
+        output.write(`Capabilities: ${report.summary.supported}/${report.summary.total} hosts com alguma capability supported, ${report.summary.promoted} promovidos, claimPolicy=${report.claimPolicy} promotionAllowed=${report.promotionAllowed}\n`);
+        for (const [id, entry] of Object.entries(report.reports)) {
+          const counts = {};
+          for (const cap of entry.capabilities) counts[cap.status] = (counts[cap.status] || 0) + 1;
+          output.write(`- ${id}: level=${entry.compatibilityLevel} surface=${entry.surface} ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" ")}\n`);
+        }
+      }
+      return 0;
+    }
 
     if (action === "status") {
       const report = registry.inspectAllHarnesses({ home, packageRoot });
@@ -168,12 +208,17 @@ async function main(args, input, output) {
     return action === "--verify-review" && report.status !== "CHECKS_PASSED" ? 1 : 0;
   }
   if (action === "--render") {
-    output.write(JSON.stringify(renderHookConfig(host), null, 2) + "\n");
+    output.write(JSON.stringify(renderHookConfig(host, __filename, {
+      includePreToolUse: flagEnabled(args, "--include-pre-tool-use")
+    }), null, 2) + "\n");
     return;
   }
   if (action === "--merge" || action === "--remove") {
     const config = await readInput(input);
-    output.write(JSON.stringify(editHookConfig(host, config, { remove: action === "--remove" }), null, 2) + "\n");
+    output.write(JSON.stringify(editHookConfig(host, config, {
+      remove: action === "--remove",
+      includePreToolUse: flagEnabled(args, "--include-pre-tool-use")
+    }), null, 2) + "\n");
     return;
   }
   if (action === "--inspect") {
@@ -182,11 +227,18 @@ async function main(args, input, output) {
   }
   if (action === "claude" || action === "gemini") {
     // Fail open: hook output never stops a host or requests another turn.
-    try { output.write(JSON.stringify(hookResponse(action, await readInput(input), { routeNative: process.env.MAESTRO_HARNESS_ROUTING !== "off" })) + "\n"); }
+    const event = await readInput(input);
+    if (action === "claude" && event && typeof event === "object" && event.hook_event_name === "PreToolUse") {
+      // Opt-in PreToolUse policy guard: pure deny/allow decision, emitted
+      // directly (no hookResponse context injection). Never throws.
+      output.write(JSON.stringify(preToolResponse(event)) + "\n");
+      return;
+    }
+    try { output.write(JSON.stringify(hookResponse(action, event, { routeNative: process.env.MAESTRO_HARNESS_ROUTING !== "off" })) + "\n"); }
     catch { output.write("{}\n"); }
     return;
   }
-  throw new Error("usage: harness status|install|update|remove|rollback|doctor | --render|--merge|--remove claude|gemini | --preview-review|--verify-review");
+  throw new Error("usage: harness status|doctor|install|update|remove|rollback|capabilities | --render|--merge|--remove claude|gemini | --preview-review|--verify-review");
 }
 
 // CLI diagnostics must stay useful without leaking private paths, credentials
