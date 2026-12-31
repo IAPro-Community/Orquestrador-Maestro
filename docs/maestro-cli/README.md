@@ -1,6 +1,6 @@
 # Maestro CLI (`maestro-cli`)
 
-> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e troque `maestro-cli` por `node "$CLI"` nos exemplos.
+> **Experimental, validado no Linux.** Disponível a partir da versão 1.5.0. Para instalar, siga [Começar](1-comecar.md).
 
 Abra `maestro-cli` no seu projeto, escreva o que quer e tecle Enter. O Maestro faz o trabalho em uma cópia, roda os testes e mostra o resultado. Escolha **Aplicar** para levar o diff ao seu projeto. Use projetos e assistentes de confiança e confira os [limites do isolamento](2-pedir-e-aplicar.md).
 

@@ -1,8 +1,15 @@
 # Changelog
 
-## 1.5.0 (não publicado)
+## 1.5.0
 
-> Release minor proposta: adiciona o Maestro CLI e a orquestração por conversa. Os comandos existentes continuam disponíveis; o que muda neles está em "O que muda nos comandos existentes". O candidato continua sujeito aos gates de release; esta mudança não publica o pacote.
+**A IA trabalha, você decide.** Com o novo `maestro-cli`, a IA edita uma cópia do projeto, o Maestro roda os testes e mostra o resultado. Seus arquivos só mudam quando você escolhe **Aplicar**.
+
+- **Cada modelo no seu papel:** um modelo forte planeja e um mais leve edita. A revisão é opcional.
+- **Correção com limite:** se os testes falharem, são até 3 tentativas e 6 chamadas.
+- **Seu assistente continua o mesmo:** o piloto `maestro-cli chat` abre Codex, Claude Code ou OpenCode em uma cópia.
+- **Para quem não usa a nova tela:** instalação e desinstalação mais cuidadosas, credenciais ocultas em memória e briefing, e avisos no lugar de falhas de configuração.
+
+O `maestro-cli` é experimental e foi validado no Linux. Antes de atualizar automações, leia "O que muda nos comandos existentes". [Notas e guia de atualização](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/releases/v1.5.0.md).
 
 ### Maestro CLI (OMP como host opcional)
 
@@ -86,12 +93,11 @@
   - Goal Loop: as verificações e o revisor também respeitam o tempo aprovado, e o revisor só roda se ainda houver chamada disponível;
   - desfazer no modo automático registra "desfeito" no histórico da conversa.
 
-### Limites conhecidos do candidato local 1.5.0
+### Limites conhecidos
 
-- **Homologado neste corte:** Linux local (Node 22, PowerShell/pwsh), com suíte completa sem falhas reproduzíveis, gates públicos, benchmark harness e smoke do tarball.
-- **`NOT_TESTED` neste corte:** Windows, macOS, CI hospedada e CodeQL do SHA final; providers/contas/cotas reais (E2E usa provider shim); benchmark A/B/C/D pareado real com tokens provider-reported (`compare-arms` é descritivo offline); retomada real interrompida em provider real.
-- **Capabilities e autonomia:** registry permanece **0 governed** e **0 goal-integrated**; `goalLifecycle` segue `unverified` em todos os hosts; Claude `blockTool` é `unverified`; `mcp` é `unverified`/`unsupported` até registro/evento real; `resolution enforce` e autonomia de Goal Loop permanecem gated/desligados por padrão. A deny-policy é barreira por padrões, não sandbox.
-- **Publicação:** este candidato é local e não publicado; nenhum push, tag, GitHub Release ou npm publish foi realizado.
+- **Plataformas:** a suíte completa passa no Linux, no Windows e no macOS. O uso real do `maestro-cli`, com assistentes e contas, foi exercitado só no Linux.
+- **Não testado:** benchmark A/B/C/D pareado com tokens informados pelo provider (`compare-arms` é descritivo e offline) e retomada de uma tarefa interrompida em um provider real. Os testes automatizados usam providers simulados.
+- **Capacidades e autonomia:** nenhum programa está certificado como *governed* ou *goal-integrated*. `goalLifecycle` e o `blockTool` do Claude continuam `unverified`, e `mcp` continua `unverified` ou `unsupported`. `resolution enforce` e a autonomia do Goal Loop ficam desligados por padrão. A deny-policy é uma barreira por padrões, não um sandbox.
 
 ### O que muda nos comandos existentes
 

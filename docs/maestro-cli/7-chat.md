@@ -1,6 +1,6 @@
 # 7. Usar o terminal do seu assistente
 
-> **Ainda não está no npm.** A versão estável (1.3.1) não inclui o comando `maestro-cli`. Para testar, use o clone do repositório como mostra [Começar](1-comecar.md) e defina `CLI` como indicado ali. Os blocos abaixo já usam `node "$CLI"`; no texto, `maestro-cli` é o mesmo comando.
+> **Experimental, validado no Linux.** Disponível a partir da versão 1.5.0. Para instalar, siga [Começar](1-comecar.md).
 
 O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenCode em uma cópia separada. Você conversa, usa os atalhos e escolhe o modelo na interface que já conhece. Ao sair, o Maestro mostra as alterações e pede uma decisão. Você pode continuar abrindo `codex` diretamente como antes. Instalar o pacote por si só não redireciona suas conversas.
 
@@ -20,8 +20,8 @@ Use **Linux, Git, Node 20 ou superior**, um cliente já instalado e o `bubblewra
 Na raiz Git de um projeto de confiança, verifique primeiro o que está instalado. A listagem não faz inferência e não confirma login, acesso ao modelo ou saldo.
 
 ```sh
-node "$CLI" chat --list
-node "$CLI" chat codex --conversation cadastro
+maestro-cli chat --list
+maestro-cli chat codex --conversation cadastro
 ```
 
 1. Confira o projeto, o cliente e a conta. Digite `s` para abrir a cópia. O cliente usa a própria cota e pode pedir permissões lá dentro.
@@ -32,9 +32,9 @@ node "$CLI" chat codex --conversation cadastro
 ## Retomar, ajustar e desfazer
 
 ```sh
-node "$CLI" chat --review --conversation cadastro
-node "$CLI" chat claude --resume --conversation cadastro
-node "$CLI" chat --undo --conversation cadastro
+maestro-cli chat --review --conversation cadastro
+maestro-cli chat claude --resume --conversation cadastro
+maestro-cli chat --undo --conversation cadastro
 ```
 
 - Repita o nome da conversa e a raiz do projeto. Use até 64 letras ASCII, números, hífens ou sublinhados. Sem nome, o Maestro usa a conversa padrão desse projeto.
