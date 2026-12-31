@@ -62,7 +62,12 @@ function redactQuotedSecrets(content, replacement) {
 }
 
 // An unquoted header value: any scheme, then its parameters (Digest, OAuth, AWS4) or its single credential.
-const AUTH_PARAM = "[\\w-]{1,64}\\s*=\\s*(?:\\\\{0,3}\"[^\"\\\\\\n]*(?:\\\\{0,3}\")?|[^\\s,\"'`;}\\\\]+)";
+const AUTH_VALUE = [
+  '"(?:[^"\\\\\\n]|\\\\[^\\n])*"?', // "..." with \" inside
+  '\\\\{1,3}"(?:[^"\\\\\\n]|\\\\+[^"\\\\\\n]|\\\\{4,}")*(?:\\\\{1,4}")?', // \"...\" from inside a JSON string
+  "[^\\s,\"'`;}\\\\]+(?:;[\\w-]+)*" // host;x-amz-date
+].join("|");
+const AUTH_PARAM = `[\\w-]{1,64}\\s*=\\s*(?:${AUTH_VALUE})`;
 const AUTH_HEADER = new RegExp(`(authorization\\\\{0,7}["']?\\s*[:=]\\s*)(?!\\\\{0,7}["'])(?:[a-z][a-z0-9-]{0,30}[ \\t]+)?` +
   `(?:${AUTH_PARAM}(?:\\s*,\\s*${AUTH_PARAM})*|[^\\s\`"',;}\\\\]+)`, "giu");
 const redactAuthorization = (content, replacement) => content.replace(AUTH_HEADER, (_, name) => name + replacement);

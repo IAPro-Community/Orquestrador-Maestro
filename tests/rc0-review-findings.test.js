@@ -31,6 +31,9 @@ const SAMPLES = [
   "{\\\"password\\\":\\\"abc\\\\\\\"FAKE_CRED_1\\\"}",
   "Authorization: OAuth FAKE_CRED_1",
   "Authorization: AWS4-HMAC-SHA256 Credential=x/y, SignedHeaders=host, Signature=FAKE_CRED_1",
+  "Authorization: AWS4-HMAC-SHA256 Credential=x/y, SignedHeaders=host;x-amz-date, Signature=FAKE_CRED_1",
+  "Authorization: Digest username=\"dom\\\\user\", response=\"FAKE_CRED_1\"",
+  "{\\\"h\\\":\\\"Authorization: Digest username=\\\"dom\\\\user\\\", response=\\\"FAKE_CRED_1\\\"",
   "token=FAKE_CRED_1",
   "tool --password \"FAKE VALUE 1234\"",
   "password=\"" + "x y ".repeat(600) + "FAKE_CRED_1\"",
@@ -88,7 +91,8 @@ test("git push and commit are refused in every way of writing them", () => {
   for (const verb of ["push", "commit"]) {
     for (const command of [`git ${verb}`, `git.exe ${verb}`, `/usr/bin/git ${verb}`, `C:\\Git\\bin\\git.exe ${verb}`, `git -C dir ${verb}`,
       `git -C "my dir" ${verb}`, `git -c user.name=x -c a=b ${verb}`, `git --git-dir=.git --no-pager ${verb}`, `git --git-dir .git ${verb}`, `true && git -C . ${verb} -m x`,
-      `git "${verb}" origin`, `"/usr/bin/git" ${verb}`, `git ${verb.slice(0, 2)}"${verb.slice(2)}"`, `sh -c "git ${verb}"`, `(git ${verb})`]) {
+      `git "${verb}" origin`, `"/usr/bin/git" ${verb}`, `git ${verb.slice(0, 2)}"${verb.slice(2)}"`, `sh -c "git ${verb}"`, `(git ${verb})`,
+      `git -c user.name="John Smith" ${verb} -m x`, `git --work-tree="my project" ${verb}`, `git -c "user.name=John Smith" ${verb}`]) {
       assert.equal(isDeniedCommand(command)?.rule, `deny:git-${verb}`, command);
     }
     for (const [command, args] of [["git", ["-C", "my dir", verb]], ["/usr/bin/git", [verb]], ["C:\\Git\\git.EXE", ["--no-pager", verb]]]) {
@@ -214,6 +218,20 @@ test("rollback accepts a backup that only has skills, .system included", (t) => 
   for (const name of ["plan", ".system"]) assert.equal(fs.readFileSync(path.join(home, ".codex/skills", name, "SKILL.md"), "utf8"), "backup\n");
 });
 
+test("rollback never replaces a skill that appeared while it was running", (t) => {
+  const home = temp(t);
+  const backup = path.join(home, ".orquestrador-public-backups", "20260101-000000-1", ".codex__skills__plan");
+  fs.mkdirSync(backup, { recursive: true });
+  fs.writeFileSync(path.join(backup, "SKILL.md"), "backup\n");
+  const preload = path.join(home, "preload.js");
+  fs.writeFileSync(preload, `const fs = require("node:fs"), path = require("node:path"), copy = fs.cpSync;
+fs.cpSync = (from, to, options) => { copy(from, to, options); if (to.includes("rollback-stage")) { const skill = to.split(".rollback-stage")[0]; fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, "mine.txt"), "mine"); } };`);
+  const result = spawnSync(process.execPath, ["--require", preload, path.join(root, "bin/orquestrador-maestro.js"), "rollback", "--home-path", home], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.readFileSync(path.join(home, ".codex/skills/plan/mine.txt"), "utf8"), "mine");
+  assert.deepEqual(fs.readdirSync(path.join(home, ".codex/skills")), ["plan"]);
+});
+
 test("the Unix installer gives each run its own staging folder", () => {
   const script = fs.readFileSync(path.join(root, "scripts/install.sh"), "utf8");
   assert.match(script, /install-\$STAMP-\$\$"/);
@@ -295,6 +313,58 @@ test("a restore never overwrites an edit made while the change was being applied
   const runtime = path.join(s.project, ".orquestrador/runtime");
   const recovery = fs.readdirSync(runtime).find((name) => name.startsWith("recovery-"));
   assert.equal(fs.readFileSync(path.join(runtime, recovery, "a/one.txt"), "utf8"), start);
+});
+
+// Something else happens between reading a file and putting the original back.
+const beforeRename = (happen, action) => {
+  const original = fs.renameSync;
+  let done = false;
+  fs.renameSync = (from, to) => {
+    if (!done && /\.maestro-/.test(to)) { done = true; happen(from); }
+    return original(from, to);
+  };
+  try { return action(); } finally { fs.renameSync = original; }
+};
+
+test("a restore gives way to an edit made at the last moment", { skip: noPermissions }, (t) => {
+  const { applyChange } = require("../runtime/interaction/apply-result");
+  for (const viaLink of [false, true]) {
+    const s = session(t), locked = path.join(s.project, "b"), file = path.join(s.project, "a/one.txt");
+    const outside = path.join(path.dirname(s.project), "outside");
+    fs.chmodSync(locked, 0o555);
+    try {
+      beforeRename((from) => {
+        if (viaLink) {
+          fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, path.basename(from)), "mine\n");
+          fs.renameSync(path.dirname(from), path.join(s.project, "moved")); fs.symlinkSync(outside, path.dirname(from));
+        } else fs.writeFileSync(from, "mine\n");
+      }, () => assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), (error) => /_FAILED$/.test(error.code)));
+    } finally { fs.chmodSync(locked, 0o755); }
+    const mine = [s.project, path.join(s.project, "a"), path.join(s.project, "new"), outside].filter((dir) => fs.existsSync(dir))
+      .flatMap((dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((item) => item.isFile()).map((item) => fs.readFileSync(path.join(dir, item.name), "utf8")));
+    assert.ok(mine.includes("mine\n"), "the user's text survives; via link: " + viaLink);
+  }
+});
+
+test("a restore follows the project's own Git settings and never leaves the project", { skip: noPermissions }, (t) => {
+  const { applyChange, undoLastApply } = require("../runtime/interaction/apply-result");
+  const s = session(t);
+  s.git(s.project, "config", "core.symlinks", "false");
+  s.git(s.workspace, "checkout", "-q", "--", ".");
+  const hash = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: s.workspace, input: "one.txt", encoding: "utf8" }).trim();
+  s.git(s.workspace, "update-index", "--add", "--cacheinfo", `120000,${hash},a/link`);
+  s.git(s.workspace, "commit", "-qm", "link");
+  const locked = path.join(s.project, "b");
+  fs.chmodSync(locked, 0o555);
+  try { assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), { code: "APPLY_FAILED" }); }
+  finally { fs.chmodSync(locked, 0o755); }
+  assert.equal(fs.existsSync(path.join(s.project, "a/link")), false);
+  applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin });
+  const { sessionFile } = require("../runtime/interaction/session-files");
+  const record = sessionFile(s.project, "last-apply.json"), last = JSON.parse(fs.readFileSync(record, "utf8"));
+  fs.writeFileSync(record, JSON.stringify({ ...last, files: ["../outside.txt", ...last.files] }));
+  fs.chmodSync(locked, 0o555);
+  try { assert.throws(() => undoLastApply(s.project)); } finally { fs.chmodSync(locked, 0o755); }
 });
 
 test("a restore replaces a link, not the file it points to", { skip: noPermissions }, (t) => {
@@ -412,7 +482,7 @@ test("a benchmark report pairs runs by scenario and pair id, and lists the unpai
   const folder = temp(t);
   const save = (runId, condition, scenarioId, pairId, second) => {
     fs.mkdirSync(path.join(folder, "evidence", runId), { recursive: true });
-    fs.writeFileSync(path.join(folder, "evidence", runId, "run-report.json"), JSON.stringify({ runId, condition, scenarioId, pairId, provider: "opencode", driver: { name: "d", version: "1" }, model: "m", status: "passed",
+    fs.writeFileSync(path.join(folder, "evidence", runId, "run-report.json"), JSON.stringify({ runId, condition, scenarioId, pairId, provider: "opencode", driver: { name: "d", version: "1" }, model: "m", fixtureHash: "f", status: "passed",
       results: { accepted: true, acceptanceRate: 1, criteria: [] }, tokens: { total: 10, source: "provider-reported" }, timing: { startMs: 0, endMs: 5, durationMs: 5 }, evidence: { agentOutput: "raw agent output" }, createdAt: "2026-01-01T00:00:0" + second + "Z" }));
   };
   // Folder order puts the arms of different scenarios side by side.

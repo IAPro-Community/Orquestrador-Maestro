@@ -48,6 +48,7 @@ function changedSinceStart(workspacePath, projectPath, origin, file) {
 // Reached through a linked folder, it is not the project's file at all.
 function readState(root, file) {
   const full = path.join(root, file);
+  if (!full.startsWith(root + path.sep)) return { type: "other" };
   for (let dir = path.dirname(full); dir !== root; dir = path.dirname(dir)) {
     if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return { type: "other" };
   }
@@ -58,27 +59,43 @@ function readState(root, file) {
 }
 const sameState = (a, b) => a === b || Boolean(a && b && a.type === b.type && a.type !== "other" && a.mode === b.mode && a.bytes.equals(b.bytes));
 
-function writeState(full, state) {
+// Only creates: if anything is already there, it fails and leaves that alone.
+function createState(full, state) {
   fs.mkdirSync(path.dirname(full), { recursive: true });
-  const stage = full + ".maestro-" + randomUUID();
-  try {
-    if (state.type === "link") fs.symlinkSync(state.bytes.toString(), stage);
-    else {
-      fs.writeFileSync(stage, state.bytes, { mode: state.mode, flag: "wx" });
-      fs.chmodSync(stage, state.mode);
-    }
-    fs.renameSync(stage, full);
-  } catch (error) { fs.rmSync(stage, { force: true }); throw error; }
+  if (state.type === "link") return fs.symlinkSync(state.bytes.toString(), full);
+  fs.writeFileSync(full, state.bytes, { mode: state.mode, flag: "wx" });
+  fs.chmodSync(full, state.mode);
+}
+
+// Takes away the file Git wrote and puts the original back. Nothing is overwritten or deleted on trust: the file is
+// first moved aside, its content is checked there, and content of any other origin goes back to its place.
+function putBack(root, file, state, written) {
+  const full = path.join(root, file);
+  const aside = full + ".maestro-" + randomUUID();
+  let moved = true;
+  try { fs.renameSync(full, aside); } catch (error) { if (error.code !== "ENOENT") throw error; moved = false; }
+  if (moved && !sameState(readState(root, path.relative(root, aside)), written)) {
+    // linkSync never replaces an existing file. If the place was taken again, the content stays under the other name.
+    try { fs.linkSync(aside, full); fs.unlinkSync(aside); } catch { /* kept aside */ }
+    return false;
+  }
+  if (state) createState(full, state);
+  if (moved) fs.unlinkSync(aside);
+  return true;
 }
 
 // The files as the patch leaves them, worked out in a scratch folder. It is how a restore tells what Git wrote from
 // what the user wrote meanwhile. If it cannot be worked out, nothing counts as written by Git.
-function patchedStates(before, args, patch) {
+function patchedStates(projectPath, before, args, patch) {
   let scratch;
+  // Settings of the project that change what Git writes.
+  const settings = ["core.symlinks", "core.autocrlf", "core.eol"].flatMap((key) => {
+    try { return ["-c", key + "=" + git(projectPath, ["config", "--get", key]).trim()]; } catch { return []; }
+  });
   try {
     scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-restore-")));
-    for (const { file, state } of before) if (state && state.type !== "other") writeState(path.join(scratch, file), state);
-    execFileSync("git", ["apply", ...args, "--whitespace=nowarn", "-"], { cwd: scratch, input: patch, stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
+    for (const { file, state } of before) if (state && state.type !== "other") createState(path.join(scratch, file), state);
+    execFileSync("git", [...settings, "apply", ...args, "--whitespace=nowarn", "-"], { cwd: scratch, input: patch, stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
       env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(scratch) } });
     return new Map(before.map(({ file }) => [file, readState(scratch, file)]));
   } catch { return null; }
@@ -96,22 +113,22 @@ function patchProject(projectPath, files, args, patch, failure) {
     for (let dir = path.dirname(full); dir !== root && !fs.existsSync(dir); dir = path.dirname(dir)) created.add(dir);
   }
   try { git(projectPath, ["apply", ...args, "--whitespace=nowarn", "-"], patch); return; } catch { /* restored below */ }
-  const after = patchedStates(before, args, patch);
+  const after = patchedStates(projectPath, before, args, patch);
   const lost = [], kept = [];
   // New files go first: a new link may be standing where a folder has to come back.
   for (const entry of [...before].sort((a, b) => Number(Boolean(a.state)) - Number(Boolean(b.state)))) {
-    const { file, full, state } = entry;
+    const { file, state } = entry;
     try {
       const current = readState(root, file);
       if (sameState(current, state)) continue;
       if (current && !(after && sameState(current, after.get(file)))) { (state ? lost : kept).push(entry); continue; }
-      if (state) writeState(full, state); else fs.rmSync(full);
+      if (!putBack(root, file, state, current)) { (state ? lost : kept).push(entry); continue; }
       if (!sameState(readState(root, file), state)) lost.push(entry);
     } catch { lost.push(entry); }
   }
   for (const dir of [...created].sort((a, b) => b.length - a.length)) { try { fs.rmdirSync(dir); } catch { /* in use or never created */ } }
   const names = entries => entries.map(({ file }) => file).join(", ");
-  const note = kept.length ? " Mantido como está, porque mudou durante a operação: " + names(kept) + "." : "";
+  const note = kept.length ? " Mantido como está, porque não foi possível confirmar que é do Maestro: " + names(kept) + "." : "";
   if (!lost.length) throw blocked(failure, "Não foi possível gravar todos os arquivos. O projeto voltou ao estado anterior." + note);
   const recovery = path.join(path.dirname(undoFile(projectPath)), "recovery-" + randomUUID());
   for (const { file, state } of lost) {

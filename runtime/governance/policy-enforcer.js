@@ -8,7 +8,8 @@
 // Parity is checked by tests/policy-enforcer.test.js.
 
 // Git by name or path, followed by any global options ("git -C dir push", "/usr/bin/git push", "git.exe push").
-const GIT_START = String.raw`(^|[\s;&|/\\"'(\x60])git(?:\.exe)?["']?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s"']\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\s)\S+))*\s+`;
+const GIT_WORD = String.raw`(?:[^\s"']|"[^"\n]*"|'[^'\n]*')+`;
+const GIT_START = String.raw`(^|[\s;&|/\\"'(\x60])git(?:\.exe)?["']?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\s+${GIT_WORD}|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\s)${GIT_WORD}))*\s+`;
 
 const DENY_RULES = Object.freeze([
   Object.freeze({

@@ -41,7 +41,7 @@ import type { BenchmarkRunReport, Condition } from '../types/run.js';
 import type { BenchmarkReport, PairedComparison, RunSummary as PairedRunSummary } from '../types/report.js';
 import type { BenchmarkScenario } from '../types/scenario.js';
 import { summarizeActionability } from '../metrics/actionability.js';
-import { compareCurrentAgainstHistory, compareConditionArms, sanitizeRunsForHistory } from '../metrics/history.js';
+import { compareCurrentAgainstHistory, compareConditionArms, sanitizeRunsForHistory, isIdentified } from '../metrics/history.js';
 import {
   ARM_DEFINITIONS,
   BENCHMARK_CONDITIONS,
@@ -1286,7 +1286,7 @@ const summarizeForPair = (r: BenchmarkRunReport): PairedRunSummary => ({
 function buildPairs(runs: BenchmarkRunReport[]): PairedComparison[] {
   const groups = new Map<string, BenchmarkRunReport[]>();
   for (const run of [...runs].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
-    if (!run.pairId) continue;
+    if (!run.pairId || !isIdentified(run)) continue;
     const key = [run.scenarioId, run.pairId, run.model ?? '', run.taskHash ?? '', run.fixtureHash ?? run.fixture?.hash ?? ''].join('\u0000');
     groups.set(key, [...(groups.get(key) ?? []), run]);
   }

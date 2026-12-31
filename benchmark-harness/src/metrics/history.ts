@@ -84,7 +84,7 @@ function comparisonKeyOf(run: BenchmarkRunReport): string {
 }
 
 // A run that failed before its fixture was read has no identity: two of those are not the same work.
-const isIdentified = (run: BenchmarkRunReport): boolean => Boolean(run.model && (run.fixtureHash || run.fixture?.hash));
+export const isIdentified = (run: BenchmarkRunReport): boolean => Boolean(run.model && (run.fixtureHash || run.fixture?.hash));
 
 // Between arms the driver differs by design (the tool alone against Maestro running it), so it is not part of the pair.
 // The provider is: both arms must have run the same one.
@@ -138,8 +138,8 @@ export function compareCurrentAgainstHistory(current: BenchmarkRunReport[], hist
   const previousSummary = compareConditionArms(history);
   const deltas = currentSummary.groups.map((group) => {
     const previous = previousSummary.groups.find((item) => item.arm === group.arm);
-    const currentRuns = current.filter((run) => group.conditions.includes(run.condition));
-    const previousRuns = history.filter((run) => group.conditions.includes(run.condition));
+    const currentRuns = current.filter((run) => group.conditions.includes(run.condition) && isIdentified(run));
+    const previousRuns = history.filter((run) => group.conditions.includes(run.condition) && isIdentified(run));
     // Only scenarios present on both sides: anything else would be reported as a change over time.
     const previousKeys = new Set(previousRuns.map(comparisonKeyOf));
     const currentKeys = new Set(currentRuns.map(comparisonKeyOf));

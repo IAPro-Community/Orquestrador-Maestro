@@ -81,6 +81,7 @@ describe('benchmark history', () => {
     const failed = { status: 'error' as const, fixture: { path: '.', hash: '' }, fixtureHash: undefined, failureType: "ENOENT: no such file, open '/private/place'" };
     const runs = [run({ condition: 'vanilla', ...failed }), run({ condition: 'maestro', ...failed })];
     assert.equal(compareConditionArms(runs).comparable, false);
+    assert.equal(compareCurrentAgainstHistory(runs, runs).deltas.some((item) => item.comparable), false);
     assert.doesNotMatch(JSON.stringify(sanitizeRunsForHistory(runs)), /private/u);
   });
 

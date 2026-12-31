@@ -479,7 +479,7 @@ function Uninstall-MappedDirectory {
     $dest = Join-Path $DestinationDir $relative
     if (Test-Path -LiteralPath $dest) {
       if ($checkContent -and -not (Test-InstalledTemplate -SourceFile $sourceFile.FullName -InstalledFile $dest)) {
-        Write-Host "Preserved customized file: $dest"
+        Write-Host "Preserved customized file: ~/$((Get-RelativePath -BasePath $HomePath -Path $dest) -replace '\\', '/')"
         continue
       }
       Remove-Item -LiteralPath $dest -Force

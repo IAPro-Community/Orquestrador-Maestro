@@ -24,7 +24,7 @@ test('the minifier Docusaurus loads keeps the markers React needs to hydrate', a
     + '<p>Olá<!-- --> mundo<!-- -->!</p><!--$--><a target="_self" class="">x</a><!--/$-->'
     + '</div></body></html>';
   const output = await minify(html, DOCUSAURUS_OPTIONS);
-  const markers = (value) => value.match(/<!--.*?-->/g);
+  const markers = (value) => value.split('<!--').slice(1).map((part) => part.split('-->')[0]);
   assert.deepEqual(markers(output), markers(html));
   assert.match(output, /Olá<!-- --> mundo<!-- -->!/);
   assert.match(output, /<a target="_self" class="">/);

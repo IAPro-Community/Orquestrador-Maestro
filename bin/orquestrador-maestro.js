@@ -862,7 +862,7 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
   for (const { source, destination, type } of removedSkills) {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     const stage = `${destination}.rollback-stage-${nonce}`;
-    mutations.push({ destination, stage, type });
+    mutations.push({ destination, stage, type, onlyIfAbsent: true });
     fs.cpSync(source, stage, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   }
   for (const state of nativePlan.stateRestores) {
@@ -877,13 +877,15 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
       }
     }
     for (const mutation of mutations) {
-      if (!rollbackPathInfo(mutation.destination)) continue;
+      // A removed skill is never put over one that appeared meanwhile.
+      if (mutation.onlyIfAbsent || !rollbackPathInfo(mutation.destination)) continue;
       const old = `${mutation.destination}.rollback-previous-${nonce}`;
       fs.renameSync(mutation.destination, old);
       previous.set(mutation.destination, old);
     }
     for (const mutation of mutations) {
       if (!mutation.stage) continue;
+      if (mutation.onlyIfAbsent && rollbackPathInfo(mutation.destination)) { rollbackRemove(mutation.stage); continue; }
       fs.renameSync(mutation.stage, mutation.destination);
       published.add(mutation.destination);
     }
@@ -911,7 +913,7 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
     restoredCore: backupCores.map((entry) => entry.name),
     restoredAgents: Boolean(agentsInfo),
     preservedAgents,
-    restoredRemovedSkills: removedSkills.filter(({ type }) => type === "directory").length,
+    restoredRemovedSkills: removedSkills.filter(({ type, destination }) => type === "directory" && published.has(destination)).length,
     restoredNativeSkills: nativePlan.operations.filter(({ operation }) => ["updated", "copied"].includes(operation.action)).length,
   };
 }
