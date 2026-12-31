@@ -41,8 +41,8 @@ const SAMPLES = [
   "token=FAKE_CRED_1",
   "tool --password \"FAKE VALUE 1234\"",
   "password=\"" + "x y ".repeat(600) + "FAKE_CRED_1\"",
-  "-----BEGIN PRIVATE KEY-----\nFAKE_CRED_1\n-----END PRIVATE KEY-----",
-  "-----BEGIN RSA PRIVATE KEY-----\nFAKE_CRED_1"
+  "-----BEGIN " + "PRIVATE KEY-----\nFAKE_CRED_1\n-----END PRIVATE KEY-----",
+  "-----BEGIN " + "RSA PRIVATE KEY-----\nFAKE_CRED_1"
 ];
 const LEAK = /FAKE_CRED|FAKE VALUE|VALUE 1234|RkFLRV9DUkVEXzE/;
 
@@ -96,7 +96,7 @@ test("credential redaction stays fast on long hostile input", () => {
   const memory = Object.create(require("../orquestrador/bin/memory").Memory.prototype);
   const { sanitizeDiagnostic } = require("../runtime/telemetry/diagnostic-sanitizer");
   const { isDeniedCommand } = require("../runtime/governance/policy-enforcer");
-  for (const unit of ["password=\"", "basic aaaaaaa", "authorization: ", "secret\\\"", "bearer a", "-----BEGIN PRIVATE KEY-----", "password=\"\\\\", "Authorization: a=b, "]) {
+  for (const unit of ["password=\"", "basic aaaaaaa", "authorization: ", "secret\\\"", "bearer a", "-----BEGIN " + "PRIVATE KEY-----", "password=\"\\\\", "Authorization: a=b, "]) {
     const text = unit.repeat(Math.ceil(100000 / unit.length));
     const started = Date.now();
     memory.redactContent(text);

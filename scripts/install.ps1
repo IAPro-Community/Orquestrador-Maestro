@@ -460,7 +460,8 @@ function Test-InstalledTemplate {
   $rendered = [System.IO.Path]::GetTempFileName()
   try {
     Copy-WithPlaceholders -SourceFile $SourceFile -DestinationFile $rendered
-    return (Get-FileHash -LiteralPath $rendered).Hash -eq (Get-FileHash -LiteralPath $InstalledFile).Hash
+    # Not Get-FileHash: Windows PowerShell started from PowerShell 7 does not find it.
+    return [Convert]::ToBase64String([IO.File]::ReadAllBytes($rendered)) -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName))
   } finally {
     Remove-Item -LiteralPath $rendered -Force
   }
