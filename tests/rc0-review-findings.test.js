@@ -34,6 +34,9 @@ const SAMPLES = [
   "Authorization: AWS4-HMAC-SHA256 Credential=x/y, SignedHeaders=host;x-amz-date, Signature=FAKE_CRED_1",
   "Authorization: Digest username=\"dom\\\\user\", response=\"FAKE_CRED_1\"",
   "{\\\"h\\\":\\\"Authorization: Digest username=\\\"dom\\\\user\\\", response=\\\"FAKE_CRED_1\\\"",
+  "Authorization: Basic dTpwYQ==;password=FAKE_CRED_1",
+  JSON.stringify({ h: "Authorization: Digest username=\"a\\\"b\", response=\"FAKE_CRED_1\"" }),
+  JSON.stringify(JSON.stringify({ h: "Authorization: Digest username=\"a\\\"b\", response=\"FAKE_CRED_1\"" })),
   "token=FAKE_CRED_1",
   "tool --password \"FAKE VALUE 1234\"",
   "password=\"" + "x y ".repeat(600) + "FAKE_CRED_1\"",
@@ -79,7 +82,7 @@ test("credential redaction stays fast on long hostile input", () => {
     sanitizeDiagnostic(text);
     assert.ok(Date.now() - started < 5000, unit);
   }
-  for (const unit of [" -c", " -x", " -C a", " --git-dir -c"]) {
+  for (const unit of [" -C \\\"", "\\\"", " -c", " -x", " -C a", " --git-dir -c"]) {
     const started = Date.now();
     isDeniedCommand("git" + unit.repeat(20000));
     assert.ok(Date.now() - started < 5000, unit);
@@ -92,7 +95,8 @@ test("git push and commit are refused in every way of writing them", () => {
     for (const command of [`git ${verb}`, `git.exe ${verb}`, `/usr/bin/git ${verb}`, `C:\\Git\\bin\\git.exe ${verb}`, `git -C dir ${verb}`,
       `git -C "my dir" ${verb}`, `git -c user.name=x -c a=b ${verb}`, `git --git-dir=.git --no-pager ${verb}`, `git --git-dir .git ${verb}`, `true && git -C . ${verb} -m x`,
       `git "${verb}" origin`, `"/usr/bin/git" ${verb}`, `git ${verb.slice(0, 2)}"${verb.slice(2)}"`, `sh -c "git ${verb}"`, `(git ${verb})`,
-      `git -c user.name="John Smith" ${verb} -m x`, `git --work-tree="my project" ${verb}`, `git -c "user.name=John Smith" ${verb}`]) {
+      `git -c user.name="John Smith" ${verb} -m x`, `git --work-tree="my project" ${verb}`, `git -c "user.name=John Smith" ${verb}`,
+      `git -C O\\'Brien ${verb}`, `git -c user.name=O\\'Brien ${verb} -m docs`, `git -C C:\\dir\\ ${verb}`]) {
       assert.equal(isDeniedCommand(command)?.rule, `deny:git-${verb}`, command);
     }
     for (const [command, args] of [["git", ["-C", "my dir", verb]], ["/usr/bin/git", [verb]], ["C:\\Git\\git.EXE", ["--no-pager", verb]]]) {
@@ -365,6 +369,23 @@ test("a restore follows the project's own Git settings and never leaves the proj
   fs.writeFileSync(record, JSON.stringify({ ...last, files: ["../outside.txt", ...last.files] }));
   fs.chmodSync(locked, 0o555);
   try { assert.throws(() => undoLastApply(s.project)); } finally { fs.chmodSync(locked, 0o755); }
+});
+
+test("a restore understands the project's line endings and long file names", { skip: noPermissions }, (t) => {
+  const { applyChange, undoLastApply } = require("../runtime/interaction/apply-result");
+  const s = session(t), long = "n".repeat(230) + ".txt", locked = path.join(s.project, "b");
+  s.git(s.project, "config", "core.autocrlf", "true");
+  for (const dir of [s.project, s.workspace]) fs.writeFileSync(path.join(dir, ".gitattributes"), "* text eol=lf\n");
+  fs.writeFileSync(path.join(s.workspace, "a", long), "agent\n");
+  s.git(s.workspace, "add", "a"); s.git(s.workspace, "commit", "-qm", "long");
+  const start = s.snapshot(), denied = (action) => { fs.chmodSync(locked, 0o555); try { action(); } finally { fs.chmodSync(locked, 0o755); } };
+  denied(() => assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), { code: "APPLY_FAILED" }));
+  assert.deepEqual(s.snapshot(), start);
+  assert.equal(fs.existsSync(path.join(s.project, "a", long)), false);
+  applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin });
+  const applied = s.snapshot();
+  denied(() => assert.throws(() => undoLastApply(s.project), { code: "UNDO_FAILED" }));
+  assert.deepEqual(s.snapshot(), applied);
 });
 
 test("a restore replaces a link, not the file it points to", { skip: noPermissions }, (t) => {

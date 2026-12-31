@@ -71,7 +71,7 @@ function createState(full, state) {
 // first moved aside, its content is checked there, and content of any other origin goes back to its place.
 function putBack(root, file, state, written) {
   const full = path.join(root, file);
-  const aside = full + ".maestro-" + randomUUID();
+  const aside = path.join(path.dirname(full), ".maestro-" + randomUUID());
   let moved = true;
   try { fs.renameSync(full, aside); } catch (error) { if (error.code !== "ENOENT") throw error; moved = false; }
   if (moved && !sameState(readState(root, path.relative(root, aside)), written)) {
@@ -94,7 +94,18 @@ function patchedStates(projectPath, before, args, patch) {
   });
   try {
     scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-restore-")));
+    // Git reads .gitattributes only inside a repository.
+    git(scratch, ["init", "-q"]);
     for (const { file, state } of before) if (state && state.type !== "other") createState(path.join(scratch, file), state);
+    // .gitattributes decide line endings. They are read from the folder of each file up to the root of the project.
+    const root = fs.realpathSync(projectPath);
+    for (const { file } of before) {
+      for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+        const name = path.join(dir, ".gitattributes"), state = readState(root, name);
+        if (state?.type === "file" && !fs.existsSync(path.join(scratch, name))) createState(path.join(scratch, name), state);
+        if (dir === "." || dir === path.dirname(dir)) break;
+      }
+    }
     execFileSync("git", [...settings, "apply", ...args, "--whitespace=nowarn", "-"], { cwd: scratch, input: patch, stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
       env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(scratch) } });
     return new Map(before.map(({ file }) => [file, readState(scratch, file)]));
