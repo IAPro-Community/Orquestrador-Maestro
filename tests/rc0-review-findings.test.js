@@ -35,6 +35,7 @@ const SAMPLES = [
   "Authorization: Digest username=\"dom\\\\user\", response=\"FAKE_CRED_1\"",
   "{\\\"h\\\":\\\"Authorization: Digest username=\\\"dom\\\\user\\\", response=\\\"FAKE_CRED_1\\\"",
   "Authorization: Basic dTpwYQ==;password=FAKE_CRED_1",
+  "Authorization: AWS4-HMAC-SHA256 Credential = x/y, SignedHeaders = host;x-amz-date, Signature = FAKE_CRED_1",
   JSON.stringify({ h: "Authorization: Digest username=\"a\\\"b\", response=\"FAKE_CRED_1\"" }),
   JSON.stringify(JSON.stringify({ h: "Authorization: Digest username=\"a\\\"b\", response=\"FAKE_CRED_1\"" })),
   "token=FAKE_CRED_1",
@@ -96,7 +97,8 @@ test("git push and commit are refused in every way of writing them", () => {
       `git -C "my dir" ${verb}`, `git -c user.name=x -c a=b ${verb}`, `git --git-dir=.git --no-pager ${verb}`, `git --git-dir .git ${verb}`, `true && git -C . ${verb} -m x`,
       `git "${verb}" origin`, `"/usr/bin/git" ${verb}`, `git ${verb.slice(0, 2)}"${verb.slice(2)}"`, `sh -c "git ${verb}"`, `(git ${verb})`,
       `git -c user.name="John Smith" ${verb} -m x`, `git --work-tree="my project" ${verb}`, `git -c "user.name=John Smith" ${verb}`,
-      `git -C O\\'Brien ${verb}`, `git -c user.name=O\\'Brien ${verb} -m docs`, `git -C C:\\dir\\ ${verb}`]) {
+      `git -C O\\'Brien ${verb}`, `git -c user.name=O\\'Brien ${verb} -m docs`, `git -C C:\\dir\\ ${verb}`,
+      `git -C C:\\"Meu Projeto" ${verb}`]) {
       assert.equal(isDeniedCommand(command)?.rule, `deny:git-${verb}`, command);
     }
     for (const [command, args] of [["git", ["-C", "my dir", verb]], ["/usr/bin/git", [verb]], ["C:\\Git\\git.EXE", ["--no-pager", verb]]]) {
@@ -377,11 +379,14 @@ test("a restore understands the project's line endings and long file names", { s
   s.git(s.project, "config", "core.autocrlf", "true");
   for (const dir of [s.project, s.workspace]) fs.writeFileSync(path.join(dir, ".gitattributes"), "* text eol=lf\n");
   fs.writeFileSync(path.join(s.workspace, "a", long), "agent\n");
+  // The change itself may bring new attributes for the folder.
+  fs.writeFileSync(path.join(s.workspace, "a/.gitattributes"), "*.txt text eol=lf\n");
   s.git(s.workspace, "add", "a"); s.git(s.workspace, "commit", "-qm", "long");
   const start = s.snapshot(), denied = (action) => { fs.chmodSync(locked, 0o555); try { action(); } finally { fs.chmodSync(locked, 0o755); } };
   denied(() => assert.throws(() => applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin }), { code: "APPLY_FAILED" }));
   assert.deepEqual(s.snapshot(), start);
   assert.equal(fs.existsSync(path.join(s.project, "a", long)), false);
+  assert.equal(fs.existsSync(path.join(s.project, "a/.gitattributes")), false);
   applyChange({ workspacePath: s.workspace, projectPath: s.project, origin: s.origin });
   const applied = s.snapshot();
   denied(() => assert.throws(() => undoLastApply(s.project), { code: "UNDO_FAILED" }));

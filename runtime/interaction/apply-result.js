@@ -98,12 +98,12 @@ function patchedStates(projectPath, before, args, patch) {
     git(scratch, ["init", "-q"]);
     for (const { file, state } of before) if (state && state.type !== "other") createState(path.join(scratch, file), state);
     // .gitattributes decide line endings. They are read from the folder of each file up to the root of the project.
-    const root = fs.realpathSync(projectPath);
+    const root = fs.realpathSync(projectPath), known = new Set(before.map(({ file }) => file));
     for (const { file } of before) {
-      for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
-        const name = path.join(dir, ".gitattributes"), state = readState(root, name);
+      for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) {
+        const name = path.posix.join(dir, ".gitattributes"), state = known.has(name) ? null : readState(root, name);
         if (state?.type === "file" && !fs.existsSync(path.join(scratch, name))) createState(path.join(scratch, name), state);
-        if (dir === "." || dir === path.dirname(dir)) break;
+        if (dir === path.posix.dirname(dir)) break;
       }
     }
     execFileSync("git", [...settings, "apply", ...args, "--whitespace=nowarn", "-"], { cwd: scratch, input: patch, stdio: ["pipe", "ignore", "ignore"], timeout: 15000,
