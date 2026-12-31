@@ -9,13 +9,15 @@ const {
 
 const GRAPH_STATUSES = Object.freeze(["proposed", "approved", "rejected"]);
 
-function assertNoRoutingContamination(value) {
+function assertNoRoutingContamination(value, seen = new WeakSet()) {
   if (!value || typeof value !== "object") return;
+  if (seen.has(value)) return;
+  seen.add(value);
   for (const key of Object.keys(value)) {
     if (["provider", "model", "estimatedCost"].includes(key)) {
       throw new TypeError("ROUTING_CONTAMINATION: TaskGraph cannot contain routing fields");
     }
-    assertNoRoutingContamination(value[key]);
+    assertNoRoutingContamination(value[key], seen);
   }
 }
 
@@ -30,6 +32,9 @@ class TaskGraphPersistence {
     if (!PLANNING_MODES.includes(input?.planningMode)) throw new TypeError("unknown planningMode");
     if (!GRAPH_STATUSES.includes(input?.status || "proposed")) throw new TypeError("unknown graph status");
     if (!Array.isArray(input.tasks) || input.tasks.length === 0) throw new TypeError("TaskGraph requires tasks");
+    if (input.tasks.some((task) => !task || typeof task !== "object" || Array.isArray(task))) {
+      throw new TypeError("TaskGraph requires task objects");
+    }
     const semanticTasks = input.tasks.map(createSemanticTask);
     const prior = await this.store.getTaskGraph(input.graphId);
     const revision = Number(prior?.metadata?.revision || 0) + 1;
@@ -49,9 +54,9 @@ class TaskGraphPersistence {
 
   async getGraph(missionId) {
     const graphs = await this.store.listTaskGraphs({ missionId });
-    return graphs
-      .filter((graph) => graph.metadata?.status !== "rejected")
-      .sort((a, b) => (b.metadata?.revision || 0) - (a.metadata?.revision || 0))[0];
+    return (Array.isArray(graphs) ? graphs : [])
+      .filter((graph) => graph && graph.metadata?.status !== "rejected")
+      .sort((a, b) => (Number(b.metadata?.revision) || 0) - (Number(a.metadata?.revision) || 0))[0];
   }
 
   getGraphById(graphId) { return this.store.getTaskGraph(graphId); }

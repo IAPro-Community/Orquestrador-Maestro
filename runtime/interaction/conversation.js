@@ -7,8 +7,25 @@ const { ownsSession, headOf } = require("./session-base");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 
 const MAX_TURNS = 3, MAX_CHARS = 1500, MAX_AGE_MS = 24 * 3600 * 1000;
+const MAX_STATE_BYTES = 2 * 1024 * 1024;
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
 const fileOf = (projectPath, name) => sessionFile(projectPath, name + ".json");
-const read = (projectPath, name) => { try { return JSON.parse(fs.readFileSync(fileOf(projectPath, name), "utf8")); } catch { return null; } };
+const read = (projectPath, name) => {
+  let fd;
+  try {
+    const file = fileOf(projectPath, name);
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > MAX_STATE_BYTES) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | O_NOFOLLOW);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_STATE_BYTES) return null;
+    return JSON.parse(fs.readFileSync(fd, "utf8"));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+};
 function write(projectPath, name, value) {
   const file = fileOf(projectPath, name);
   if (value === null) return fs.rmSync(file, { force: true });
@@ -16,6 +33,13 @@ function write(projectPath, name, value) {
 }
 
 const OUTCOMES = { applied: "aplicado no projeto", discarded: "descartado pelo usuário", pending: "pronto, ainda não aplicado", answered: "pergunta respondida", failed: "não concluído", undone: "desfeito pelo usuário" };
+
+function validTurns(value) {
+  if (!Array.isArray(value?.turns)) return [];
+  return value.turns.filter((turn) => turn && typeof turn === "object" &&
+    typeof turn.task === "string" && Number.isFinite(turn.at) &&
+    Array.isArray(turn.files) && turn.files.every((file) => typeof file === "string")).slice(-MAX_TURNS);
+}
 
 // Classic mode keeps its original project files. Orchestrated conversations
 // never consume another chat's pending worktree or send its recent prompts.
@@ -25,16 +49,17 @@ function forConversation(key) {
   const pending = key ? "pending-" + key : "pending";
 
   function remember(projectPath, { task, files = [], outcome }, now = Date.now()) {
-    const turns = (read(projectPath, history)?.turns || []).slice(-(MAX_TURNS - 1));
-    turns.push({ at: now, task: sanitizeDiagnostic(String(task)).slice(0, 400), files: files.slice(0, 12), outcome });
+    const turns = validTurns(read(projectPath, history)).slice(-(MAX_TURNS - 1));
+    const safeFiles = Array.isArray(files) ? files.filter((file) => typeof file === "string").slice(0, 12) : [];
+    turns.push({ at: now, task: sanitizeDiagnostic(String(task)).slice(0, 400), files: safeFiles, outcome });
     write(projectPath, history, { turns });
   }
   function setLastOutcome(projectPath, outcome) {
-    const turns = read(projectPath, history)?.turns || [];
+    const turns = validTurns(read(projectPath, history));
     if (turns.length) { turns.at(-1).outcome = outcome; write(projectPath, history, { turns }); }
   }
   function recall(projectPath, now = Date.now()) {
-    const turns = (read(projectPath, history)?.turns || []).filter(turn => now - turn.at < MAX_AGE_MS);
+    const turns = validTurns(read(projectPath, history)).filter(turn => now - turn.at < MAX_AGE_MS);
     const lines = turns.map(turn => "- Pedido: " + turn.task + (turn.files.length ? " | Arquivos: " + turn.files.join(", ") : "") + " | Resultado: " + (OUTCOMES[turn.outcome] || OUTCOMES.failed));
     while (lines.join("\n").length > MAX_CHARS) lines.shift();
     return lines.join("\n");

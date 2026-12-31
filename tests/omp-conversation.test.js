@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { openUi } = require("./fixtures/omp-ui");
+const { isolationTool } = require("../runtime/verification/session-command");
 const O = { skip: process.platform === "win32", timeout: 90000 };
 
 // Each case has its own project, home and processes, so they can run side by side.
@@ -16,13 +17,15 @@ test("first task: authorise once, decide once; the plan does not stop the flow",
   assert.match(s.dialogs[1].title, /testes do projeto passaram[\s\S]*form\.js \+1 -1/);
   assert.match(s.read("form.js"), /trim\(\)/);
   assert.match(s.last(), /^✔ Aplicado no projeto: form\.js/);
+  assert.match(s.last(), /reversão disponível/);
   assert.ok(s.messages.every(m => m.message.excludeFromContext === true && m.options.triggerTurn === false));
   assert.doesNotMatch(JSON.stringify(s.messages), /TASK_MARKER/);
   assert.equal(s.f.git("log", "--oneline").split("\n").length, 1, "nothing is committed on the user's branch");
   assert.equal(s.f.git("diff", "--cached", "--name-only"), "", "nothing is staged");
   assert.equal(s.branches(), "", "finished sessions leave no branch behind");
   assert.ok(s.widgets.some(rows => rows?.[0]?.includes("editando form.js")), "live activity");
-  assert.ok(s.widgets.some(rows => /Plano: Validar nome/.test(rows?.[1] || "")), "plan visible without stopping");
+  // Without isolation the plan is shown in a confirmation instead.
+  if (isolationTool()) assert.ok(s.widgets.some(rows => /Plano: Validar nome/.test(rows?.[1] || "")), "plan visible without stopping");
 });
 test("a second task on the same file continues from the applied, uncommitted result", O, async t => {
   const s = await openUi(t);
@@ -93,10 +96,32 @@ test("catalog undo keeps working for a legacy applied record with a conversation
   const s = await openUi(t);
   await s.say("criar helper", "Sim", "Aplicar");
   const key = require("../runtime/interaction/orchestration-settings").conversationKey(s.f.root, "omp", "fixture-chat");
-  const result = require("node:child_process").spawnSync(process.execPath, [require("node:path").resolve(__dirname, "../cli/extensions/omp/catalog.cjs"), "undo", key], { cwd: s.f.root, env: s.env, encoding: "utf8" });
+  const run = (...args) => require("node:child_process").spawnSync(process.execPath, [require("node:path").resolve(__dirname, "../cli/extensions/omp/catalog.cjs"), ...args], { cwd: s.f.root, env: s.env, encoding: "utf8" });
+  assert.notEqual(run("undo", key).status, 0, "undo needs the application that was shown");
+  const result = run("undo", key, JSON.parse(run("last-apply", key).stdout).id);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /"files":\["form\.js","lib\/helper\.js"\]/);
   assert.equal(s.exists("lib/helper.js"), false);
+  const history = JSON.parse(s.read(".orquestrador/runtime/conversation.json"));
+  assert.equal(history.turns.at(-1).outcome, "undone", "the classic history that applied it knows it was undone");
+});
+
+test("the models confirmed on screen are the ones that run, even if another window changes the profile", O, async t => {
+  const model = name => ({ provider: "claude", model: name });
+  const mine = { version: 2, id: "mine", planner: model("claude-haiku-5-5"), executor: model("claude-haiku-5-5") };
+  const other = { ...mine, id: "other", planner: { provider: "codex", model: "gpt-other" } };
+  const save = (f, profile) => fs.writeFileSync(path.join(f.home, ".orquestrador/profiles", profile.id + ".json"), JSON.stringify(profile));
+  const s = await openUi(t, { profile: mine });
+  await s.say("corrigir cadastro", ({ f }) => {
+    save(f, other);
+    fs.writeFileSync(path.join(f.home, ".orquestrador/interaction-state.json"), JSON.stringify({ profile: "other", mode: "maestro" }));
+    return "Sim";
+  }, "Aplicar");
+  assert.match(s.read("form.js"), /trim\(\)/);
+  const edited = await openUi(t, { profile: mine });
+  await edited.say("corrigir cadastro", ({ f }) => { save(f, { ...mine, executor: model("claude-opus-5-6") }); return "Sim"; });
+  assert.match(edited.last(), /PROFILE_CHANGED/);
+  assert.deepEqual(edited.calls().filter(Boolean), [], "no model was called");
 });
 
 test("files outside the plan are refused and nothing is offered", O, async t => {
@@ -206,8 +231,8 @@ test("plan mode shows the plan and changes nothing; plain OMP mode is left alone
 test("the menu switches models and account; changing models asks for authorisation again", O, async t => {
   const s = await openUi(t);
   await s.say("onde fica?", "Sim");
-  await s.say("", "Modelos", "Equilibrado");
-  assert.match(s.status.at(-1), /claude-sonnet-5-5 \+ claude-haiku-5-5/);
+  await s.say("", "Modelos", "Recomendado");
+  assert.match(s.status.at(-1), /claude-opus-5-6 \+ claude-haiku-5-5/);
   await s.say("", "Conta", "claude:spare");
   assert.match(s.status.at(-1), /conta claude:spare/);
   const count = s.dialogs.length;
@@ -233,5 +258,13 @@ test("credentials and nested repositories never reach the working copy", O, asyn
   let copy;
   await s.say("corrigir cadastro", "Sim", ({ f }) => { copy = JSON.parse(fs.readFileSync(path.join(f.root, ".orquestrador/runtime/pending.json"), "utf8")).workspace; assert.equal(fs.existsSync(path.join(copy, ".env")), false); return "Descartar"; });
   assert.ok(copy && !fs.existsSync(copy));
+});
+
+test("Nova missão asks the objective in the menu before anything runs", O, async t => {
+  const s = await openUi(t);
+  await s.say("", "Nova missão", "corrigir cadastro TASK_MARKER", "Sim", "Aplicar");
+  assert.ok(s.dialogs.some(dialog => /Usar claude-haiku-5-5 nesta sessão/.test(dialog.title)), "the mission goes through the normal authorisation");
+  assert.match(s.read("form.js"), /trim\(\)/);
+  assert.doesNotMatch(JSON.stringify(s.messages), /TASK_MARKER/);
 });
 });

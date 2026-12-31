@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { listProfiles, getProfile, saveProfile, getActive, setActive, describe } = require("../runtime/interaction/profiles");
-const { discoverModels } = require("../runtime/interaction/model-catalog");
+const { discoverModels, modelTier } = require("../runtime/interaction/model-catalog");
 
 const tmp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-profiles-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 const raw = (id, extra = {}) => ({ version: 2, id, planner: { provider: "claude", model: "claude-haiku-5-5" }, executor: { provider: "codex", model: "gpt-6-luna" }, ...extra });
@@ -14,9 +14,15 @@ test("every shipped example profile validates and the builtin v1 stays", t => {
   const root = tmp(t);
   const all = listProfiles({ root });
   assert.deepEqual(all.filter(p => p.invalid), []);
-  for (const id of ["neon-deepseek", "haiku-haiku", "luna-haiku", "haiku-luna", "claude-opencode", "strong-cheap-reviewer"]) assert.ok(all.some(p => p.id === id), id);
+  for (const id of ["neon-deepseek", "haiku-haiku", "luna-haiku", "haiku-luna", "opus-haiku", "astra-luna", "claude-opencode", "strong-cheap-reviewer"]) assert.ok(all.some(p => p.id === id), id);
   assert.equal(getProfile("neon-deepseek", { root }).planner.provider, "agy");
-  assert.equal(describe(getProfile("strong-cheap-reviewer", { root })).reviewer, "codex/gpt-6-luna");
+  assert.equal(describe(getProfile("strong-cheap-reviewer", { root })).reviewer, "codex/gpt-6.2-sol");
+  const legacy = ["haiku-haiku", "haiku-luna", "luna-haiku"]; // still loadable, no longer suggested
+  for (const p of all.filter(p => !legacy.includes(p.id))) {
+    const { planner, executor } = getProfile(p.id, { root });
+    assert.ok(["strong", "medium"].includes(modelTier(planner.model)), p.id);
+    assert.equal(modelTier(executor.model), "light", p.id);
+  }
 });
 test("user profiles: validated before writing, never overwritten silently, override examples, invalid ones reported", t => {
   const root = tmp(t);
@@ -59,6 +65,18 @@ test("model catalog: discovered from the harness listing, configured when there 
   const claude = await discoverModels("claude", { root });
   assert.ok(claude.every(m => m.source === "configured"));
   assert.ok(claude.some(m => m.id === "claude-custom-1") && !claude.some(m => m.id === 5));
+});
+
+test("model catalog bounds listing/counted providers and ignores symlinked models.json", async t => {
+  const root = tmp(t);
+  const outside = tmp(t);
+  fs.writeFileSync(path.join(outside, "models.json"), JSON.stringify({ opencode: ["outside/model"] }));
+  fs.symlinkSync(path.join(outside, "models.json"), path.join(root, "models.json"));
+  assert.deepEqual(await discoverModels("opencode", { root, run: async () => ({ ok: false, stdout: "" }) }), []);
+  const stdout = Array.from({ length: 300 }, (_, i) => "provider/model-" + i).join("\n");
+  const models = await discoverModels("opencode", { root, run: async () => ({ ok: true, stdout }) });
+  assert.equal(models.length, 128);
+  assert.equal(new Set(models.map((m) => m.id)).size, 128);
 });
 
 test("chat settings store only validated selections, never authorization, and can be reset", t => {
@@ -117,4 +135,17 @@ test("the builtin id cannot silently save a different provider from the one that
   assert.equal(listed.source, "builtin");
   assert.equal(listed.planner, describe(getProfile(id, { root })).planner);
   assert.equal(fs.readFileSync(filename, "utf8"), JSON.stringify(profile));
+});
+
+test("profiles ignore symlinked files and reject unsafe overwrite targets", t => {
+  const root = tmp(t);
+  const outside = tmp(t);
+  fs.mkdirSync(path.join(root, "profiles"), { recursive: true });
+  const profile = raw("neon-deepseek");
+  fs.writeFileSync(path.join(outside, "bad.json"), JSON.stringify({ ...profile, id: "outside-profile" }));
+  fs.symlinkSync(path.join(outside, "bad.json"), path.join(root, "profiles", "outside-profile.json"));
+  assert.ok(!listProfiles({ root }).some((item) => item.id === "outside-profile"));
+  assert.throws(() => getProfile("outside-profile", { root }), { code: "PROFILE_INVALID" });
+  fs.symlinkSync(path.join(outside, "bad.json"), path.join(root, "profiles", "target-profile.json"));
+  assert.throws(() => saveProfile({ ...profile, id: "target-profile" }, { root, overwrite: true }), { code: "PROFILE_PATH_UNSAFE" });
 });

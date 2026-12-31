@@ -51,7 +51,8 @@ test("chat starts at the local working tree, preserves the index and supports sc
   assert.deepEqual(view.files.map(f=>f.path),["a.js","add.js"]);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"local\n");
   assert.equal(openCopy(loc).id,record.id);
-  applyCopy(loc,record,view);
+  const applied = applyCopy(loc,record,view);
+  assert.equal(applied.undoAvailable, true);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"proposed\n");
   assert.equal(run("ls-files","-s"),before);
   assert.throws(()=>undoLastApply(root,"other"),{code:"UNDO_CONFLICT"});
@@ -95,6 +96,25 @@ test("chat uses the selected client, never auto-approves and validates model and
   assert.throws(()=>choose("other"),{code:"CHAT_HOST"});
 });
 
+test("chat checks do not see the folders where credentials are kept", {
+  skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap with overlay, set MAESTRO_CHAT_E2E=1" : false
+}, t => {
+  const {loc} = project(t);
+  // Outside /tmp, which the sandbox always replaces.
+  const user = fs.mkdtempSync("/var/tmp/maestro-chat-home-");
+  t.after(()=>fs.rmSync(user,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(user,".ssh"));
+  fs.writeFileSync(path.join(user,".ssh/id"),"synthetic-key"); fs.writeFileSync(path.join(user,"notes.txt"),"visible");
+  const orig = process.env;
+  process.env = {...orig,NEXUS_REAL_HOME:user};
+  t.after(()=>{process.env=orig;});
+  createCopy(loc);
+  const read = name => sandbox(loc,{executable:"/bin/cat",args:[path.join(user,name)]},{check:true});
+  assert.deepEqual([read("notes.txt").ok,read("notes.txt").diagnostic],[true,"visible"]);
+  const secret = read(".ssh/id");
+  assert.equal(secret.ok,false); assert.doesNotMatch(secret.diagnostic,/synthetic-key/);
+});
+
 test("native sandbox hides checkout, protects Git and user settings, and discards test output", {
   skip: process.env.MAESTRO_CHAT_E2E !== "1" ? "requires Linux bubblewrap with overlay, set MAESTRO_CHAT_E2E=1" : false
 }, t => {
@@ -116,6 +136,9 @@ test("native sandbox hides checkout, protects Git and user settings, and discard
   assert.equal(fs.existsSync(path.join(home,"ephemeral")),false);
   assert.equal(fs.readFileSync(path.join(root,"a.js"),"utf8"),"local\n");
   assert.equal(verifyCopy(loc,record).verified,true);
+  // A script that rewrites a proposed file cannot pass: that version is not the one that would be applied.
+  assert.equal(verifyCopy(loc,record,[{path:"a.js"}]).ok,false);
+  assert.equal(verifyCopy(loc,record,[{path:"new.js"}]).verified,true);
   // A check sees installed packages, but no host socket directory and no terminal to type into.
   fs.mkdirSync(path.join(root,"node_modules/dep"),{recursive:true});
   fs.writeFileSync(path.join(root,"node_modules/dep/index.js"),"module.exports='installed'");

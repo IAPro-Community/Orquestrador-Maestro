@@ -16,9 +16,9 @@ export function settingLines(settings) {
 export async function choosePreference(select) {
   return select({ title: "Prioridade do planejador", lines: ["Escolher uma prioridade libera o planejador fixo. O executor mantém sua seleção."],
     options: [
-      { key: "balanced", label: "Adaptável · leve para ajustes, profundo para risco ou grande escopo" },
-      { key: "economy", label: "Econômico · priorizar modelos leves em todo pedido" },
-      { key: "deep", label: "Profundo · priorizar análise detalhada em todo pedido" }
+      { key: "balanced", label: "Adaptável · mediano para ajustes simples, forte para o resto" },
+      { key: "economy", label: "Econômico · planejador mediano em todo pedido" },
+      { key: "deep", label: "Profundo · planejador forte em todo pedido" }
     ] });
 }
 

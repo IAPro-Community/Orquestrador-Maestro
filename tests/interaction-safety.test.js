@@ -66,19 +66,33 @@ test("goal chain rejects cyclic ancestor links without silently truncating", asy
   await assert.rejects(() => goalChain(store, rows.get("b")), { code: "RUN_STORE_CORRUPTED" });
 });
 
+test("goal chain rejects a depth beyond the allowed bound", async () => {
+  const { goalChain } = require("../runtime/runs/goal-loop-driver");
+  const rows = new Map();
+  const root = { id: "root" };
+  rows.set("root", root);
+  let parent = root;
+  for (let i = 1; i <= 7; i++) {
+    const row = { id: "row-" + i, correction: { parentSubmissionId: parent.id } };
+    rows.set(row.id, row);
+    parent = row;
+  }
+  await assert.rejects(() => goalChain({ getRunSubmission: async id => rows.get(id) }, parent), { code: "RUN_STORE_CORRUPTED" });
+});
+
 test("goal chain accepts the maximum allowed correction depth", async () => {
   const { goalChain } = require("../runtime/runs/goal-loop-driver");
   const rows = new Map();
   const root = { id: "root" };
   rows.set("root", root);
   let parent = root;
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= 6; i++) {
     const row = { id: "row-" + i, correction: { parentSubmissionId: parent.id } };
     rows.set(row.id, row);
     parent = row;
   }
   const chain = await goalChain({ getRunSubmission: async id => rows.get(id) }, parent);
-  assert.equal(chain.length, 6);
+  assert.equal(chain.length, 7);
   assert.equal(chain[0].id, "root");
 });
 
@@ -99,7 +113,8 @@ test("apply and undo keep non UTF-8 bytes intact", t => {
   fs.writeFileSync(path.join(workspace, "latin.txt"), latin1);
   r.git(workspace, "add", "latin.txt");
   r.git(workspace, "commit", "-qm", "x");
-  applyChange({ workspacePath: workspace, projectPath: r.root, origin: r.git(r.root, "rev-parse", "HEAD").trim() });
+  const applied = applyChange({ workspacePath: workspace, projectPath: r.root, origin: r.git(r.root, "rev-parse", "HEAD").trim() });
+  assert.equal(applied.undoAvailable, true);
   assert.deepEqual(fs.readFileSync(path.join(r.root, "latin.txt")), latin1);
   undoLastApply(r.root);
   assert.equal(fs.existsSync(path.join(r.root, "latin.txt")), false);
@@ -136,12 +151,34 @@ test("apply/undo are bound to the conversation that created the last result", t 
   const a = r.worktree("1");
   fs.writeFileSync(path.join(a.workspace, "a.txt"), "conversa-a\n");
   applyChange({ workspacePath: a.workspace, projectPath: r.root, conversationKey: "conv-a" });
-  assert.deepEqual(lastApplied(r.root, "conv-a"), ["a.txt"]);
+  const shown = lastApplied(r.root, "conv-a");
+  assert.deepEqual(shown.files, ["a.txt"]);
   assert.throws(() => lastApplied(r.root, "conv-b"), { code: "UNDO_NOTHING" });
   assert.throws(() => undoLastApply(r.root, "conv-b"), { code: "UNDO_CONFLICT" });
   assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
-  assert.deepEqual(undoLastApply(r.root, "conv-a").files, ["a.txt"]);
-  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
+  // Another session applies something else while the confirmation is open: nothing is undone.
+  const b = r.worktree("2");
+  fs.writeFileSync(path.join(b.workspace, "b.txt"), "outra\n");
+  r.git(b.workspace, "add", "-N", "b.txt");
+  applyChange({ workspacePath: b.workspace, projectPath: r.root, conversationKey: "conv-a" });
+  assert.throws(() => undoLastApply(r.root, "conv-a", shown.id), { code: "UNDO_CONFLICT" });
+  assert.equal(fs.readFileSync(path.join(r.root, "b.txt"), "utf8"), "outra\n");
+  assert.deepEqual(undoLastApply(r.root, "conv-a", lastApplied(r.root, "conv-a").id).files, ["b.txt"]);
+  assert.equal(fs.existsSync(path.join(r.root, "b.txt")), false);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "conversa-a\n");
+});
+
+test("malformed undo records fail closed instead of throwing raw state errors", t => {
+  const r = repo(t);
+  const { undoLastApply, lastApplied } = require("../runtime/interaction/apply-result");
+  const file = path.join(r.root, ".orquestrador", "runtime", "last-apply.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ patch: 123, files: "a.txt" }));
+  assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+  assert.throws(() => lastApplied(r.root), { code: "UNDO_NOTHING" });
+  fs.writeFileSync(file, "null");
+  assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+  assert.throws(() => lastApplied(r.root), { code: "UNDO_NOTHING" });
 });
 
 test("if the undo record cannot be written, undo never reverts an older change instead", t => {
@@ -158,8 +195,26 @@ test("if the undo record cannot be written, undo never reverts an older change i
     if (String(file).includes("last-apply")) throw new Error("ENOSPC");
     return write(file, ...rest);
   });
-  applyChange({ workspacePath: second.workspace, projectPath: r.root });
+  const applied = applyChange({ workspacePath: second.workspace, projectPath: r.root });
+  assert.equal(applied.undoAvailable, false);
   assert.throws(() => undoLastApply(r.root), { code: "UNDO_NOTHING" });
+});
+
+test("settleResult reports unavailable automatic undo after applying", async t => {
+  const r = repo(t);
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const last = { ...r.worktree("13"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+  fs.writeFileSync(path.join(last.workspace, "a.txt"), "applied\n");
+  const pending = recordPending(r.root, { last, state: last, task: "a" });
+  const write = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (file, ...rest) => {
+    if (String(file).includes("last-apply")) throw new Error("ENOSPC");
+    return write(file, ...rest);
+  });
+  const result = await settleResult(r.root, pending, () => "apply");
+  assert.equal(result.ok, true);
+  assert.equal(result.undoAvailable, false);
+  assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "applied\n");
 });
 
 test("a staged .env never reaches the agent's copy", async t => {
@@ -239,6 +294,28 @@ test("an approval authorizes exactly the displayed diff even if the workspace is
   assert.equal(result.code, "APPLY_STALE");
   assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), "um\n");
   assert.ok(fs.existsSync(last.workspace));
+});
+
+test("applying or discarding keeps a worktree the user edited after the result was recorded", async t => {
+  const { recordPending, settleResult } = require("../runtime/interaction/result-lifecycle");
+  const edits = { tracked: "a.txt", created: "note.txt" };
+  for (const action of ["apply", "discard"]) for (const edited of [null, "tracked", "created", "legacy"]) {
+    const r = repo(t), label = action + "/" + edited;
+    const last = { ...r.worktree("12"), paths: ["a.txt"], origin: r.git(r.root, "rev-parse", "HEAD").trim() };
+    fs.writeFileSync(path.join(last.workspace, "a.txt"), "result\n");
+    fs.writeFileSync(path.join(last.workspace, "coverage.out"), "left by the tests\n");
+    const pending = recordPending(r.root, { last, state: last, task: "a" });
+    // Records written before 1.5.0 final carry no content id.
+    if (edited === "legacy") for (const session of pending.sessions) delete session.content;
+    const file = path.join(last.workspace, edits[edited] || "a.txt");
+    if (edited) fs.writeFileSync(file, "mine\n");
+    const result = await settleResult(r.root, pending, () => action);
+    assert.equal(result.ok, action === "apply", label);
+    assert.equal(fs.readFileSync(path.join(r.root, "a.txt"), "utf8"), action === "apply" ? "result\n" : "um\n", label);
+    assert.equal(fs.existsSync(last.workspace), Boolean(edited), label);
+    assert.deepEqual(result.kept, edited ? [last.workspace] : undefined, label);
+    if (edited) assert.equal(fs.readFileSync(file, "utf8"), "mine\n", label);
+  }
 });
 
 test("resuming a pending proposal after a branch switch does not write to a different branch", async t => {
@@ -335,6 +412,14 @@ test("project discovery lists checks and mentioned paths without executing scrip
   assert.deepEqual(info.targets, [{file:"check.js",listed:true},{file:"absent.js",listed:false}]);
   assert.deepEqual(info.checks, ["npm run test"]);
   assert.doesNotMatch(JSON.stringify(info), /env|SYNTHETIC|preinstall|bad/);
+});
+
+test("project discovery announces no check that the isolated session cannot run", t => {
+  const { inspectProject } = require("../runtime/interaction/project-brief");
+  const r = repo(t);
+  fs.rmSync(path.join(r.root, "package.json"), { force: true });
+  fs.writeFileSync(path.join(r.root, "go.mod"), "module x\n");
+  assert.deepEqual(inspectProject(r.root).checks, []);
 });
 
 test("the interactive verifier cannot modify an external or original file on the isolated Linux path", {
@@ -477,6 +562,22 @@ test("a checker inside src that package.json runs is still guarded against chang
   assert.equal(before.unsafe, false);
   fs.writeFileSync(path.join(r.root, "src/tools/check.js"), "process.exit(0)");
   assert.notEqual(verifierConfigSnapshot(r.root).digest, before.digest);
+});
+
+test("a test named by the test script is guarded without a separator in its name; product files there are not", t => {
+  const { verifierConfigSnapshot } = require("../runtime/verification/input-integrity");
+  for (const [file, script, guarded] of [["src/integrationtest.js", "node ./src/integrationtest.js", true],
+    ["src/checkout.js", "node src/checkout.js", false], ["src/inspector.js", "node src/inspector.js", false], ["src/latest.js", "node --test", false]]) {
+    const r = repo(t);
+    fs.mkdirSync(path.join(r.root, "src"));
+    fs.writeFileSync(path.join(r.root, "package.json"), JSON.stringify({ scripts: { test: script } }));
+    fs.writeFileSync(path.join(r.root, file), "process.exit(1)");
+    r.git(r.root, "add", "-A"); r.git(r.root, "commit", "-qm", "x");
+    const before = verifierConfigSnapshot(r.root);
+    assert.equal(before.unsafe, false, file);
+    fs.writeFileSync(path.join(r.root, file), "process.exit(0)");
+    assert.equal(verifierConfigSnapshot(r.root).digest !== before.digest, guarded, file);
+  }
 });
 
 const isolated = require("../runtime/verification/session-command").isolationTool();

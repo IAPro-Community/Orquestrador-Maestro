@@ -307,6 +307,7 @@ test("a killed POSIX worker stops its provider group without signalling a neighb
   fs.writeFileSync(path.join(bin, "opencode"), `#!/usr/bin/env node
     if (process.argv.includes("--version")) { console.log("1.2.3"); process.exit(0); }
     require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(pulse)}, "child.marker"], { stdio: "ignore" });
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(pulse)}, "escaped.marker"], { stdio: "ignore", detached: true }).unref();
     process.argv.push("provider.marker");
     ${pulse}
   `, { mode: 0o700 });
@@ -335,7 +336,7 @@ test("a killed POSIX worker stops its provider group without signalling a neighb
     while (names.some(name => count(name) < 2) && Date.now() < until) await sleep(50);
     for (const name of names) assert.ok(count(name) >= 2, name + " did not start");
   };
-  await ready("provider", "child");
+  await ready("provider", "child", "escaped");
   neighbour = spawn(process.execPath, ["-e", pulse, "neighbour.marker"], { cwd: root, stdio: "ignore" });
   await ready("neighbour");
   assert.equal(worker.kill("SIGKILL"), true);
@@ -345,6 +346,12 @@ test("a killed POSIX worker stops its provider group without signalling a neighb
   await sleep(500);
   assert.ok(count("neighbour") > initial[2], "unrelated process was stopped");
   assert.deepEqual(["provider", "child"].map(count), initial.slice(0, 2), "orphan continued writing");
+  // Leaving the process group is only traceable through /proc.
+  if (process.platform === "linux") {
+    const escaped = count("escaped");
+    await sleep(300);
+    assert.equal(count("escaped"), escaped, "a server in its own group survived the worker");
+  }
   const row = await app.store.getRunSubmission(submitted.result.submissionId);
   assert.equal(row.status, "DISPATCHED", "loss of worker is not a terminal outcome");
 });

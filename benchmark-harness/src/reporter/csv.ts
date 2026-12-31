@@ -42,23 +42,26 @@ function rowToCsv(row: CsvRow): string {
   ].join(',');
 }
 
-function claimEligibleForRow(run: BenchmarkRunReport): string {
+export function isCsvRunClaimEligible(run: BenchmarkRunReport): string {
   try {
-    // 1.1.0: CSV passa a expor elegibilidade de claim (fail-closed: sem evidência = false).
-    const evidence = (run as unknown as { evidence?: { publicClaimEligible?: boolean; executionType?: string; reproducible?: boolean; isolated?: boolean } }).evidence;
-    const usage = (run as unknown as { usage?: { tokenSource?: string }; tokens?: { source?: string } }).usage
-      ?? (run as unknown as { tokens?: { source?: string } }).tokens;
-    const validation = (run as unknown as { validation?: { passed?: boolean }; results?: { accepted?: boolean } }).validation;
-    if (!evidence || evidence.publicClaimEligible !== true) return "false";
-    if (evidence.executionType !== "real-execution") return "false";
-    const tokenSource = (usage as { tokenSource?: string } | undefined)?.tokenSource
-      ?? (usage as { source?: string } | undefined)?.source;
-    if (tokenSource !== "provider-reported") return "false";
-    if (evidence.reproducible !== true || evidence.isolated !== true) return "false";
-    if (validation && validation.passed !== true) return "false";
-    return "true";
+    const evidence = run.evidence;
+    if (!evidence || evidence.publicClaimEligible !== true) return 'false';
+    if (evidence.executionType !== 'real-execution') return 'false';
+    const tokenSource = run.usage?.tokenSource ?? run.tokens?.source;
+    const tokenConfidence = run.usage?.confidence ?? run.tokens?.confidence;
+    if (!['provider-reported', 'opencode-native'].includes(String(tokenSource || ''))) return 'false';
+    if (tokenConfidence !== 'exact') return 'false';
+    if (run.status !== 'passed') return 'false';
+    if (run.results?.accepted !== true) return 'false';
+    if (run.validation?.passed !== true) return 'false';
+    if (evidence.reproducible !== true || evidence.isolated !== true) return 'false';
+    if (run.environment?.isolated === false) return 'false';
+    if (run.environment?.container === true) {
+      if (!run.environment.containerImage || !run.environment.containerId) return 'false';
+    }
+    return 'true';
   } catch {
-    return "false";
+    return 'false';
   }
 }
 
@@ -75,7 +78,7 @@ function runToRow(run: BenchmarkRunReport): CsvRow {
     duration: String(run.timing.durationMs),
     accepted: accepted ? 'true' : 'false',
     evidence_gate: allPassed ? 'pass' : 'fail',
-    claim_eligible: claimEligibleForRow(run),
+    claim_eligible: isCsvRunClaimEligible(run),
   };
 }
 
@@ -120,6 +123,20 @@ function pairToRows(pair: BenchmarkReport['pairs'][number]): CsvRow[] {
     });
   }
 
+  if (pair.maestroAdaptive) {
+    rows.push({
+      scenario: pair.scenarioId ?? 'unknown',
+      condition: 'maestro-adaptive',
+      run: pair.maestroAdaptive.runId,
+      model: '',
+      tokens: pair.maestroAdaptive.tokens !== null ? String(pair.maestroAdaptive.tokens) : '',
+      duration: String(pair.maestroAdaptive.durationMs),
+      accepted: pair.maestroAdaptive.accepted ? 'true' : 'false',
+      evidence_gate: pair.maestroAdaptive.acceptanceRate === 1 ? 'pass' : 'fail',
+      claim_eligible: 'false',
+    });
+  }
+
   return rows;
 }
 
@@ -142,6 +159,20 @@ export function generateCsvReport(report: BenchmarkReport): string {
         rows.push(...pairToRows(pair));
       }
     }
+  }
+
+  for (const run of report.unpairedRuns ?? []) {
+    rows.push({
+      scenario: run.scenarioId,
+      condition: run.condition,
+      run: run.runId,
+      model: '',
+      tokens: run.tokens !== null ? String(run.tokens) : '',
+      duration: String(run.durationMs),
+      accepted: run.accepted ? 'true' : 'false',
+      evidence_gate: run.acceptanceRate === 1 ? 'pass' : 'fail',
+      claim_eligible: 'false',
+    });
   }
 
   const lines = [CSV_HEADER, ...rows.map(rowToCsv)];

@@ -31,7 +31,7 @@ test("full interactive CLI: two simulated CLIs, plan, diff, real final tests, is
   const result = run(t, "success");
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /CONCLUÍDO/);
-  assert.match(result.output, /gemini-4-neon-medium \[confirmado\]/);
+  assert.match(result.output, /gemini-4-neon-high \[confirmado\]/);
   assert.match(result.output, /opencode\/deepseek-v4\.1-flash \[confirmado\]/);
   assert.match(result.output, /Validar → Maestro/);
   assert.match(result.output, /\+exports.validName.*name.trim/);

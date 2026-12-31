@@ -65,6 +65,8 @@ scripts/omp-isolated-install.sh /tmp/omp    # OMP/Bun fixados, isolados
 MAESTRO_OMP_ISO=/tmp/omp node --test tests/e2e/omp-tui.e2e.test.js   # TUI real, ~40 s (tmux) + modelo falso
 ```
 
+No CI, o job `Real OMP TUI with simulated providers (Ubuntu)` faz o mesmo e define `MAESTRO_OMP_E2E_REQUIRED=1`: sem tmux ou OMP, ele falha em vez de pular os cenários.
+
 Os e2e abrem o OMP real num diretório de agente descartável, com um servidor OpenAI-compatível local que **conta requisições** (`tests/fixtures/mock-llm`): é assim que se prova "0 inferências do host". Os fixtures fixam `MAESTRO_HOME` num diretório temporário: nenhum teste pode escrever em `~/.orquestrador`.
 
 Homologação com cota real (sempre modelo barato, sempre opt-in):

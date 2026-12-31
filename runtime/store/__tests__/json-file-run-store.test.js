@@ -34,6 +34,20 @@ test("JsonFileRunStore persists operational entities and provides run-centric qu
   assert.equal(mode & 0o077, 0);
 });
 
+test("JsonFileRunStore readOnly mode reads without locks or writes and rejects mutations", async () => {
+  const root = makeTempDir("maestro-store-readonly-");
+  const filePath = path.join(root, "runtime", "runs.json");
+  const writer = new JsonFileRunStore({ filePath });
+  await writer.initialize();
+  await writer.saveTask({ id: "task-1", projectId: "project-1", description: "Read only" });
+  const before = await fs.readFile(filePath, "utf8");
+  const reader = new JsonFileRunStore({ filePath, readOnly: true });
+  assert.equal((await reader.getTask("task-1")).id, "task-1");
+  await assert.rejects(() => reader.saveTask({ id: "task-2", projectId: "project-1" }), /read-only/u);
+  assert.equal(await fs.readFile(filePath, "utf8"), before);
+  assert.equal(await fs.access(`${filePath}.lock`).then(() => true, () => false), false);
+});
+
 test("JsonFileRunStore serializes concurrent writes, replaces saved records, and returns defensive copies", async () => {
   const store = new JsonFileRunStore({ filePath: path.join(makeTempDir("maestro-store-"), "runs.json") });
   await Promise.all(Array.from({ length: 20 }, (_, index) => store.appendEvent({ id: `event-${index}`, runId: "run-1", type: "provider.output" })));
@@ -269,4 +283,48 @@ test("run bundle is persisted together and mismatched identities fail",async()=>
   assert.equal((await store.getStep("s")).runId,"r");
   await assert.rejects(store.saveRunBundle({...bundle,step:{...bundle.step,runId:"other"}}),/identity mismatch/);
   assert.equal((await store.getStep("s")).runId,"r");
+});
+
+
+test("corrupted persisted Goal decision fails reload instead of being trusted", async t => {
+  const root = makeTempDir("maestro-store-goal-");
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const filePath = path.join(root, "runs.json");
+  const store = new JsonFileRunStore({ filePath });
+  await store.initialize();
+  const raw = JSON.parse(await fs.readFile(filePath, "utf8"));
+  const digest = "a".repeat(64);
+  raw.goalLoopDecisions.push({
+    id: "goal-1", schemaVersion: 1, submissionId: "submission-1", projectId: "project-1",
+    planDigest: digest, artifactDigest: digest, decision: "NOT_A_DECISION", iteration: 1,
+    failedTaskIds: [], affectedTaskIds: [], preservedTaskIds: [],
+    usage: { iterations: 1, totalCostUSD: 0, elapsedMs: 1 }, createdAt: new Date().toISOString()
+  });
+  await fs.writeFile(filePath, JSON.stringify(raw));
+  await assert.rejects(new JsonFileRunStore({ filePath }).listRuns(), /goal loop|RUN_STORE_CORRUPTED/i);
+});
+
+test("JsonFileRunStore removes a newly created lock when metadata cannot be written", async (t) => {
+  const filePath = path.join(makeTempDir("maestro-store-lock-write-fail-"), "runs.json");
+  const store = new JsonFileRunStore({ filePath });
+  const lockPath = `${filePath}.lock`;
+  const realOpen = fs.open;
+  let first = true;
+  t.mock.method(fs, "open", async (file, flags, mode) => {
+    const handle = await realOpen(file, flags, mode);
+    if (file === lockPath && first) {
+      first = false;
+      return {
+        writeFile: async () => {
+          const error = new Error("disk full while writing lock");
+          error.code = "ENOSPC";
+          throw error;
+        },
+        close: async () => handle.close()
+      };
+    }
+    return handle;
+  });
+  await assert.rejects(store._acquireFileLock(), /disk full while writing lock/u);
+  await assert.rejects(fs.stat(lockPath), { code: "ENOENT" });
 });

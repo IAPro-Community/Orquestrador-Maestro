@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "generate": "node scripts/generate-content.mjs",
@@ -11,7 +11,7 @@
     "start": "docusaurus start",
     "prebuild": "npm run generate",
     "build": "docusaurus build",
-    "postbuild": "node --test tests/doc-routes.test.mjs",
+    "postbuild": "node --test tests/doc-routes.test.mjs tests/html-minifier.test.mjs",
     "serve": "docusaurus serve",
     "check:router-parity": "node --test tests/router-parity.test.mjs"
   },
@@ -22,7 +22,8 @@
     "clsx": "2.1.1",
     "prism-react-renderer": "2.4.1",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "html-minifier-terser": "file:vendor/html-minifier-terser"
   },
   "overrides": {
     "cross-spawn": "7.1.2",
@@ -32,6 +33,7 @@
     "uuid": "11.1.1",
     "websocket-driver": "0.8.3",
     "domutils": "4.1.2",
-    "parse5": "8.1.1"
+    "parse5": "8.1.1",
+    "html-minifier-terser": "$html-minifier-terser"
   }
 }

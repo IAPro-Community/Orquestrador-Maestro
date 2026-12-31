@@ -18,7 +18,7 @@ Uso:
   maestro-cli doctor [--json]       Diagnostica OMP, Bun, harnesses, Nexus e perfis
   maestro-cli install [--dry-run]   Instala OMP e Bun fixados em diretório isolado (não altera instalação global)
   maestro-cli update                Reinstala as versões homologadas
-  maestro-cli uninstall             Remove somente a instalação isolada criada por este launcher
+  maestro-cli uninstall [--dry-run] Remove somente a instalação isolada criada por este launcher
   maestro-cli --classic [args]      Força a sessão interativa clássica (sem OMP)
   maestro-cli help                  Esta ajuda
 
@@ -53,7 +53,15 @@ async function main(argv) {
     return result.ok ? 0 : 1;
   }
   if (command === "uninstall") {
-    const result = launcher.uninstall();
+    const result = launcher.uninstall({ dryRun: rest.includes("--dry-run") });
+    if (result.nothingToRemove) {
+      console.log("Nada a remover. Configurações e dados locais já estavam preservados em " + result.dir);
+      return 0;
+    }
+    if (result.dryRun) {
+      console.log("Plano (nada foi executado): " + (result.retained ? "remover OMP e Bun e preservar configurações e dados locais em " : "remover ") + result.dir);
+      return 0;
+    }
     if (result.ok && result.retained) {
       console.log("OMP e Bun removidos. Configurações e dados locais preservados para reinstalação em " + result.dir);
       return 0;
@@ -78,7 +86,8 @@ async function main(argv) {
     return launcher.fallback(argv);
   }
   if (omp.agentDir) launcher.seedHost(omp.agentDir);
-  const child = spawn(omp.command, launcher.launchArgs(omp, argv), {
+  const native = launcher.resolveCommand(omp.command);
+  const child = spawn(native.command, [...native.prefix, ...launcher.launchArgs(omp, argv)], {
     stdio: "inherit", shell: false, env: { ...process.env, ...(omp.agentDir ? { PI_CODING_AGENT_DIR: omp.agentDir } : {}) }
   });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

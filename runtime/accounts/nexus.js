@@ -19,9 +19,9 @@ function parseAccountRef(ref) {
   return Object.freeze({ provider: match[1], profile: match[2], balanced: match[2] === "balance" });
 }
 
-function defaultRun(bin, args, { timeoutMs = 30000 } = {}) {
+function defaultRun(bin, args, { timeoutMs = 30000, signal } = {}) {
   return new Promise(resolve => {
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: false },
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: false, signal },
       (error, stdout) => resolve({ ok: !error, code: error?.code, stdout: String(stdout || "") }));
   });
 }
@@ -41,8 +41,8 @@ function sanitizeAccounts(raw) {
 
 function createNexusAccounts({ env = process.env, run = defaultRun } = {}) {
   const bin = env.MAESTRO_NEXUS_BIN || "nexus";
-  const json = async args => {
-    const result = await run(bin, args);
+  const json = async (args, options) => {
+    const result = await run(bin, args, options);
     if (!result.ok) throw accountError(result.code === "ENOENT" ? "NEXUS_NOT_INSTALLED" : "NEXUS_COMMAND_FAILED",
       result.code === "ENOENT" ? "Nexus não encontrado no PATH." : "Nexus falhou ao responder.");
     try { return JSON.parse(result.stdout); } catch { throw accountError("NEXUS_OUTPUT_INVALID", "Saída do Nexus não é JSON."); }
@@ -54,25 +54,25 @@ function createNexusAccounts({ env = process.env, run = defaultRun } = {}) {
     return Object.freeze({ installed: result.ok, version });
   }
 
-  async function list() {
-    return sanitizeAccounts(await json(["accounts", "list", "--json"]));
+  async function list({ signal } = {}) {
+    return sanitizeAccounts(await json(["accounts", "list", "--json"], { signal }));
   }
 
   // Resolves to an explicit profile before launch, so the run never depends on a selection made later.
-  async function resolve(ref, { expectedProvider } = {}) {
+  async function resolve(ref, { expectedProvider, signal } = {}) {
     const parsed = parseAccountRef(ref);
     if (expectedProvider && parsed.provider !== expectedProvider) {
       throw accountError("ACCOUNT_PROVIDER_MISMATCH", `Conta ${parsed.provider} não serve ao harness ${expectedProvider}.`);
     }
     let profile = parsed.profile;
     if (parsed.balanced) {
-      const explained = await json(["explain", parsed.provider, "--json"]);
+      const explained = await json(["explain", parsed.provider, "--json"], { signal });
       profile = explained?.selected_profile?.name;
       if (explained?.selected_profile?.provider !== parsed.provider || !PROFILE.test(String(profile || "")) || profile === "balance") {
         throw accountError("ACCOUNT_UNAVAILABLE", `Nexus não selecionou conta elegível para ${parsed.provider}.`);
       }
     }
-    const entry = (await list()).find(item => item.provider === parsed.provider && item.profile === profile);
+    const entry = (await list({ signal })).find(item => item.provider === parsed.provider && item.profile === profile);
     if (!entry) throw accountError("ACCOUNT_NOT_FOUND", `Perfil ${parsed.provider}:${profile} não existe no Nexus.`);
     if (!entry.authenticated) throw accountError("ACCOUNT_AUTH_REQUIRED", `Perfil ${parsed.provider}:${profile} sem login; use \`nexus accounts login ${parsed.provider} ${profile}\`.`);
     // Nexus reports UNKNOWN_QUOTA for moments between refreshes. Not knowing is not exhaustion: the account the user

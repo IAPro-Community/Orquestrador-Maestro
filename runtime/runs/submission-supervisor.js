@@ -1,7 +1,8 @@
 "use strict";
 
-const { validateID, bad } = require("./submission-admission");
+const { validateID, isPausedCorrection, bad } = require("./submission-admission");
 const { validateStoredExecutableManifest } = require("./executable-manifest");
+const { goalUsage } = require("./goal-loop-driver");
 
 const TERMINAL_BY_RUN_STATUS = Object.freeze({
   completed: "COMPLETED",
@@ -10,6 +11,9 @@ const TERMINAL_BY_RUN_STATUS = Object.freeze({
   timed_out: "TIMED_OUT",
   cancelled: "CANCELLED"
 });
+// A manifest reserves at most five distinct worktrees, so at most five
+// independent tasks can have disjoint write scopes at once.
+const MAX_PARALLEL_TASKS = 5;
 
 function requirePort(name, value) {
   if (typeof value !== "function") {
@@ -17,7 +21,7 @@ function requirePort(name, value) {
   }
 }
 
-function approvalSubject(row) {
+function approvalSubject(row, manifest) {
   return Object.freeze({
     submissionId: row.id, projectId: row.projectId,
     requestDigest: row.requestDigest, manifestId: row.manifestId || null,
@@ -25,7 +29,15 @@ function approvalSubject(row) {
     approvalDigest: row.approvalDigest, workspaceFingerprint: row.workspaceFingerprint,
     taskCount: row.taskCount, maxCostUSD: row.maxCostUSD,
     maxAttempts: row.maxAttempts, maxDurationMs: row.maxDurationMs,
-    providers: Object.freeze([...row.providers])
+    providers: Object.freeze([...row.providers]),
+    ...(manifest ? {
+      executableTasks: Object.freeze(manifest.tasks.map((task) => Object.freeze({
+        taskId: task.taskId, providerId: task.providerId, modelId: task.modelId,
+        promptDigest: task.promptDigest, acceptanceDigest: task.acceptanceDigest,
+        workspaceFingerprint: task.workspaceFingerprint, branch: task.branch,
+        headCommit: task.headCommit
+      })))
+    } : {})
   });
 }
 
@@ -65,7 +77,7 @@ function topoOrder(tasks) {
  */
 async function superviseSubmissionOnce({
   store, submissionId, workerId, verifyApproval, prepareRun, dispatchRun,
-  releasePreparedRun, onClaim, leaseMs = 30000, heartbeatMs = 5000
+  releasePreparedRun, onClaim, resumePaused = false, leaseMs = 30000, heartbeatMs = 5000
 } = {}) {
   validateID(submissionId, "submissionId");
   validateID(workerId, "workerId");
@@ -83,7 +95,7 @@ async function superviseSubmissionOnce({
     throw bad("heartbeat must be positive and less than half the lease", "INVALID_SUPERVISOR_LEASE");
   }
   const pending = await store.getRunSubmission(submissionId);
-  if (!pending || pending.status !== "PENDING_WORKER") {
+  if (!pending || (pending.status !== "PENDING_WORKER" && !(resumePaused === true && isPausedCorrection(pending)))) {
     throw bad("only fresh pending submissions may be dispatched", "SUBMISSION_NOT_CLAIMABLE");
   }
   if (await verifyApproval(approvalSubject(pending)) !== true) {
@@ -91,7 +103,7 @@ async function superviseSubmissionOnce({
   }
   // The storage lock is the authoritative concurrency gate. Two processes
   // racing here cannot claim/dispatch the same submission.
-  const claimed = await store.claimRunSubmission(submissionId, { workerId, leaseMs });
+  const claimed = await store.claimRunSubmission(submissionId, { workerId, leaseMs, resumePaused });
   if (!claimed) throw bad("submission disappeared", "SUBMISSION_NOT_CLAIMABLE");
 
   const controller = new AbortController();
@@ -186,85 +198,218 @@ async function superviseSubmissionOnce({
       return Object.freeze({ submission: terminal, runId: prepared.runId, dispatched: true });
     }
 
-    // Manifest-bound DAG execution: dependency order, per-task Runs.
+    // Manifest-bound DAG execution: independent tasks in distinct worktrees
+    // may run concurrently. Dependency order and workspace exclusivity are
+    // enforced before every dispatch; a failed task blocks only descendants.
     const ordered = topoOrder(manifest.tasks);
+    const byId = new Map(ordered.map((task) => [task.taskId, task]));
+    const pending = new Set(ordered.map((task) => task.taskId));
     const outcomes = new Map();
     const dispatchedRunIds = [];
+    const active = new Set();
+    const runningWorkspaces = new Set();
     let dispatchedAny = false;
     let ranToCompletion = true;
+    let stoppingScheduling = false;
+    // Goal budgets are checked against the durable chain. Parallel lanes could
+    // both observe the same remaining calls before either execution is
+    // recorded, so an approved goalPolicy runs its tasks serially.
+    const maxParallelTasks = manifest.goalPolicy ? 1 : MAX_PARALLEL_TASKS;
 
     for (const task of ordered) {
-      if (leaseFailure) throw leaseFailure;
-      const latest = await store.getRunSubmission(submissionId);
-      if (latest.status === "CANCEL_REQUESTED") {
-        ranToCompletion = false;
-        if (!dispatchedAny) return await cancelBeforeDispatch();
-        // Outcomes already dispatched cannot be honestly aggregated as a
-        // fabricated terminal state; leave the request for operator review.
-        break;
+      if (!claimed.correction?.preserved[task.taskId]) continue;
+      const preserved = claimed.correction.preserved[task.taskId];
+      const preservedRun = await store.getRun(preserved.runId);
+      if (!preservedRun || preservedRun.status !== "completed" ||
+          preservedRun.metadata?.durableSubmissionId !== preserved.submissionId ||
+          preservedRun.metadata?.durableManifestId !== claimed.manifestId ||
+          preservedRun.metadata?.semanticTaskId !== task.taskId) {
+        throw bad("preserved Run is not a completed bound Run", "RUN_STORE_CORRUPTED");
       }
-      // Approval may have been revoked while the DAG was executing.
-      if (await verifyApproval(approvalSubject(claimed)) !== true) {
-        ranToCompletion = false;
-        await store.requestRunSubmissionCancellation(submissionId);
-        if (!dispatchedAny) return await cancelBeforeDispatch();
-        break;
-      }
-      if (claimed.correction?.preserved[task.taskId]) {
-        outcomes.set(task.taskId, "completed");
-        continue;
-      }
-      if (!task.dependsOn.every((dep) => outcomes.get(dep) === "completed")) {
-        // A failed/blocked dependency invalidates only its descendants.
-        outcomes.set(task.taskId, "blocked");
-        continue;
-      }
+      outcomes.set(task.taskId, "completed");
+      pending.delete(task.taskId);
+    }
 
-      const prepared = await prepareRun({
-        submission: Object.freeze({ ...claimed }), task, signal: controller.signal
-      });
-      if (typeof prepared?.runId !== "string") {
-        throw bad("prepareRun must return a persisted Maestro Run ID", "RUN_PROVENANCE_MISMATCH");
+    const settleBlocked = () => {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const taskId of [...pending]) {
+          const task = byId.get(taskId);
+          if (!task.dependsOn.every((dep) => outcomes.has(dep))) continue;
+          if (task.dependsOn.some((dep) => outcomes.get(dep) !== "completed")) {
+            outcomes.set(taskId, "blocked");
+            pending.delete(taskId);
+            changed = true;
+          }
+        }
       }
-      await store.bindPreparedRunSubmission(submissionId, {
-        workerId, fence: claimed.fence, runId: prepared.runId, taskId: task.taskId
-      });
-      if (leaseFailure) throw leaseFailure;
+    };
 
-      const before = await store.getRunSubmission(submissionId);
-      if (before.status === "CANCEL_REQUESTED") {
-        ranToCompletion = false;
-        if (!dispatchedAny) return await cancelBeforeDispatch(prepared.runId);
-        break;
+    const isReady = (task) => pending.has(task.taskId) &&
+      task.dependsOn.every((dep) => outcomes.get(dep) === "completed") &&
+      !runningWorkspaces.has(task.workspaceFingerprint);
+
+    const drainActive = async (error) => {
+      if (error && !controller.signal.aborted) controller.abort(error);
+      await Promise.allSettled([...active].map((lane) => lane.promise));
+    };
+
+    const abortActiveLanes = () => {
+      if (!controller.signal.aborted) {
+        controller.abort(bad("cancellation requested", "SUBMISSION_CANCEL_REQUESTED"));
       }
+    };
 
-      // Preparation can be asynchronous: recheck the authorization at the
-      // last possible boundary, as in the legacy single-Run path.
-      if (await verifyApproval(approvalSubject(claimed)) !== true) {
-        ranToCompletion = false;
-        await store.requestRunSubmissionCancellation(submissionId);
-        if (!dispatchedAny) return await cancelBeforeDispatch(prepared.runId);
-        break;
+    try {
+      while (pending.size > 0 || active.size > 0) {
+        if (leaseFailure) throw leaseFailure;
+        if (!stoppingScheduling && pending.size > 0) {
+          const latest = await store.getRunSubmission(submissionId);
+          if (latest.status === "CANCEL_REQUESTED") {
+            ranToCompletion = false;
+            stoppingScheduling = true;
+            if (!dispatchedAny) return await cancelBeforeDispatch();
+            abortActiveLanes();
+          }
+        }
+        settleBlocked();
+
+        if (!stoppingScheduling && [...pending].some((taskId) => isReady(byId.get(taskId)))) {
+          if (await verifyApproval(approvalSubject(claimed, manifest)) !== true) {
+            ranToCompletion = false;
+            stoppingScheduling = true;
+            await store.requestRunSubmissionCancellation(submissionId);
+            if (!dispatchedAny) return await cancelBeforeDispatch();
+            abortActiveLanes();
+          }
+        }
+        if (leaseFailure) throw leaseFailure;
+
+        if (!stoppingScheduling) {
+          for (const task of ordered) {
+            if (active.size >= maxParallelTasks) break;
+            if (!isReady(task)) continue;
+
+            // The approved Goal limits cover the first attempt too, not only
+            // its corrections.
+            let goalDeadline, remainingCalls;
+            if (manifest.goalPolicy) {
+              const sampledAt = Date.now();
+              const latest = await store.getRunSubmission(submissionId);
+              const usage = await goalUsage(store, latest, sampledAt);
+              const remainingMs = manifest.goalPolicy.maxDurationMs - usage.elapsedMs;
+              // A fixed instant: whatever the preparation takes still counts
+              // against the approved time.
+              goalDeadline = sampledAt + remainingMs;
+              remainingCalls = manifest.goalPolicy.maxProviderCalls - usage.providerCalls;
+              const overBudget = usage.knownCostUSD > 0 && usage.knownCostUSD >= latest.maxCostUSD;
+              if (remainingMs <= 0 || remainingCalls <= 0 || overBudget) {
+                if (!dispatchedAny) {
+                  // Nothing ran: a correction that waited past the deadline is
+                  // cancelled, which ends the chain.
+                  await store.requestRunSubmissionCancellation(submissionId, {
+                    reason: remainingMs <= 0 ? "DURATION_BUDGET_EXHAUSTED" : remainingCalls <= 0 ? "PROVIDER_CALL_BUDGET_EXHAUSTED" : "COST_BUDGET_EXHAUSTED" });
+                  return await cancelBeforeDispatch();
+                }
+                outcomes.set(task.taskId, "blocked");
+                pending.delete(task.taskId);
+                continue;
+              }
+            }
+
+            const prepared = await prepareRun({
+              submission: Object.freeze({ ...claimed }), task, signal: controller.signal,
+              completedTaskIds: Object.freeze([...outcomes].filter(([, status]) => status === "completed").map(([id]) => id)),
+              ...(goalDeadline === undefined ? {} : { goalDeadline, remainingCalls })
+            });
+            if (typeof prepared?.runId !== "string") {
+              throw bad("prepareRun must return a persisted Maestro Run ID", "RUN_PROVENANCE_MISMATCH");
+            }
+            await store.bindPreparedRunSubmission(submissionId, {
+              workerId, fence: claimed.fence, runId: prepared.runId, taskId: task.taskId
+            });
+            if (leaseFailure) throw leaseFailure;
+
+            const before = await store.getRunSubmission(submissionId);
+            if (before.status === "CANCEL_REQUESTED") {
+              ranToCompletion = false;
+              stoppingScheduling = true;
+              if (!dispatchedAny) return await cancelBeforeDispatch(prepared.runId);
+              abortActiveLanes();
+              break;
+            }
+
+            // Preparation can be asynchronous: recheck the authorization at
+            // the last boundary before any provider side effect.
+            if (await verifyApproval(approvalSubject(claimed, manifest)) !== true) {
+              ranToCompletion = false;
+              stoppingScheduling = true;
+              await store.requestRunSubmissionCancellation(submissionId);
+              if (!dispatchedAny) return await cancelBeforeDispatch(prepared.runId);
+              abortActiveLanes();
+              break;
+            }
+            if (leaseFailure) throw leaseFailure;
+
+            const dispatched = await store.markRunSubmissionDispatched(submissionId, {
+              workerId, fence: claimed.fence, runId: prepared.runId, taskId: task.taskId
+            });
+            dispatchedAny = true;
+            dispatchedRunIds.push(prepared.runId);
+            pending.delete(task.taskId);
+            runningWorkspaces.add(task.workspaceFingerprint);
+
+            const lane = {
+              task, runId: prepared.runId,
+              promise: (async () => {
+                await dispatchRun({
+                  submission: Object.freeze({ ...dispatched }), task,
+                  runId: prepared.runId, signal: controller.signal
+                });
+                if (leaseFailure) throw leaseFailure;
+                const run = await store.getRun(prepared.runId);
+                if (!TERMINAL_BY_RUN_STATUS[run?.status]) {
+                  throw bad("provider returned without a persisted terminal Run", "RUN_RESULT_UNCERTAIN");
+                }
+                return run;
+              })().then(
+                (run) => ({ ok: true, run }),
+                (error) => ({ ok: false, error })
+              )
+            };
+            active.add(lane);
+          }
+        }
+
+        if (active.size === 0) {
+          if (pending.size === 0 || stoppingScheduling) break;
+          settleBlocked();
+          if (pending.size > 0) throw bad("manifest dependencies could not be scheduled", "RUN_STORE_CORRUPTED");
+          break;
+        }
+
+        if (stoppingScheduling) {
+          const settled = await Promise.all([...active].map((lane) => lane.promise));
+          const failure = settled.find((entry) => !entry.ok);
+          active.clear();
+          runningWorkspaces.clear();
+          if (failure) throw failure.error;
+          break;
+        }
+
+        const settled = await Promise.race([...active].map((lane) =>
+          lane.promise.then((result) => ({ lane, result }))
+        ));
+        active.delete(settled.lane);
+        runningWorkspaces.delete(settled.lane.task.workspaceFingerprint);
+        if (!settled.result.ok) throw settled.result.error;
+        if (leaseFailure) throw leaseFailure;
+        outcomes.set(settled.lane.task.taskId, settled.result.run.status);
       }
-      if (leaseFailure) throw leaseFailure;
-      const dispatched = await store.markRunSubmissionDispatched(submissionId, {
-        workerId, fence: claimed.fence, runId: prepared.runId, taskId: task.taskId
-      });
-      dispatchedAny = true;
-      dispatchedRunIds.push(prepared.runId);
-
-      await dispatchRun({
-        submission: Object.freeze({ ...dispatched }), task,
-        runId: prepared.runId, signal: controller.signal
-      });
-      if (leaseFailure) throw leaseFailure;
-
-      const run = await store.getRun(prepared.runId);
-      const terminalStatus = TERMINAL_BY_RUN_STATUS[run?.status];
-      if (!terminalStatus) {
-        throw bad("provider returned without a persisted terminal Run", "RUN_RESULT_UNCERTAIN");
-      }
-      outcomes.set(task.taskId, run.status);
+    } catch (error) {
+      await drainActive(error);
+      throw error;
     }
 
     if (!ranToCompletion) {

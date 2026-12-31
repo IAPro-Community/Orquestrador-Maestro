@@ -309,6 +309,8 @@ This work does not add:
 - a graph database;
 - autonomous monetary FinOps;
 - unbounded agent loops;
-- implicit provider/model routing.
+- implicit, automatic provider/model promotion.
 
-Those require separate evidence and product decisions.
+The evidence-based model routing contract is advisory and opt-in at the decision surface; it preserves explicit model choices, records observed outcomes separately from catalogue availability, and never promotes `enforce` or changes permissions automatically. See `docs/evidence-based-model-routing.md`.
+
+Those changes require separate evidence and product decisions.

@@ -8,6 +8,7 @@ const {
   resolutionProjection,
   deriveResolutionPolicy,
   buildProviderCheckpoint,
+  checkpointPrompt,
   isValidatedRunSuccess
 } = require("..");
 
@@ -135,4 +136,91 @@ test("provider checkpoint sanitizes all durable continuation context", () => {
   assert.match(checkpoint.objective, /redacted/u);
   assert.match(checkpoint.requirements[0], /redacted/u);
   assert.match(checkpoint.decisions[0], /redacted/u);
+});
+
+test("provider checkpoint bounds list fields, budget shape and prompt serialization", () => {
+  const many = Array.from({ length: 100 }, (_, i) => `item-${i}`);
+  const checkpoint = buildProviderCheckpoint({
+    task: { id: "task-2" },
+    request: { semanticTask: { objective: "obj", requirements: many }, decisions: many },
+    providerId: "fake",
+    reason: "failure",
+    changes: { changedFiles: many },
+    evidence: many.map((id) => ({ id })),
+    remainingBudget: { calls: 1, nested: { secret: "x" }, fn: () => {} }
+  });
+  assert.ok(checkpoint.requirements.length <= 32);
+  assert.ok(checkpoint.decisions.length <= 32);
+  assert.ok(checkpoint.filesChanged.length <= 32);
+  assert.ok(checkpoint.evidence.length <= 32);
+  assert.deepEqual(checkpoint.remainingBudget, { calls: 1, nested: null, fn: null });
+  const prompt = checkpointPrompt({ ...checkpoint, requirements: "not-array", filesChanged: null, evidence: {}, failure: null });
+  assert.match(prompt, /Previous attempt ended because: unknown/u);
+});
+
+test("provider checkpoint stores a sanitized git binding without paths", () => {
+  const checkpoint = buildProviderCheckpoint({
+    task: { id: "task-git" },
+    request: {},
+    providerId: "fake",
+    reason: "provider-failure",
+    gitState: {
+      schemaVersion: 1,
+      available: true,
+      complete: true,
+      head: "a".repeat(40),
+      branch: "feature/some-work",
+      worktreeHash: "b".repeat(64),
+      clean: false
+    }
+  });
+  assert.deepEqual(checkpoint.git, {
+    schemaVersion: 1,
+    head: "a".repeat(40),
+    branch: "feature/some-work",
+    worktreeHash: "b".repeat(64),
+    clean: false,
+    complete: true
+  });
+  const prompt = checkpointPrompt(checkpoint);
+  assert.equal(prompt.includes(checkpoint.git.head), false);
+  assert.equal(prompt.includes(checkpoint.git.worktreeHash), false);
+
+  const hostile = buildProviderCheckpoint({
+    task: { id: "task-git-2" },
+    request: {},
+    providerId: "fake",
+    reason: "provider-failure",
+    gitState: {
+      schemaVersion: 1,
+      available: true,
+      complete: true,
+      head: "/tmp/evil; rm -rf",
+      branch: "main with /home/secrets",
+      worktreeHash: "not-a-hash",
+      clean: null
+    }
+  });
+  assert.deepEqual(hostile.git, { schemaVersion: 1, head: null, branch: null, worktreeHash: null, clean: null, complete: true });
+  assert.equal(JSON.stringify(hostile).includes("evil"), false);
+  assert.equal(JSON.stringify(hostile).includes("secrets"), false);
+});
+
+test("provider checkpoint without git state keeps a null binding and legacy shape", () => {
+  const checkpoint = buildProviderCheckpoint({
+    task: { id: "task-legacy" },
+    request: {},
+    providerId: "fake",
+    reason: "provider-failure"
+  });
+  assert.equal(checkpoint.git, null);
+  assert.equal(checkpoint.kind, "provider-checkpoint");
+  const unavailable = buildProviderCheckpoint({
+    task: { id: "task-legacy-2" },
+    request: {},
+    providerId: "fake",
+    reason: "provider-failure",
+    gitState: { schemaVersion: 1, available: false, complete: false, head: null, branch: null, worktreeHash: null, clean: null, reason: "NOT_A_GIT_WORKTREE" }
+  });
+  assert.equal(unavailable.git, null);
 });

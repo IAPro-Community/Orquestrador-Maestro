@@ -16,8 +16,9 @@ function temporary(t) {
 }
 
 function stream(id = model) {
-  return [{ type: "system", subtype: "init", model: id }, { type: "assistant", message: { model: id } },
-    { type: "result", subtype: "success", is_error: false, modelUsage: { [id]: {} }, usage: { input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 0 } }]
+  const session_id = "bench-session-1";
+  return [{ type: "system", subtype: "init", model: id, session_id }, { type: "assistant", message: { model: id }, session_id },
+    { type: "result", subtype: "success", is_error: false, session_id, modelUsage: { [id]: {} }, usage: { input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 0 } }]
     .map(e => JSON.stringify(e)).join("\n");
 }
 

@@ -35,9 +35,15 @@ function requestedBriefMaxChars(contract) {
 }
 
 function meaningfulFile(workspacePath, relativePath) {
-  const filePath = path.join(workspacePath, relativePath);
   try {
-    return fs.statSync(filePath).isFile() && fs.readFileSync(filePath, "utf8").trim().length > 0;
+    const root = fs.realpathSync(path.resolve(workspacePath));
+    const filePath = path.resolve(root, relativePath);
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024) return false;
+    const real = fs.realpathSync(filePath);
+    const relative = path.relative(root, real);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+    return fs.readFileSync(real, "utf8").trim().length > 0;
   } catch {
     return false;
   }

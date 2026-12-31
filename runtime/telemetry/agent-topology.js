@@ -49,6 +49,14 @@ function safeJsonLines(text) {
 
 function outcomeFrom(event) {
   const raw = String(event.status || event.outcome || "");
+  // A started/spawned event is not a failed event merely because the payload
+  // says "agent.started"; only explicit terminal semantics classify outcomes.
+  const type = String(event.type || "");
+  if (/(?:started|spawned|created|invoked|update)$/iu.test(type)) {
+    if (/cancel/iu.test(raw)) return "cancelled";
+    if (/fail|error/iu.test(raw)) return "failed";
+    return "unknown";
+  }
   if (/complet|success|done/iu.test(raw)) return "completed";
   if (/fail|error/iu.test(raw)) return "failed";
   if (/cancel/iu.test(raw)) return "cancelled";
@@ -154,7 +162,11 @@ function extractChildAgents({ providerId, stdout, runId, executionId } = {}) {
       if (tokenOutput !== null && tokenOutput !== undefined) {
         state.tokenOutput = state.tokenOutput === null ? tokenOutput : Math.max(state.tokenOutput, tokenOutput);
       }
-      if (outcome !== "unknown") state.outcome = outcome;
+      // A terminal outcome wins once observed; a later non-terminal update
+      // must not erase it (out-of-order provider events are common).
+      if (outcome !== "unknown" && (state.outcome === "unknown" || ["completed", "failed", "cancelled"].includes(outcome))) {
+        state.outcome = outcome;
+      }
     }
     return Object.freeze([...order.map((id) => toRecord(byId.get(id))), ...anonymous]);
   } catch {

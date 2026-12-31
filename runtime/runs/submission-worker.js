@@ -1,10 +1,10 @@
 "use strict";
 
-const { validateID, bad } = require("./submission-admission");
+const { validateID, isPausedCorrection, bad } = require("./submission-admission");
 const { superviseSubmissionOnce } = require("./submission-supervisor");
 const { withWorkerLifetime } = require("./provider-lifetime");
 const { createApplicationSubmissionPorts } = require("./application-submission-ports");
-const { createTrustedApprovalVerifier, createApprovedTaskResolver } = require("./executable-submission");
+const { createTrustedApprovalVerifier, createApprovedTaskResolver, resolveProjectIdForRoot } = require("./executable-submission");
 const { assessSubmissionGoal } = require("./goal-loop-driver");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { admitGoalCorrection } = require("./goal-correction");
@@ -22,7 +22,8 @@ function diagnosticCode(error, fallback) {
  *
  * A crashed or expired claim is never replayed here: the reconciler
  * quarantines it (`RECONCILIATION_REQUIRED`) and a human decides. The worker
- * therefore only ever claims fresh `PENDING_WORKER` entries.
+ * therefore only ever claims fresh `PENDING_WORKER` entries, plus corrections
+ * paused before any dispatch, and those only with the correction opt-in.
  */
 
 function createSubmissionWorker({
@@ -38,6 +39,9 @@ function createSubmissionWorker({
   }
   if (!store?.listRunSubmissions || !store?.getRunSubmission || !store?.claimRunSubmission) {
     throw bad("canonical Maestro RunStore is required", "SUBMISSION_WORKER_UNAVAILABLE");
+  }
+  if (!goalCorrection && !store.pauseRunSubmissionCorrection) {
+    throw bad("the RunStore cannot pause corrections", "SUBMISSION_WORKER_UNAVAILABLE");
   }
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
     throw bad("concurrency must be between 1 and 8", "INVALID_SUBMISSION_WORKER");
@@ -57,6 +61,22 @@ function createSubmissionWorker({
 
   let stopping = false;
   let stepPending = null;
+  let projectIdPromise = null;
+  // undefined: this folder is not a registered project yet, so nothing can be queued for it. Asked again on each poll.
+  function workerProjectId() {
+    if (typeof store.listProjects !== "function") return Promise.resolve(null);
+    if (!projectIdPromise) {
+      projectIdPromise = resolveProjectIdForRoot({ store, projectRoot, optional: true }).then((projectId) => {
+        if (projectId !== null) return projectId;
+        projectIdPromise = null;
+        return undefined;
+      }, (error) => {
+        projectIdPromise = null;
+        throw error;
+      });
+    }
+    return projectIdPromise;
+  }
   let pendingCursor = 0;
   let goalCursor = 0;
   const lastReported = new Map();
@@ -68,6 +88,7 @@ function createSubmissionWorker({
   let lastOperationalError = null;
   let operationalErrors = 0;
   let consecutiveUnhealthyPolls = 0;
+  let pausedCorrections = Object.freeze([]);
 
   function recordPollError(error) {
     const code = diagnosticCode(error, "WORKER_POLL_ERROR");
@@ -118,8 +139,11 @@ function createSubmissionWorker({
   // It never claims a submission or dispatches a provider.
   async function recoverGoals() {
     if (!goalLoop || !store.listGoalLoopDecisions) return;
-    const rows = await store.listRunSubmissions({});
-    const decisions = await store.listGoalLoopDecisions({});
+    const projectId = await workerProjectId();
+    const allRows = await store.listRunSubmissions(projectId ? { projectId } : {});
+    const rows = projectId ? allRows.filter((row) => row?.projectId === projectId) : allRows;
+    const allDecisions = await store.listGoalLoopDecisions(projectId ? { projectId } : {});
+    const decisions = projectId ? allDecisions.filter((row) => row?.projectId === projectId) : allDecisions;
     const existing = new Set(decisions.map((row) => row.submissionId));
     // A crash between decision and admission must not lose the correction.
     const corrected = new Set(rows.map((row) => row.correction?.parentSubmissionId).filter(Boolean));
@@ -146,7 +170,22 @@ function createSubmissionWorker({
 
   async function performStep() {
     if (stopping) return { claimed: 0, outcomes: [] };
-    const pending = (await store.listRunSubmissions({ status: "PENDING_WORKER" }) || []);
+    const projectId = await workerProjectId();
+    if (projectId === undefined) return { claimed: 0, outcomes: [] };
+    const allQueued = (await store.listRunSubmissions({ status: "PENDING_WORKER", ...(projectId ? { projectId } : {}) }) || []);
+    const queued = projectId ? allQueued.filter((row) => row?.projectId === projectId) : allQueued;
+    const allPaused = (await store.listRunSubmissions({ status: "RECONCILIATION_REQUIRED", ...(projectId ? { projectId } : {}) }) || []).filter(isPausedCorrection);
+    const paused = projectId ? allPaused.filter((row) => row?.projectId === projectId) : allPaused;
+    // Turning the opt-in off also stops corrections queued while it was on. The pause is written to the store, so a
+    // worker of an older version on the same queue cannot claim them either. Turning it on again resumes them.
+    if (!goalCorrection) {
+      for (const row of queued.filter((item) => item.correction)) {
+        const result = await store.pauseRunSubmissionCorrection(row.id);
+        if (isPausedCorrection(result)) paused.push(result);
+      }
+    }
+    pausedCorrections = Object.freeze(goalCorrection ? [] : paused.map((row) => row.id));
+    const pending = goalCorrection ? [...queued, ...paused] : queued.filter((row) => !row.correction);
     await recoverGoals();
     if (stopping) return { claimed: 0, outcomes: [] };
     const slots = Math.max(0, concurrency - inFlight.size);
@@ -158,7 +197,7 @@ function createSubmissionWorker({
     let claimed = 0;
     const executions = batch.map((row) => {
       const execution = superviseSubmissionOnce({
-        store, submissionId: row.id, workerId,
+        store, submissionId: row.id, workerId, resumePaused: goalCorrection,
         verifyApproval: ports.verifyApproval,
         prepareRun: ports.prepareRun,
         dispatchRun: args => withWorkerLifetime(() => ports.dispatchRun(args)),
@@ -259,7 +298,7 @@ function createSubmissionWorker({
       await Promise.allSettled([...inFlight]);
     },
     diagnostics() {
-      return Object.freeze({ workerId, stopping, inFlightCount: inFlight.size,
+      return Object.freeze({ workerId, stopping, inFlightCount: inFlight.size, pausedCorrections,
         health: consecutiveUnhealthyPolls > 0 ? "DEGRADED" : lastSuccessfulPollAt ? "HEALTHY" : "UNKNOWN",
         consecutivePollErrors, consecutiveUnhealthyPolls, operationalErrors,
         lastCompletedPollAt, lastSuccessfulPollAt, lastPollError, lastOperationalError });

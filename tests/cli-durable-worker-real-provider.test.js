@@ -36,6 +36,7 @@ const path = require("node:path");
 const { execFileSync, spawnSync, spawn } = require("node:child_process");
 const test = require("node:test");
 const { MaestroApplication } = require("../runtime/application/maestro-application");
+const { certificationVerdict } = require("./fixtures/certification-verdict");
 const { createBridge } = require("../runtime/bridge/bridge");
 
 const repoRoot = path.resolve(__dirname, "..");
@@ -300,6 +301,15 @@ test("real provider certification matrix (opt-in)", {
     }
 
     if (scenarios.includes("cancel")) {
+      await scenario("cancel-queued", providerId, async (sub, record) => {
+        const { root, app, submit } = await fixture(sub);
+        const admitted = await submit(plan(`queued-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
+        await app.store.requestRunSubmissionCancellation(admitted.submissionId);
+        await runWorkerOnce(root);
+        record.submissionStatus = (await app.store.getRunSubmission(admitted.submissionId)).status;
+        assert.equal(record.submissionStatus, "CANCELLED");
+        assert.equal((await app.store.listExecutions({})).length, 0, "a cancelled submission was dispatched");
+      });
       await scenario("cancel-active", providerId, async (sub, record) => {
         const { root, app, submit } = await fixture(sub);
         const admitted = await submit(plan(`cancel-${providerId}`, [{ id: "slow", providerId, objective: SLOW }]));
@@ -447,7 +457,7 @@ test("real provider certification matrix (opt-in)", {
     }
   }
 
-  const failed = cases.filter((item) => item.status !== "PASS");
+  const verdict = certificationVerdict({ cases, requested, available });
   const evidence = {
     schemaVersion: 2,
     issue: 48,
@@ -463,12 +473,14 @@ test("real provider certification matrix (opt-in)", {
     scenarios,
     cases,
     missingProviders: requested.filter((id) => !available.includes(id)),
-    verdict: cases.length === 0 ? "NOT_EXECUTED"
-      : failed.length === 0 && available.length === requested.length ? "PASS" : "PARTIAL"
+    verdict
   };
   const evidencePath = process.env.MAESTRO_REAL_PROVIDER_EVIDENCE ||
     path.join(os.tmpdir(), `maestro-real-provider-evidence-${Date.now()}.json`);
   fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2) + "\n", "utf8");
   console.log(`real-provider evidence: ${evidencePath}`);
-  assert.ok(cases.length > 0, "no real provider executed; certification did not happen");
+  console.log(`real-provider verdict: ${verdict}`);
+  assert.ok(cases.length > 0, "no scenario ran");
+  // Focused runs are useful while debugging; they only certify when they were asked to certify.
+  if (scenarios.includes("write")) assert.notEqual(verdict, "NOT_EXECUTED", "no real provider completed a run; certification did not happen");
 });

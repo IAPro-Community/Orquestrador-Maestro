@@ -5,6 +5,7 @@ import Head from '@docusaurus/Head';
 import data from '@site/src/generated/site-data.json';
 import RouterSimulator from '@site/src/components/RouterSimulator';
 import SkillSearchShowcase from '@site/src/components/SkillSearchShowcase';
+import SessionPreview from '@site/src/components/SessionPreview';
 
 const flow = [
   ['01','Observe','Pedido, regras e estado atual entram primeiro.'],
@@ -20,6 +21,7 @@ const tools = ['Codex','Claude Code','OpenCode','Cursor','Gemini CLI','Grok CLI'
 const faq = [
   ['O Maestro é outro modelo de IA?','Não. Ele organiza regras, contexto, skills, execução, verificação e handoff entre ferramentas de IA existentes.'],
   ['As skills são cadastradas no site?','Não. O catálogo é reconstruído dos manifests, aliases, chains e documentação versionados no repositório.'],
+  ['A IA altera meus arquivos sem eu ver?','No maestro-cli, não: ela edita uma cópia e você decide se aplica o diff. Ao usar sua ferramenta diretamente, valem as permissões dela.'],
   ['O simulador executa tarefas reais?','Não. No navegador ele demonstra a decisão pública do roteador. Execução, providers e workspace continuam no runtime local.'],
   ['Existe uma promessa fixa de economia de tokens?','Não. Claims só podem ser publicados quando passam pelo evidence gate documentado pelo projeto.']
 ];
@@ -53,6 +55,7 @@ export default function Home(){
         <div className="v2-grid" aria-hidden="true"/>
         <div className="shell v2-hero-layout">
           <div className="v2-hero-copy">
+            <Link className="release-announce" to="/novidades"><b>Em teste: Maestro 1.5.0</b> A IA trabalha, você decide</Link>
             <div className="v2-kicker"><span></span> ORQUESTRAÇÃO LOCAL-FIRST PARA AGENTES DE IA</div>
             <h1><span>Menos contexto.</span><strong>Mais controle.</strong></h1>
             <p>Você continua escolhendo a IA. O Maestro organiza o processo: entende a intenção, encontra a skill certa, limita o contexto e exige evidência antes de considerar o trabalho concluído.</p>
@@ -104,6 +107,21 @@ export default function Home(){
             <span>COM MAESTRO</span>
             <p>Regras, estado, skill, verificação e handoff fazem parte do mesmo contrato operacional.</p>
           </div>
+        </div>
+      </section>
+
+      <section className="release-home">
+        <div className="shell release-home-grid">
+          <div>
+            <div className="v2-section-index">EM TESTE NA 1.5.0</div>
+            <h2>Seu projeto só muda quando você aprova.</h2>
+            <p>Com o <code>maestro-cli</code>, a IA edita uma cópia, o Maestro roda os testes e mostra o diff. Um modelo forte planeja, um mais leve edita e você escolhe se aplica. Versão de teste, validada no Linux.</p>
+            <div className="v2-actions">
+              <Link className="v2-button v2-button-primary" to="/novidades">Ver o que mudou</Link>
+              <Link className="v2-button v2-button-quiet" to="/docs/maestro-cli/">Abrir o guia</Link>
+            </div>
+          </div>
+          <SessionPreview/>
         </div>
       </section>
 
@@ -178,8 +196,8 @@ export default function Home(){
           </div>
           <div className="v2-evidence-numbers">
             <div><b>{data.benchmark.scenarioCount}</b><span>cenários versionados</span></div>
-            <div><b>3</b><span>condições documentadas</span></div>
-            <div><b>≥5</b><span>runs para claims de significância</span></div>
+            <div><b>4</b><span>condições documentadas</span></div>
+            <div><b>≥20</b><span>pares medidos para claims públicos</span></div>
           </div>
         </div>
       </section>

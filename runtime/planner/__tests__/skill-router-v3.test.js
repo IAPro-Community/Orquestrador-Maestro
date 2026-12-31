@@ -193,3 +193,48 @@ test("negative routing does not reject positive intent from incidental token ove
     false
   );
 });
+
+test("routingSignalSummary tolerates non-string capability and context arrays", () => {
+  const summary = routingSignalSummary(
+    { id: "skill-x", contract: { capabilities: ["testing", 42, null], context: { required: ["repo", 7] } } },
+    { stackCapabilities: "testing", scopeCapabilities: [null, "testing"], memorySkillHints: [1, "skill-x"], availableContext: ["repo", false] }
+  );
+  assert.equal(summary.memoryHint, true);
+  assert.deepEqual(summary.missingContext, []);
+  assert.equal(summary.bonus > 0, true);
+});
+
+test("SkillRouterV3 falls back safely when router JSON is corrupt or oversized", (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-router-corrupt-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "SKILL_ALIASES.json"), "{not json");
+  fs.writeFileSync(path.join(root, "SKILLS_ROUTER.json"), "x".repeat(3 * 1024 * 1024));
+  const router = new SkillRouterV3({
+    maestroRoot: root,
+    userHome: root,
+    registry: { list: () => [] }
+  });
+  assert.deepEqual(router.aliases, {});
+  assert.deepEqual(router.routerDocument.skills, {});
+  const result = router.resolve("teste simples");
+  assert.equal(result.primarySkill, null);
+});
+
+test("IntentRouter ignores malformed config shapes and non-string routing entries", (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { IntentRouter } = require("../intent-router");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-intent-malformed-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "SKILL_ALIASES.json"), JSON.stringify({ aliases: { type: ["not-a-skill"], ok: "skill-a" } }));
+  fs.writeFileSync(path.join(root, "SKILLS_ROUTER.json"), JSON.stringify({ skills: { "skill-a": { triggers: [42, "feature-x"] } }, capabilityRoutes: { cap: { triggers: [null, 5], skills: [7, "skill-a"] } } }));
+  fs.writeFileSync(path.join(root, "SKILL_CHAINS.json"), JSON.stringify({ chains: { "skill-a": { mayInvoke: "not-array" } } }));
+  const router = new IntentRouter({ maestroRoot: root, userHome: root });
+  const result = router.resolve("feature-x");
+  assert.equal(result.primarySkill.id, "skill-a");
+  assert.deepEqual(result.chainedSkills, []);
+});

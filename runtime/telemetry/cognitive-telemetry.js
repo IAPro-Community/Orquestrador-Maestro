@@ -40,7 +40,7 @@ function spanId() {
 
 function normalizeUsage(usage) {
   if (!usage || typeof usage !== "object") {
-    return { tokenInput: null, tokenOutput: null, cachedInputTokens: null, cachedOutputTokens: null, reasoningTokens: null, modelCalls: 0, toolCalls: null, tokenSource: "unavailable", usageScope: "unknown", usageComplete: false, provider: "unknown", model: "unknown", sessionId: null, tool: "unknown" };
+    return { tokenInput: null, tokenOutput: null, cachedInputTokens: null, cachedOutputTokens: null, reasoningTokens: null, modelCalls: 0, toolCalls: null, tokenSource: "unavailable", usageScope: "unknown", usageComplete: false, costUSD: null, costSource: "unavailable", provider: "unknown", model: "unknown", sessionId: null, tool: "unknown" };
   }
   return {
     tokenInput: usage.tokenInput ?? null,
@@ -53,6 +53,9 @@ function normalizeUsage(usage) {
     tokenSource: usage.tokenSource || "unavailable",
     usageScope: usage.usageScope || "unknown",
     usageComplete: usage.usageComplete === true,
+    costUSD: Number.isFinite(usage.costUSD) && usage.costUSD >= 0 ? usage.costUSD : null,
+    costSource: Number.isFinite(usage.costUSD) && usage.costUSD >= 0
+      ? (usage.costSource || "provider-reported") : "unavailable",
     provider: usage.provider || "unknown",
     model: usage.model || "unknown",
     sessionId: usage.sessionId || null,
@@ -145,6 +148,14 @@ function buildCognitiveTelemetry({
   // availability: a review that ran but exposed no token usage still counts 1.
   const reviewCalls = Number.isInteger(reviewCallsOverride) ? reviewCallsOverride
     : review ? (review.modelCalls > 0 ? 1 : 0) : 0;
+  // Provider-reported cost is never inferred from tokens. Include independent
+  // review spend only when that call's own cost is also known.
+  const costUSD = primary.costUSD !== null && (reviewCalls === 0 || review?.costUSD !== null && review?.costUSD !== undefined)
+    ? primary.costUSD + (reviewCalls > 0 ? review.costUSD : 0)
+    : null;
+  const costSource = costUSD === null ? "unavailable"
+    : primary.costSource === "provider-reported" && (reviewCalls === 0 || review?.costSource === "provider-reported")
+      ? "provider-reported" : "unavailable";
   const primaryUsageComplete = primary.usageComplete === true
     && Number.isFinite(primary.tokenInput) && Number.isFinite(primary.tokenOutput);
   const reviewUsageComplete = reviewCalls === 0
@@ -180,6 +191,8 @@ function buildCognitiveTelemetry({
     tokenSource,
     usageScope,
     usageComplete,
+    costUSD,
+    costSource,
     modelCalls,
     primaryCalls,
     reviewCalls,

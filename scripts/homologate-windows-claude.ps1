@@ -1,6 +1,11 @@
 <#
+STATUS: prepared script — EXECUÇÃO PENDENTE EM HOST ALVO (Windows). Static
+validation only for now (PowerShell parser). No Windows homologation
+evidence exists yet, so no capability claim may be derived from this file.
+
 .SYNOPSIS
 Homologation for issue #44 on Windows with Claude Code.
+
 
 .DESCRIPTION
 Runs the acceptance items against a throwaway home so the real user profile is
@@ -272,9 +277,15 @@ try { $branch = (git -C $RootDir branch --show-current 2>$null | Select-Object -
 $packageVersion = "unknown"
 try { $packageVersion = (Get-Content -LiteralPath (Join-Path $RootDir "package.json") -Raw | ConvertFrom-Json).version } catch { }
 
+# What this run proves. Only a real Claude Code on Windows counts as the target.
+$executionStatus = if (-not $isWindowsHost) { "executado fora do host alvo (Windows)" }
+  elseif (-not $claudeEvidence -or $claudeEvidence -match "^(stub|unavailable)") { "executado no host alvo, sem Claude Code real" }
+  else { "executado no host alvo com Claude Code" }
+
 $evidence = [ordered]@{
   schemaVersion = 1
   issue = 44
+  executionStatus = $executionStatus
   generatedAt = (Get-Date).ToUniversalTime().ToString("o")
   repository = [ordered]@{ sha = $sha; branch = $branch; packageVersion = $packageVersion }
   environment = [ordered]@{

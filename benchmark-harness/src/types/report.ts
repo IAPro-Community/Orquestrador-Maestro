@@ -81,6 +81,8 @@ export interface PairedComparison {
   maestro: RunSummary;
   /** Maestro-focus (focused treatment) run summary. */
   maestroFocus?: RunSummary;
+  /** Maestro-adaptive (policy-bound multi-agent treatment) run summary. */
+  maestroAdaptive?: RunSummary;
   /** Computed delta between the two runs. */
   delta?: PairDelta;
 }
@@ -145,29 +147,34 @@ export interface ReportScenario {
 export interface BenchmarkSummary {
   /** Total number of individual runs. */
   totalRuns: number;
-  /** Number of vanilla (baseline) runs. */
+  /** Number of vanilla (A) runs. */
   vanillaRuns: number;
-  /** Number of maestro (treatment) runs. */
+  /** Number of maestro (B) runs. */
   maestroRuns: number;
-  /** Number of Maestro focus runs. */
+  /** Number of Maestro focus (C) runs. */
   maestroFocusRuns?: number;
+  /** Number of Maestro adaptive (D) runs. */
+  maestroAdaptiveRuns?: number;
   /** Acceptance rates by condition. */
   acceptanceRates: {
     vanilla?: number;
     maestro?: number;
     maestroFocus?: number;
+    maestroAdaptive?: number;
   };
   /** Token distribution for accepted runs, by condition. */
   tokensPerAcceptedRun?: {
     vanilla?: Distribution;
     maestro?: Distribution;
     maestroFocus?: Distribution;
+    maestroAdaptive?: Distribution;
   };
   /** Cumulative tokens to first success, by condition. */
   cumulativeTokensToFirstSuccess?: {
     vanilla?: Distribution;
     maestro?: Distribution;
     maestroFocus?: Distribution;
+    maestroAdaptive?: Distribution;
   };
   /** Deterministic actionability metrics grouped by condition. */
   actionability?: Partial<Record<Condition, ActionabilitySummary>>;
@@ -189,6 +196,8 @@ export interface BenchmarkReport {
   scenarios: ReportScenario[];
   /** Flattened list of all paired comparisons. */
   pairs: PairedComparison[];
+  /** Runs outside every vanilla/maestro pair, e.g. from `adaptive-pair` or `--arms A,D`. */
+  unpairedRuns?: Array<RunSummary & { scenarioId: string; condition: string }>;
   /** Aggregate summary statistics. */
   summary: BenchmarkSummary;
   /** Statistical claims derived from the data. */

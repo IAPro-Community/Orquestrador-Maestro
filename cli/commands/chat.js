@@ -10,7 +10,7 @@ const { lockProject, lockFile } = require("../../runtime/interaction/result-life
 const { inspectProject, describeProject } = require("../../runtime/interaction/project-brief");
 const { locate, openCopy, createCopy, inspectCopy, applyCopy, discardCopy, fault } = require("../../runtime/interaction/chat-workspace");
 const { listHosts, launchSpec, checkIsolation, sandbox, verifyCopy } = require("../../runtime/interaction/chat-host");
-const { findLogin, collectLogin } = require("../../runtime/interaction/chat-login");
+const { findLogin, collectLogin, dropLogin } = require("../../runtime/interaction/chat-login");
 const { undoLastApply, lastApplied } = require("../../runtime/interaction/apply-result");
 
 const usage = `maestro-cli chat [codex|claude|opencode] [opções]   Piloto para Linux
@@ -69,6 +69,20 @@ async function selectClient(options) {
   return await ask("Abrir o cliente na cópia? [s/N]") === "s" ? { spec, client, account } : null;
 }
 
+// Brings renewed tokens back. Without proof that they belong to the same account, only the user can tell.
+async function returnLogin(loc) {
+  const result = collectLogin(loc);
+  if (result === "refused") show("O login mudou dentro do chat e não foi copiado. Seu login anterior foi mantido; se ele falhar, entre de novo no cliente.");
+  if (result !== "unproven") return;
+  show("O login foi renovado dentro do chat, mas o cliente não informa de qual conta ele é.");
+  if (await ask("Se você não trocou de conta no chat, digite guardar. Enter mantém o login anterior.") === "guardar") {
+    show(collectLogin(loc, { accept: true }) === "saved" ? "Login renovado guardado." : "O login não pôde ser guardado. Se ele falhar, entre de novo no cliente.");
+  } else {
+    dropLogin(loc);
+    show("Login anterior mantido. Se ele falhar, entre de novo no cliente.");
+  }
+}
+
 async function review(loc, record) {
   let proposal;
   try { proposal = inspectCopy(loc, record); }
@@ -87,7 +101,7 @@ async function review(loc, record) {
     "descartar para excluir a cópia ou Enter para decidir depois.");
   if (action === "descartar") { discardCopy(loc, record); show("Cópia descartada."); return 0; }
   if (proposal?.files.length && action === (record.checks.length ? "verificar" : "revisar")) {
-    const result = verifyCopy(loc, record);
+    const result = verifyCopy(loc, record, proposal.files);
     if (!result.ok) {
       show("Falha em " + result.command + ". Aplicação bloqueada.\n" + result.diagnostic);
       return 1;
@@ -96,8 +110,11 @@ async function review(loc, record) {
     show(result.verified ? "Verificações da cópia passaram." : "Resultado sem verificação automática.");
     if (await ask("Digite aplicar para alterar o projeto ou Enter para conservar a cópia.") === "aplicar") {
       const release = lockProject(loc.project);
-      try { applyCopy(loc, record, proposal); } finally { release(); }
-      show("Alteração aplicada ao projeto sem commit. Use chat --undo na mesma conversa para desfazer.");
+      let applied;
+      try { applied = applyCopy(loc, record, proposal); } finally { release(); }
+      show(applied.undoAvailable
+        ? "Alteração aplicada ao projeto sem commit. Use chat --undo na mesma conversa para desfazer."
+        : "Alteração aplicada ao projeto sem commit. Reversão automática indisponível; inspecione os arquivos manualmente.");
       discardCopy(loc, record);
       return 0;
     }
@@ -127,8 +144,9 @@ async function handleChatCommand(args) {
     if (opt.undo) {
       const release = lockProject(loc.project);
       try {
-        show("Desfazer alterações em " + lastApplied(loc.project, loc.key).join(", "));
-        if (await ask("Digite desfazer para confirmar.") === "desfazer") { undoLastApply(loc.project, loc.key); show("Alteração desfeita."); }
+        const last = lastApplied(loc.project, loc.key);
+        show("Desfazer alterações em " + last.files.join(", "));
+        if (await ask("Digite desfazer para confirmar.") === "desfazer") { undoLastApply(loc.project, loc.key, last.id); show("Alteração desfeita."); }
       } finally { release(); }
       return 0;
     }
@@ -136,7 +154,7 @@ async function handleChatCommand(args) {
     unlock = lockFile(loc.dir + ".lock");
     const prior = openCopy(loc);
     if ((opt.review || opt.resume) && !prior) throw fault("CHAT_MISSING", "Não há cópia pendente nesta conversa.");
-    if (prior) collectLogin(loc); // left by a chat that was killed
+    if (prior) await returnLogin(loc); // left by a chat that was killed
     if (opt.review) return await review(loc, prior);
     if (prior && !opt.resume) throw fault("CHAT_PENDING", "Esta conversa tem uma cópia pendente. Use chat --resume ou chat --review.");
     show(describeProject(project));
@@ -157,9 +175,7 @@ async function handleChatCommand(args) {
     }
     let exit;
     try { exit = sandbox(loc, spec, { login }); }
-    finally {
-      if (collectLogin(loc) === "refused") show("O login mudou dentro do chat e não foi copiado. Seu login anterior foi mantido; se ele falhar, entre de novo no cliente.");
-    }
+    finally { await returnLogin(loc); }
     if (!exit.ok) throw fault("CHAT_INTERRUPTED", "O cliente foi interrompido. A cópia foi mantida para chat --review ou chat --resume.");
     return await review(loc, record);
   } catch (error) {

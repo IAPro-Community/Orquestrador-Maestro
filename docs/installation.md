@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A V1 estável é a versão 1.3.1 no canal npm `latest`, na release `v1.3.1`. A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. O canal `next` continua em `1.2.0`, e as versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
+A versão estável é a 1.3.1, no canal npm `latest`. A 1.5.0-rc.0 é uma versão de teste, no canal `next`. Veja [o que muda e como experimentar](releases/v1.5.0.md). A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. As versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 
@@ -78,10 +78,12 @@ Depois dessa migração, atualizações estáveis podem usar apenas `orquestrado
 Pelo clone, com o diretório de trabalho limpo:
 
 ```bash
-git fetch origin
-git switch v1
-git pull --ff-only origin v1
+git fetch origin --tags
+git switch main
+git pull --ff-only origin main
 ```
+
+`main` é a linha de desenvolvimento e pode estar à frente da versão publicada. Para reproduzir uma versão estável, use a tag dela, por exemplo `git switch --detach v1.3.1`. A branch `v1` está congelada e não recebe correções.
 
 No Linux/macOS, reaplique e verifique:
 
@@ -183,7 +185,9 @@ Linux/macOS: $HOME/.orquestrador-public-backups/YYYYMMDD-HHMMSS-PID
 
 Depois aplica a instalação como merge incremental: arquivos e skills desconhecidos (do usuário) são sempre preservados; somente arquivos antes gerenciados e ausentes no novo snapshot são removidos (tombstones via `MANAGED_FILES.json`). Para voltar atrás: `orquestrador-maestro rollback --list` e `orquestrador-maestro rollback [--to STAMP]`.
 
-Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. Backups antigos com a mensagem “skill duplicada no relatório” continuam incompatíveis. Preserve o backup original e use outro ponto de restauração válido, se disponível.
+Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. A partir da 1.5.0, o rollback também aceita relatórios antigos que repetem a mesma skill, desde que a repetição seja `unchanged`, do mesmo programa e com os mesmos hashes. Se as entradas repetidas divergirem, a mensagem “skill duplicada no relatório” continua e o rollback é recusado. Nesse caso, preserve o backup original e use outro ponto de restauração válido, se disponível.
+
+`uninstall` só remove uma skill instalada pelo Maestro que continua igual à instalada. Skills editadas, personalizadas ou de outra origem ficam no lugar e são listadas; `uninstall --dry-run` mostra essa lista antes. O `AGENTS.md` do diretório do usuário só é removido se continuar igual ao instalado. Um `rollback` para o backup criado pelo `uninstall` devolve as skills removidas.
 
 A integração opt-in de harnesses mantém backups separados em `~/.maestro-harness-backups`, fora da árvore pública acima, porque o conteúdo anterior das configurações do host pode conter credenciais. O rollback desses arquivos usa `orquestrador-maestro harness rollback <claude|gemini|opencode>`.
 

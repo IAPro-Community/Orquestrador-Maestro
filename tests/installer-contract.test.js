@@ -14,8 +14,11 @@ test("installer contract stays aligned with the published package", () => {
   const packageVersion = packageJson.version;
 
   assert.match(packageVersion, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u);
-  assert.match(powershellBootstrap, new RegExp(`\\$packageVersion = "${packageVersion.replaceAll(".", "\\.")}"`));
-  assert.match(shellBootstrap, new RegExp(`PACKAGE_VERSION="${packageVersion.replaceAll(".", "\\.")}"`));
+  // The one-line installer is read from main: during a release candidate it keeps installing a stable version.
+  const installed = [/\$packageVersion = "([^"]+)"/.exec(powershellBootstrap)[1], /PACKAGE_VERSION="([^"]+)"/.exec(shellBootstrap)[1]];
+  assert.equal(installed[0], installed[1]);
+  if (packageVersion.includes("-")) assert.match(installed[0], /^\d+\.\d+\.\d+$/u);
+  else assert.equal(installed[0], packageVersion);
 });
 
 test("source installer excludes local runtime state", () => {

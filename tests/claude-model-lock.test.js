@@ -92,6 +92,26 @@ test("Claude requires the identity at initialization, every real assistant and f
   ]) assert.equal(lock(id, events).code, "MODEL_LOCK_UNVERIFIED");
 });
 
+test("Claude model lock requires a session identity anchor", () => {
+  const id = "claude-haiku-5-5";
+  const verdict = lock(id, [
+    { type: "system", subtype: "init", model: id },
+    { type: "assistant", message: { model: id, role: "assistant", content: [] } },
+    { type: "result", subtype: "success", is_error: false, modelUsage: { [id]: {} } }
+  ]);
+  assert.equal(verdict.verified, false);
+  assert.equal(verdict.code, "MODEL_LOCK_UNVERIFIED");
+});
+
+test("adapters without resume fail closed on session resume requests", async () => {
+  const { CodexAdapter } = require("../runtime/providers/codex-adapter");
+  const { AgyAdapter } = require("../runtime/providers/agy-adapter");
+  for (const candidate of [adapter, new CodexAdapter(), new AgyAdapter()]) {
+    await assert.rejects(candidate.execute({ prompt: "x", sessionId: "s1", workspacePath: process.cwd() }), { code: "SESSION_RESUME_UNSUPPORTED" });
+    await assert.rejects(candidate.execute({ prompt: "x", continue: true, workspacePath: process.cwd() }), { code: "SESSION_RESUME_UNSUPPORTED" });
+  }
+});
+
 test("a long session keeps its whole event stream; other runs keep the smaller limit and token deltas", async t => {
   const { startProcess } = require("../runtime/providers/process-execution");
   const code = "process.stdout.write('first\\n' + 'x'.repeat(2 * 1024 * 1024) + '\\nlast')";

@@ -1,6 +1,10 @@
 // OMP extension: Maestro as the orchestration authority, OMP as the host UI.
-// No OMP inference, no agent tool override, no second scheduler. Text typed in the composer is a request to Maestro
-// (unless the user chose plain OMP), so nobody has to learn a command or reaches the unconfigured host model.
+// No OMP inference, no second scheduler. While Maestro is active in this conversation, a tool_call hook
+// applies deterministic extension-level policy (deny-listed shell commands, file writes outside the
+// workspace) and appends bounded audit evidence. Plain OMP/native mode keeps OMP's own tools untouched.
+// This is not host-level Governed or Goal integration; the host still owns the loop, tools and session.
+// Text typed in the composer is a request to Maestro (unless the user chose plain OMP), so nobody has to
+// learn a command or reaches the unconfigured host model.
 import { randomUUID } from "node:crypto";
 import settingsStore from "../../../runtime/interaction/orchestration-settings.js";
 import { preferences } from "../../orchestration-menu.mjs";
@@ -9,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { ask, clean } from "./screen.mjs";
 import { FIX_LIMITS, runRequest } from "./run-view.mjs";
 import { openMenu, pickAccount, pickOrchestration, configureOrchestration } from "./menu.mjs";
+import guard from "../../../runtime/governance/tool-call-guard.js";
+import ledger from "../../../runtime/governance/audit-ledger.js";
 
 const worker = fileURLToPath(new URL("./worker.cjs", import.meta.url));
 const catalogScript = fileURLToPath(new URL("./catalog.cjs", import.meta.url));
@@ -76,6 +82,23 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
       pi.on(event, () => busy ? { cancel: true } : undefined);
     }
 
+    // Extension-level policy only while Maestro is active (plain native OMP and unloaded state fail open).
+    // Audit failures never break the host hook; blocked calls still return the policy reason.
+    pi.on("tool_call", (event, ctx) => {
+      if (!guard.isMaestroActive(cached)) return undefined;
+      const workspacePath = ctx && typeof ctx.cwd === "string" ? ctx.cwd : "";
+      let decision;
+      try {
+        decision = guard.evaluateToolCall({ toolName: event?.toolName, input: event?.input, workspacePath, active: true });
+      } catch {
+        return undefined;
+      }
+      if (workspacePath) {
+        try { ledger.appendAuditEntry(workspacePath, decision); } catch { /* never break the host hook */ }
+      }
+      return decision.allow ? undefined : { block: true, reason: decision.reason || "Política do Maestro: chamada de ferramenta bloqueada." };
+    });
+
     // Only the newest answer counts: a slow background refresh must not undo a choice made after it started.
     const state = async (ctx) => {
       const key = enter(ctx);
@@ -96,6 +119,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
         ? "Maestro · Orquestrar · " + (settings.planner?.model || preferences[settings.preference]) + " → " +
           (settings.executor?.model || "econômico") + (settings.reviewer ? " · revisão " + settings.reviewer.model : "") + " · /orquestrar"
         : cached.active.mode === "native" ? "OMP puro · /maestro volta ao Maestro"
+          : cached.profileError ? "Maestro · perfil indisponível"
           : "Maestro · " + (cached.active.mode === "plan" ? "só planejar · " : "") + roles();
       ctx.ui?.setStatus?.("maestro", status + (cached.pending ? cached.pending.invalid ? " · registro pendente inválido" : " · resultado pendente" : "") + " · /maestro abre o menu");
     };
@@ -106,6 +130,7 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           const s = await state(ctx);
           if (activeKey !== s.key) return;
           if (s.settingsError) ctx.ui?.notify?.(s.settingsError, "warning");
+          else if (s.profileError && !s.settings && s.active.mode !== "native") ctx.ui?.notify?.(clean(s.profileError), "warning");
           else if (s.firstRun?.reason) ctx.ui?.notify?.("Maestro: " + clean(s.firstRun.reason), "warning");
           else if (s.settings || s.active.mode !== "native") ctx.ui?.notify?.(s.pending?.invalid ? "O registro de um resultado pendente não é mais válido. Abra /maestro para retirá-lo." : s.pending ? "Há um resultado esperando sua decisão: escreva um ajuste ou abra /maestro." : "Maestro pronto. Escreva o que você quer e tecle Enter.", "info");
         } catch (e) { ctx.ui?.notify?.(clean(e.message), "warning"); }
@@ -140,6 +165,10 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
         return ctx.ui.notify(cached.settingsError, "warning");
       }
       const orchestrating = Boolean(cached.settings);
+      if (cached.profileError && !orchestrating && !start.review) {
+        if (start.task) ctx.ui.setEditorText?.(start.task);
+        return ctx.ui.notify(clean(cached.profileError), "warning");
+      }
       const fixing = !orchestrating && start.mode === "goal"; // "Tentar corrigir": its limits are on the button the user just chose
       if (orchestrating) start = { ...start, mode: "orchestrate", conversationKey: cached.key };
       if (orchestrating && !start.review) {
@@ -157,7 +186,10 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
           authorized = key;
         }
       }
-      const request = { ...start, ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}), settings: cached.settings };
+      // The worker runs exactly what the screen shows, even if another window changes the active profile meanwhile.
+      const shown = !orchestrating && cached.current ? { profile: cached.current, accounts: cached.active.accounts || {} } : null;
+      if (shown && !start.mode) start = { ...start, mode: cached.active.mode };
+      const request = { ...start, ...(shown ? { shown } : {}), ...(fixing ? { autoContinue: true, limits: FIX_LIMITS } : {}), settings: cached.settings };
       for (;;) {
         const run = await runRequest({ ctx, pi, launch, control, details, start: { ...request, ...(!orchestrating && Object.keys(accounts).length ? { accounts } : {}) } });
         if (run.needsAccount) {
@@ -184,12 +216,12 @@ export function createExtension(launch = defaultLaunch, catalog = defaultCatalog
     });
     pi.registerCommand("maestro-cancel", { description: "Cancelar a tarefa atual do Maestro (ou tecle Esc)", handler: async () => { control.cancel?.(); } });
     pi.registerCommand("maestro", {
-      description: "Menu do Maestro: modelos, conta, modo, desfazer, detalhes",
+      description: "Menu do Maestro: missão, modelos, conta, modo, desfazer, diagnóstico",
       handler: async (args, ctx) => guarded(ctx, async () => {
         const task = args.trim();
         if (!task) {
           return openMenu({ ctx, catalog, key: keyOf(ctx), state, details, actions: { configure: () => configure(ctx), disable: () => configure(ctx, true), refresh: () => state(ctx), notify: text => ctx.ui.notify(text, "info"),
-            review: () => execute(ctx, { review: true }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
+            review: () => execute(ctx, { review: true }), mission: task => execute(ctx, { task }), setSessionAccount: ref => { accounts = { ...accounts, [ref.split(":")[0]]: ref }; } } });
         }
         if (task.length > 4000) { ctx.ui.setEditorText?.(task); return ctx.ui.notify("O pedido passou de 4000 caracteres; divida em partes.", "warning"); }
         await execute(ctx, { task });

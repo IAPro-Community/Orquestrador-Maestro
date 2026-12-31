@@ -417,4 +417,32 @@ test("a per-iteration cost can never exceed the recorded cumulative total", () =
   assert.equal(validateGoalLoopDecision({
     ...record, usage: { ...record.usage, iterationCostUSD: 0.5 }
   }).usage.iterationCostUSD, 0.5);
+  const corrective = { ...record, decision: "CORRECTIVE_REVIEW",
+    usage: { ...record.usage, iterationCostUSD: 0.5 },
+    failedTaskIds: ["task-failed"], affectedTaskIds: ["task-failed"], preservedTaskIds: [] };
+  assert.deepEqual([...validateGoalLoopDecision(corrective).affectedTaskIds], ["task-failed"]);
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: [] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, preservedTaskIds: ["task-failed"] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: ["task-failed", "task-failed"] }), { code: "RUN_STORE_CORRUPTED" });
+  assert.throws(() => validateGoalLoopDecision({ ...corrective, affectedTaskIds: ["task-failed", ...Array.from({ length: 32 }, (_, i) => `task-${i}`)] }), { code: "RUN_STORE_CORRUPTED" });
+});
+
+
+test("cumulative Goal cost keeps mixed provenance and preserves prior basis on no-op corrections", async () => {
+  const { collectSubmissionCost } = require("../goal-loop-driver");
+  const store = {
+    async listExecutions({ runId }) {
+      if (runId === "run-new") return [{ metadata: { usage: { costUSD: 1, costSource: "provider-reported" } } }];
+      return [];
+    }
+  };
+  const submission = { taskRuns: { task: "run-new" } };
+  const history = [{ iteration: 1, usage: { totalCostUSD: 2, costBasis: "pricing-table" } }];
+  const mixed = await collectSubmissionCost({ store, submission, history });
+  assert.equal(mixed.totalCostUSD, 3);
+  assert.equal(mixed.basis, "mixed");
+
+  const noInvocations = await collectSubmissionCost({ store, submission: { taskRuns: {} }, history });
+  assert.equal(noInvocations.totalCostUSD, 2);
+  assert.equal(noInvocations.basis, "pricing-table");
 });

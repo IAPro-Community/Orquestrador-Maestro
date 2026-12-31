@@ -59,6 +59,13 @@ function formatPair(pair: PairedComparison): string {
     `| Duration (ms) | ${fmt(pair.vanilla.durationMs, 0)} | ${fmt(pair.maestro.durationMs, 0)} | ${fmt(pair.delta?.durationAbsolute, 0)} |`,
   ];
 
+  if (pair.maestroFocus) {
+    lines.push('', `**Arm C (maestro-focus):** accepted=${pair.maestroFocus.accepted ? 'Yes' : 'No'}, tokens=${fmt(pair.maestroFocus.tokens)}, duration=${fmt(pair.maestroFocus.durationMs, 0)}ms`);
+  }
+  if (pair.maestroAdaptive) {
+    lines.push('', `**Arm D (maestro-adaptive):** accepted=${pair.maestroAdaptive.accepted ? 'Yes' : 'No'}, tokens=${fmt(pair.maestroAdaptive.tokens)}, duration=${fmt(pair.maestroAdaptive.durationMs, 0)}ms`);
+  }
+
   if (pair.delta?.winner) {
     lines.push('', `**Winner: ${pair.delta.winner}**`);
   }
@@ -126,6 +133,9 @@ export function generateMarkdownReport(report: BenchmarkReport): string {
   if (report.summary.acceptanceRates.maestroFocus !== undefined) {
     sections.push(`- **Maestro Focus:** ${(report.summary.acceptanceRates.maestroFocus * 100).toFixed(1)}%`);
   }
+  if (report.summary.acceptanceRates.maestroAdaptive !== undefined) {
+    sections.push(`- **Maestro Adaptive:** ${(report.summary.acceptanceRates.maestroAdaptive * 100).toFixed(1)}%`);
+  }
   sections.push('');
 
   // Mermaid Charts
@@ -151,6 +161,12 @@ export function generateMarkdownReport(report: BenchmarkReport): string {
   sections.push(`- Total runs: ${report.summary.totalRuns}`);
   sections.push(`  - Vanilla: ${report.summary.vanillaRuns}`);
   sections.push(`  - Maestro: ${report.summary.maestroRuns}`);
+  if (report.summary.maestroFocusRuns !== undefined) {
+    sections.push(`  - Maestro Focus: ${report.summary.maestroFocusRuns}`);
+  }
+  if (report.summary.maestroAdaptiveRuns !== undefined) {
+    sections.push(`  - Maestro Adaptive (D): ${report.summary.maestroAdaptiveRuns}`);
+  }
   sections.push('');
 
   // Token Metrics
@@ -167,6 +183,16 @@ export function generateMarkdownReport(report: BenchmarkReport): string {
     if (report.summary.tokensPerAcceptedRun.maestro) {
       sections.push(
         formatDistribution(report.summary.tokensPerAcceptedRun.maestro, 'Maestro'),
+      );
+    }
+    if (report.summary.tokensPerAcceptedRun.maestroFocus) {
+      sections.push(
+        formatDistribution(report.summary.tokensPerAcceptedRun.maestroFocus, 'Maestro Focus'),
+      );
+    }
+    if (report.summary.tokensPerAcceptedRun.maestroAdaptive) {
+      sections.push(
+        formatDistribution(report.summary.tokensPerAcceptedRun.maestroAdaptive, 'Maestro Adaptive'),
       );
     }
     sections.push('');
@@ -188,6 +214,22 @@ export function generateMarkdownReport(report: BenchmarkReport): string {
         formatDistribution(
           report.summary.cumulativeTokensToFirstSuccess.maestro,
           'Maestro',
+        ),
+      );
+    }
+    if (report.summary.cumulativeTokensToFirstSuccess.maestroFocus) {
+      sections.push(
+        formatDistribution(
+          report.summary.cumulativeTokensToFirstSuccess.maestroFocus,
+          'Maestro Focus',
+        ),
+      );
+    }
+    if (report.summary.cumulativeTokensToFirstSuccess.maestroAdaptive) {
+      sections.push(
+        formatDistribution(
+          report.summary.cumulativeTokensToFirstSuccess.maestroAdaptive,
+          'Maestro Adaptive',
         ),
       );
     }
