@@ -7,16 +7,19 @@
 // the same patterns so enforcement works from any installed root.
 // Parity is checked by tests/policy-enforcer.test.js.
 
+// Git by name or path, followed by any global options ("git -C dir push", "/usr/bin/git push", "git.exe push").
+const GIT_START = String.raw`(^|[\s;&|/\\])git(?:\.exe)?(?:\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s"']\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\s)\S+))*\s+`;
+
 const DENY_RULES = Object.freeze([
   Object.freeze({
     id: "deny:git-push",
     description: "Forbid git push from automated verification/execution.",
-    pattern: /(^|[\s;&|])(git\s+push)\b/i
+    pattern: new RegExp(GIT_START + "push\\b", "i")
   }),
   Object.freeze({
     id: "deny:git-commit",
     description: "Forbid git commit from automated verification/execution.",
-    pattern: /(^|[\s;&|])(git\s+commit)\b/i
+    pattern: new RegExp(GIT_START + "commit\\b", "i")
   }),
   Object.freeze({
     id: "deny:yolo-full-auto",
@@ -54,14 +57,25 @@ function isDeniedCommand(command) {
 // Git also accepts shortened long options ("--op") and grouped short ones ("-lO<program>").
 const RUNS_PROGRAM = /^(?:-O|--op|--ext|--textc)/;
 const GREP_RUNS_PROGRAM = /^-(?!-).*O/;
+// Global options that take the next argument as their value.
+const GIT_VALUE_OPTION = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source"]);
 const GIT_READ = new Set(["log", "show", "shortlog", "blame", "rev-list", "diff", "grep"]);
+
+// Separate arguments may hold spaces ("-C", "my project"), which the text rules cannot tell apart.
+function deniedGitSubcommand(command, args) {
+  if (!/^git(?:\.exe)?$/i.test(String(command).split(/[\\/]/).pop())) return null;
+  let index = 0;
+  while (index < args.length && args[index].startsWith("-")) index += GIT_VALUE_OPTION.has(args[index]) ? 2 : 1;
+  const rule = DENY_RULES.find((entry) => entry.id === "deny:git-" + String(args[index]).toLowerCase());
+  return rule ? Object.freeze({ denied: true, rule: rule.id, description: rule.description }) : null;
+}
 
 // Same policy for a program started directly with separate arguments. `git log --grep="manual git commit"` only
 // searches for that text; nothing after a read-only subcommand is a command. Options that make Git run another
 // program, or anything before the subcommand, keep the full rule set. Credentials are refused in every case.
 function isDeniedArgv(command, args = []) {
   const text = [command, ...args].join(" ");
-  const denial = isDeniedCommand(text);
+  const denial = isDeniedCommand(text) || deniedGitSubcommand(command, args);
   const read = /^git(?:\.exe)?$/i.test(command) && GIT_READ.has(args[0]) &&
     !args.some((arg) => RUNS_PROGRAM.test(arg) || (args[0] === "grep" && GREP_RUNS_PROGRAM.test(arg)));
   if (!denial || !read) return denial;

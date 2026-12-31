@@ -5,12 +5,12 @@
     {
       "id": "deny:git-push",
       "description": "Forbid git push from automated verification/execution (only a human-led explicit flow may push).",
-      "pattern": "(^|[\\s;&|])(git\\s+push)\\b"
+      "pattern": "(^|[\\s;&|/\\\\])git(?:\\.exe)?(?:\\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"']\\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\\s)\\S+))*\\s+push\\b"
     },
     {
       "id": "deny:git-commit",
       "description": "Forbid git commit from automated verification/execution.",
-      "pattern": "(^|[\\s;&|])(git\\s+commit)\\b"
+      "pattern": "(^|[\\s;&|/\\\\])git(?:\\.exe)?(?:\\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"']\\S*)|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\\s)\\S+))*\\s+commit\\b"
     },
     {
       "id": "deny:yolo-full-auto",

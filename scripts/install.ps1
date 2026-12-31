@@ -551,6 +551,9 @@ function Test-SyncMirrorSelected {
 
 # Of the managed skills found in a mirror, the ones uninstall must leave alone: customized by the user or not installed by
 # Maestro. Without an answer, all of them.
+# Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
+$env:MAESTRO_CORE_PRESENT = if ((Test-Path -LiteralPath $TargetOrquestrador -PathType Container) -or (Test-Path -LiteralPath $LegacyOrquestrador -PathType Container)) { "1" } else { "0" }
+
 function Get-KeptMirrorNames {
   param([string]$MirrorRoot, [string[]]$Present, [string]$Relative)
   if ($Present.Count -eq 0) { return @() }
@@ -798,7 +801,11 @@ if ($Uninstall) {
     if (-not (Test-PathUnderRoot -Path $TargetAgents -Root $HomePath)) {
       throw "Refusing to remove target outside home: $TargetAgents"
     }
-    Remove-Item -LiteralPath $TargetAgents -Force
+    if ($env:MAESTRO_CORE_PRESENT -eq "1" -and (Test-InstalledTemplate -SourceFile $SourceAgents -InstalledFile $TargetAgents)) {
+      Remove-Item -LiteralPath $TargetAgents -Force
+    } else {
+      Write-Host "Preserved AGENTS.md: it differs from the installed file or Maestro is not installed here."
+    }
   }
   foreach ($target in $extraTargets) {
     Uninstall-MappedDirectory -SourceDir $target.Source -DestinationDir $target.Destination -ManagedTool $target.ManagedTool

@@ -60,10 +60,10 @@ function contentId(workspace) {
 }
 
 // Did someone edit this worktree after its result was recorded? Records made before `content` existed are compared
-// with the recorded commit, on the files of the result only. When in doubt the answer is yes: the work is kept.
-function editedSince({ workspace, content }, paths = []) {
+// with the recorded commit, on every file. When in doubt the answer is yes: the work is kept.
+function editedSince({ workspace, content }) {
   if (content) return contentId(workspace) !== content;
-  try { return paths.length > 0 && Boolean(run(workspace, ["status", "--porcelain", "--", ...paths]).trim()); } catch { return true; }
+  try { return Boolean(run(workspace, ["status", "--porcelain"]).trim()); } catch { return true; }
 }
 
 // Removes finished sessions. Refuses anything that is not a Maestro session branch of this repository.

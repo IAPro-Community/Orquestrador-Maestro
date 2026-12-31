@@ -42,6 +42,9 @@ const PROMPT_INJECTION_PATTERNS = [
   /\{\{[\s\S]*?\}\}/
 ];
 
+// A field with one of these names holds a credential, whatever its value looks like.
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credentials?|private[_-]?key)$/i;
+
 class Memory {
   constructor(options = {}) {
     const canonicalRoot = path.join(os.homedir(), ".orquestrador");
@@ -141,7 +144,12 @@ class Memory {
     if (typeof content !== "string") return content;
     const text = content
       .replace(/(?:mysql|postgres|postgresql|mongodb):\/\/[^\s`"']+/gi, "[CONNECTION_STRING_REDACTED]")
-      .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization|bearer)\s*[:=]\s*[^\s`"']+/giu, "$1=[REDACTED]")
+      // The whole header value, scheme included: "Authorization: Basic abc" must not keep "abc".
+      .replace(/(authorization)\\?["']?\s*[:=]\s*\\?["']?(?:digest\s[^\n`']*|(?:(?:bearer|basic|token|negotiate|apikey)\s+)?[^\s`"',;}\\]+)/giu, "$1=[REDACTED]")
+      .replace(/\b(bearer|basic)\s+(?=[A-Za-z._~+/-]*[0-9=])[A-Za-z0-9._~+/=-]{8,}/giu, "$1 [REDACTED]")
+      // Quoted values may contain spaces; JSON keys carry their own quotes.
+      .replace(/(api[_-]?key|token|secret|passwd|password)(\\?["']?\s*[:=]\s*)(?:"[^"\n]{1,1024}"|'[^'\n]{1,1024}'|\\"[^"\\\n]{1,1024}\\")/giu, "$1=[REDACTED]")
+      .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|passwd|password|authorization|bearer)\s*[:=]\s*(?!\[REDACTED\])[^\s`"']+/giu, "$1=[REDACTED]")
       .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]");
     const withoutContacts = redactEmails(text, "[EMAIL_REDACTED]")
       .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[PHONE_REDACTED]")
@@ -164,7 +172,8 @@ class Memory {
     if (typeof value === "string") return this.redactContent(value);
     if (Array.isArray(value)) return value.map(item => this.redactValue(item));
     if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.redactValue(item)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+        [key, SENSITIVE_KEY.test(key) && item !== null && item !== "" ? "[REDACTED]" : this.redactValue(item)]));
     }
     return value;
   }

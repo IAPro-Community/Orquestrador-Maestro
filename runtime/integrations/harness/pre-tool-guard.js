@@ -60,7 +60,8 @@ function projectRootFor(cwd, options) {
   const current = path.resolve(cwd);
   const accept = (root) => contains(root, current) && !contains(root, home);
   const declared = options.projectDir === undefined ? process.env.CLAUDE_PROJECT_DIR : options.projectDir;
-  if (typeof declared === "string" && path.isAbsolute(declared) && accept(path.resolve(declared))) return path.resolve(declared);
+  // A declared project stays the limit even after the session moves to a folder outside it.
+  if (typeof declared === "string" && path.isAbsolute(declared) && !contains(path.resolve(declared), home)) return path.resolve(declared);
   for (let directory = current; ; directory = path.dirname(directory)) {
     if (fs.existsSync(path.join(directory, ".git"))) return accept(directory) ? directory : cwd;
     if (path.dirname(directory) === directory) return cwd;

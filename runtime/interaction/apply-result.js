@@ -1,7 +1,7 @@
 "use strict";
 // Moves a finished session's change from its isolated worktree into the user's checkout, only on request, and can
 // take the last one back. Never commits, never stages, never overwrites an edit the user made meanwhile.
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { sessionFile, stageRecord } = require("./session-files");
@@ -23,7 +23,7 @@ function summarizeChange(workspacePath, { origin } = {}) {
 }
 // Bytes, not text: files that are not UTF-8 must arrive unchanged. Explicit prefixes override diff.noprefix and friends.
 const readPatch = (workspacePath, { origin } = {}) => git(workspacePath, ["diff", "--no-renames", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv",
-  "--src-prefix=a/", "--dst-prefix=b/", ...range(origin)], undefined, "buffer");
+  "-U3", "--src-prefix=a/", "--dst-prefix=b/", ...range(origin)], undefined, "buffer");
 
 // "Is the file exactly what the task started from?" — not "is it committed?": an earlier result that was applied and
 // never committed is part of the starting point, so the next task on the same file still applies.
@@ -41,6 +41,49 @@ function changedSinceStart(workspacePath, projectPath, origin, file) {
   const exists = fs.existsSync(full);
   if (before === null) return exists;
   return !exists || git(projectPath, ["hash-object", "--", file]).trim() !== before;
+}
+
+const readState = file => {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  return stat ? { mode: stat.mode & 0o777, bytes: fs.readFileSync(file) } : null;
+};
+const sameState = (a, b) => a === b || Boolean(a && b && a.mode === b.mode && a.bytes.equals(b.bytes));
+
+// Git deletes and rewrites files one by one: a folder without write permission or a file held open stops it halfway,
+// after `--check` has passed. Every file is put back as it was, or, if that also fails, its original goes to a
+// recovery folder. The project never ends with a silent half-applied change.
+function patchProject(projectPath, files, args, patch, failure) {
+  const root = fs.realpathSync(projectPath);
+  const before = files.map(file => ({ file, full: path.join(root, file), state: readState(path.join(root, file)) }));
+  const created = new Set();
+  for (const { full } of before) {
+    for (let dir = path.dirname(full); dir !== root && !fs.existsSync(dir); dir = path.dirname(dir)) created.add(dir);
+  }
+  try { git(projectPath, ["apply", ...args, "--whitespace=nowarn", "-"], patch); return; } catch { /* restored below */ }
+  const lost = [];
+  for (const entry of before) {
+    const { full, state } = entry;
+    try {
+      if (!sameState(readState(full), state)) {
+        if (!state) fs.rmSync(full, { force: true });
+        else {
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, state.bytes, { mode: state.mode });
+          fs.chmodSync(full, state.mode);
+        }
+      }
+      if (!sameState(readState(full), state)) lost.push(entry);
+    } catch { lost.push(entry); }
+  }
+  for (const dir of [...created].sort((a, b) => b.length - a.length)) { try { fs.rmdirSync(dir); } catch { /* in use or never created */ } }
+  if (!lost.length) throw blocked(failure, "Não foi possível gravar todos os arquivos. O projeto voltou ao estado anterior.");
+  const recovery = path.join(path.dirname(undoFile(projectPath)), "recovery-" + randomUUID());
+  for (const { file, state } of lost) {
+    if (!state) continue;
+    fs.mkdirSync(path.dirname(path.join(recovery, file)), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(recovery, file), state.bytes, { mode: 0o600 });
+  }
+  throw blocked("RESTORE_FAILED", "Parte da alteração ficou no projeto. Os arquivos originais estão em " + recovery + ": " + lost.map(({ file }) => file).join(", "));
 }
 
 const undoFile = projectPath => sessionFile(projectPath, "last-apply.json");
@@ -63,7 +106,7 @@ function applyChange({ workspacePath, projectPath, origin, conversationKey, expe
   try {
     next = stageRecord(record, { conversationKey: conversationKey || "legacy", ref: projectRef(projectPath), appliedAt: new Date().toISOString(), files: files.map(file => file.path), encoding: "base64", patch: patch.toString("base64") });
   } catch { /* only undo becomes unavailable */ }
-  try { git(projectPath, ["apply", "--whitespace=nowarn", "-"], patch); }
+  try { patchProject(projectPath, files.map(file => file.path), [], patch, "APPLY_FAILED"); }
   catch (error) { if (next) fs.rmSync(next, { force: true }); throw error; }
   let undoAvailable = false;
   try {
@@ -120,7 +163,7 @@ function undoLastApply(projectPath, conversationKey, id) {
   const patch = Buffer.from(last.patch, last.encoding === "base64" ? "base64" : "utf8");
   try { git(projectPath, ["apply", "-R", "--check", "--whitespace=nowarn", "-"], patch); }
   catch { throw blocked("UNDO_CONFLICT", "Os arquivos mudaram depois da aplicação."); }
-  git(projectPath, ["apply", "-R", "--whitespace=nowarn", "-"], patch);
+  patchProject(projectPath, last.files, ["-R"], patch, "UNDO_FAILED");
   fs.rmSync(undoFile(projectPath), { force: true });
   return Object.freeze({ files: Object.freeze([...last.files]), conversationKey: last.conversationKey });
 }

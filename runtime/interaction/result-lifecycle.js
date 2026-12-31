@@ -40,7 +40,7 @@ function recordPending(projectPath, { last, pending, state, task, extra, history
 // Returns the worktrees left in place because they were edited after the result was recorded.
 function finish(projectPath, result, history, outcome) {
   const sessions = result.sessions || [];
-  const kept = sessions.filter(session => ownsSession(projectPath, session) && editedSince(session, result.paths));
+  const kept = sessions.filter(session => ownsSession(projectPath, session) && editedSince(session));
   removeSessions(projectPath, sessions.filter(session => !kept.includes(session)));
   history.setPending(projectPath, null);
   if (outcome) history.setLastOutcome(projectPath, outcome);
@@ -69,13 +69,17 @@ async function settleResult(projectPath, result, ask, history = conversation) {
     if (result.repair) return { ok: false, code: "APPLY_VERIFICATION_FAILED" };
     // Read again: the rule may have changed while the question was open.
     if (reviewMissing(projectPath, result)) return { ok: false, code: "APPLY_REVIEW_REQUIRED" };
+    let applied;
     try {
       if (result.resultHead && result.resultHead !== headOf(result.workspace)) return { ok: false, code: "APPLY_STALE" };
-      const applied = applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
+      applied = applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
         expectedPatch, expectedRef: result.projectRef });
-      return { ok: true, undoAvailable: applied.undoAvailable, ...finish(projectPath, result, history, "applied") };
     }
     catch (error) { return { ok: false, code: /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code || "") ? error.code : "APPLY_FAILED" }; }
+    // The project already has the change: a failed cleanup must not be reported as a failed apply.
+    let cleanup = {};
+    try { cleanup = finish(projectPath, result, history, "applied"); } catch { try { history.setPending(projectPath, null); } catch { /* reported as applied */ } }
+    return { ok: true, undoAvailable: applied.undoAvailable, ...cleanup };
   }
   if (action === "discard") {
     return { ok: false, code: "APPLY_DECLINED", ...finish(projectPath, result, history, "discarded") };

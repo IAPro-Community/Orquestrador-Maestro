@@ -1,5 +1,7 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
+
 function normalizeContextContract(context = {}) {
   const items = Array.isArray(context?.items) ? context.items : [];
   const selected = items.map((item) => ({
@@ -31,7 +33,15 @@ function normalizeContextContract(context = {}) {
   });
 }
 
-module.exports = { normalizeContextContract };
+// What is written to disk: which items were used and a digest of each one, never the project content itself.
+function persistedContextContract(context = {}) {
+  const contract = normalizeContextContract(context);
+  return Object.freeze({ ...contract, selected: Object.freeze(contract.selected.map(({ value, ...item }) => ({
+    ...item, valueSha256: createHash("sha256").update(JSON.stringify(value) ?? "").digest("hex")
+  }))) });
+}
+
+module.exports = { normalizeContextContract, persistedContextContract };
 
 function measuredUsage(telemetry = {}) {
   const tokenInput = Number.isFinite(telemetry.tokenInput) ? telemetry.tokenInput : null;

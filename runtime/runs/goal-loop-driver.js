@@ -325,10 +325,16 @@ async function goalChain(store, submission) {
   return chain;
 }
 
-// Calls and time already used by an approved Goal, from the first submission on.
+// Calls, time and reported cost already used by an approved Goal, from the first submission on.
 async function goalUsage(store, submission, now = Date.now()) {
   const chain = await goalChain(store, submission);
-  return { providerCalls: await providerCalls(store, chain), elapsedMs: Math.max(0, now - Date.parse(chain[0].createdAt)) };
+  let knownCostUSD = 0;
+  const pricing = safeLoadPricing();
+  for (const link of chain) {
+    // Missing telemetry stays unknown here; calls and time still limit it.
+    try { knownCostUSD = addCosts([knownCostUSD, (await collectSubmissionCost({ store, submission: link, pricing })).knownUSD || 0]); } catch { /* unknown */ }
+  }
+  return { knownCostUSD, providerCalls: await providerCalls(store, chain), elapsedMs: Math.max(0, now - Date.parse(chain[0].createdAt)) };
 }
 
 async function providerCalls(store, chain) {

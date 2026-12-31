@@ -645,6 +645,13 @@ uninstall_synced_mirror_dir() {
   rm -rf "$dest_dir"
 }
 
+# Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
+MAESTRO_CORE_PRESENT=0
+if [ -d "$TARGET_ORQUESTRADOR" ] || [ -d "$LEGACY_ORQUESTRADOR" ]; then
+  MAESTRO_CORE_PRESENT=1
+fi
+export MAESTRO_CORE_PRESENT
+
 SYNC_MIRROR_SPECS=(
   "codex|.codex/skills|.codex__skills"
   "opencode|.opencode/skills|.opencode__skills"
@@ -895,7 +902,11 @@ EOF
       echo "Error: refusing to remove target outside home: $TARGET_AGENTS" >&2
       exit 1
     fi
-    rm -f "$TARGET_AGENTS"
+    if [ "$MAESTRO_CORE_PRESENT" = 1 ] && matches_installed_template "$SOURCE_AGENTS" "$TARGET_AGENTS"; then
+      rm -f "$TARGET_AGENTS"
+    else
+      echo "Preserved AGENTS.md: it differs from the installed file or Maestro is not installed here."
+    fi
   fi
 
   for entry in "${TARGETS[@]+"${TARGETS[@]}"}"; do
@@ -987,8 +998,8 @@ EOF
   backup_path "$dest" "$label"
 done
 
-STAGED_ORQUESTRADOR="$TARGET_ORQUESTRADOR.install-$STAMP-$"
-PREVIOUS_ORQUESTRADOR="$TARGET_ORQUESTRADOR.previous-$STAMP-$"
+STAGED_ORQUESTRADOR="$TARGET_ORQUESTRADOR.install-$STAMP-$$"
+PREVIOUS_ORQUESTRADOR="$TARGET_ORQUESTRADOR.previous-$STAMP-$$"
 
 cleanup_install_swap() {
   rm -rf "$STAGED_ORQUESTRADOR" 2>/dev/null || true

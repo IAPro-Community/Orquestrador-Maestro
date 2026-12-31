@@ -47,6 +47,16 @@ O `maestro-cli` é experimental e foi validado no Linux. Antes de atualizar auto
 - A sessão clássica usa o perfil ativo (`--profile`) e não fala mais em "Neon"/"DeepSeek" fixos.
 - Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
 - Correções da revisão do candidato:
+  - se aplicar ou desfazer falhar no meio (pasta sem permissão, arquivo em uso), o projeto volta ao estado anterior; se algum arquivo não puder voltar, o original fica em `.orquestrador/runtime/recovery-*` e o Maestro avisa;
+  - Ctrl+C digitado no terminal durante o `go` também encerra o agente, que antes podia continuar trabalhando no projeto;
+  - memória, briefing e diagnósticos ocultam a credencial inteira em cabeçalhos `Authorization`, valores entre aspas e campos JSON; o contexto do projeto não é mais copiado para `runs.json`;
+  - a política recusa `git push` e `git commit` também com caminho completo, `git.exe` e opções como `git -C pasta push`;
+  - o hook de edição mantém o projeto declarado como limite quando a sessão muda para uma pasta fora dele;
+  - `uninstall` preserva `AGENTS.md` editado e, sem uma instalação do Maestro, não remove `AGENTS.md` nem skills; `rollback` devolve as skills removidas pelo `uninstall` e guarda uma cópia do `AGENTS.md` atual;
+  - instalações iniciadas no mesmo segundo no Linux e no macOS não compartilham mais a pasta temporária;
+  - o custo informado pelos assistentes também limita novas tarefas do Goal Loop, não só as correções;
+  - testes Python `test_*.py` fora de `tests/` ficam protegidos contra alteração pelo agente;
+  - `color.ui=always` e `diff.context=0` no Git não impedem mais copiar ou aplicar uma alteração;
   - interromper o `go` durante a execução (Ctrl+C) termina como cancelado, com código 130, em vez de "Execução concluída" com a missão em falha; dependência inexistente aparece como bloqueio, não como cancelamento;
   - aprovar o plano de reserva não falha mais com `ROUTING_CONTAMINATION` quando uma skill foi detectada;
   - `runs worker` em pasta ainda não registrada fica ocioso em vez de falhar, e começa a consumir quando o projeto é registrado;

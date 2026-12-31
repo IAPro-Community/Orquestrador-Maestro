@@ -23,7 +23,7 @@ const MAX_ENTRIES = 4096;
 const ROOTS = ["test", "tests", "__tests__", "spec", "specs", "e2e", "scripts", "tools"];
 const EXCLUDED = new Set([".git","node_modules","dist","build","coverage","__pycache__"]);
 const FILE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|sh|ps1|py|java|kt|go|rs|json|ya?ml|toml|xml|feature|snap|sql)$/i;
-const TEST_NAME = /(?:^|\/)(?:__tests__|tests?|e2e|specs?)(?:\/|$)|(?:(?:^|[/._-])tests?|\.spec)\.[^/]+$/i;
+const TEST_NAME = /(?:^|\/)(?:__tests__|tests?|e2e|specs?)(?:\/|$)|(?:(?:^|[/._-])tests?|\.spec)\.[^/]+$|(?:^|\/)test_[^/]*\.py$/i;
 // FormTest.java and FormTests.cs are tests; latest.js and contest.ts are not, so here the capital letter counts.
 const TEST_CLASS = /Tests?\.[^/]+$/;
 const isTestName = relative => TEST_NAME.test(relative) || TEST_CLASS.test(relative);

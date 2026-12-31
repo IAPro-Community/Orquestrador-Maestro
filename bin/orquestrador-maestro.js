@@ -757,6 +757,24 @@ function readNativeRollbackPlan(homePath, backupDirectory) {
   return { operations, stateRestores };
 }
 
+// Skills an uninstall removed, kept in its backup as ".agents__skills__name". One that exists again is left alone.
+// Update backups describe their skills in the native report instead.
+function readRemovedSkills(homePath, backupDirectory) {
+  if (rollbackPathInfo(path.join(backupDirectory, "update-artifacts", "native-skills"))) return [];
+  const found = [];
+  for (const name of fs.readdirSync(backupDirectory).sort()) {
+    const match = /^(\.(?:codex|opencode|agents|claude|cursor|gemini|windsurf|antigravity-skills))__skills__([a-z0-9][a-z0-9._-]*)$/iu.exec(name);
+    if (!match) continue;
+    const source = path.join(backupDirectory, name);
+    const info = rollbackPathInfo(source);
+    const isState = match[2] === "state.json";
+    if (info.isSymbolicLink() || (isState ? !info.isFile() : !info.isDirectory())) continue;
+    const destination = rollbackSafeRelativePath(homePath, [match[1], "skills", isState ? ".orquestrador-managed-skills.json" : match[2]].join("/"));
+    if (!rollbackPathInfo(destination)) found.push({ source, destination, type: isState ? "file" : "directory" });
+  }
+  return found;
+}
+
 function rollbackCoreSnapshot(homePath, backupDirectory) {
   const coreNames = [".orquestrador", ".orquestrador-maestro"];
   const backupCores = [];
@@ -781,6 +799,8 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
 
   const nonce = crypto.randomUUID();
   const nativePlan = readNativeRollbackPlan(homePath, backupDirectory);
+  const removedSkills = readRemovedSkills(homePath, backupDirectory);
+  let preservedAgents = null;
   const mutations = [];
   const previous = new Map();
   const published = new Set();
@@ -803,6 +823,14 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
     }
   }
   if (agentsInfo) {
+    const currentAgents = path.join(homePath, "AGENTS.md");
+    if (rollbackPathInfo(currentAgents)?.isFile() && !fs.readFileSync(currentAgents).equals(fs.readFileSync(backupAgents))) {
+      // Written after the backup: keep a copy, because the restored file takes its place.
+      const kept = path.join(backupDirectory, "update-artifacts", "rollback-preserved");
+      fs.mkdirSync(kept, { recursive: true });
+      preservedAgents = path.join(kept, `AGENTS.md.${nonce}`);
+      fs.copyFileSync(currentAgents, preservedAgents, fs.constants.COPYFILE_EXCL);
+    }
     const stage = path.join(homePath, `.AGENTS.md.rollback-stage-${nonce}`);
     mutations.push({ destination: path.join(homePath, "AGENTS.md"), stage, type: "file" });
     fs.copyFileSync(backupAgents, stage, fs.constants.COPYFILE_EXCL);
@@ -830,6 +858,12 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
     } else if (operation.action === "copied") {
       mutations.push({ destination, stage: null, type: "directory" });
     }
+  }
+  for (const { source, destination, type } of removedSkills) {
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const stage = `${destination}.rollback-stage-${nonce}`;
+    mutations.push({ destination, stage, type });
+    fs.cpSync(source, stage, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   }
   for (const state of nativePlan.stateRestores) {
     const stage = state.source ? `${state.destination}.rollback-stage-${nonce}` : null;
@@ -876,6 +910,8 @@ function rollbackCoreSnapshot(homePath, backupDirectory) {
   return {
     restoredCore: backupCores.map((entry) => entry.name),
     restoredAgents: Boolean(agentsInfo),
+    preservedAgents,
+    restoredRemovedSkills: removedSkills.filter(({ type }) => type === "directory").length,
     restoredNativeSkills: nativePlan.operations.filter(({ operation }) => ["updated", "copied"].includes(operation.action)).length,
   };
 }
@@ -926,7 +962,9 @@ function runRollback(args) {
   const stamp = to || stamps[stamps.length - 1];
   const src = path.join(backupRoot, stamp);
   if (!fs.existsSync(src)) throw new Error(`Backup não encontrado: ${src}`);
-  rollbackCoreSnapshot(path.resolve(homePath), src);
+  const restored = rollbackCoreSnapshot(path.resolve(homePath), src);
+  if (restored.restoredRemovedSkills) console.log(`Skills restauradas: ${restored.restoredRemovedSkills}.`);
+  if (restored.preservedAgents) console.log(`O AGENTS.md atual era diferente. Uma cópia dele ficou em ${restored.preservedAgents}`);
   console.log(`Rollback concluído a partir de ${stamp}. Reexecute 'orquestrador-maestro verify' para confirmar.`);
   return 0;
 }

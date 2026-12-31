@@ -77,7 +77,7 @@ function retireMirror(root, backup, prefix) {
 }
 
 // Which of these skills must stay in place on uninstall: the ones the user customized or edited, and the ones Maestro
-// has no record of installing, unless they are identical to a copy this package ships.
+// has no record of installing, unless Maestro is installed here and they are identical to a copy this package ships.
 function mirrorsToKeep(root, packageRoot, names) {
   const sync = require("../orquestrador/bin/sync-managed-skill");
   let skills = {};
@@ -89,6 +89,7 @@ function mirrorsToKeep(root, packageRoot, names) {
     if (!current) return true;
     const entry = skills[name];
     if (entry) return entry.customized || entry.installedTreeSha256 !== current;
+    if (process.env.MAESTRO_CORE_PRESENT === "0") return true;
     return !shipped.some(dir => hashOf(path.join(packageRoot, dir, name)) === current);
   });
 }

@@ -114,7 +114,7 @@ class WorkspaceManager {
     // Staged or modified credential files stay out of the copy, like untracked ones.
     const changed = await runGit(["diff", "--name-only", "--no-renames", "-z", "HEAD"], repositoryRoot);
     const excluded = changed.split("\0").filter(file => file && isSensitivePath(file)).map(file => `:(top,exclude,literal)${file}`);
-    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
+    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-color", "-U3", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
     if (patch.length > 0) await runGit(["apply", "--binary", "--whitespace=nowarn", "-"], worktreePath, { input: patch });
     const untracked = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], repositoryRoot, { encoding: null });
     for (const relativePath of untracked.toString("utf8").split("\0").filter(Boolean)) {

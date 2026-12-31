@@ -14,7 +14,7 @@ const { JsonFileRunStore } = require("../store");
 const { TerminalManager } = require("../terminals");
 const { VerificationEngine, inferCommands, inferProjectCommands } = require("../verification/engine");
 const { compactContext } = require("../planner/context-compactor");
-const { normalizeContextContract, contextPerformanceContract } = require("../planner/context-contract");
+const { persistedContextContract, contextPerformanceContract } = require("../planner/context-contract");
 const { routeOutcomeRecord } = require("../planner/routing-strategy");
 const { recordRoutingObservation } = require("../planner/routing-feedback");
 const { buildEngineeringContract, detectQualityFindings } = require("../governance/engineering-quality");
@@ -634,7 +634,7 @@ class MaestroApplication {
       ...(request.durableSubmissionId ? { durableSubmissionId: request.durableSubmissionId, durableManifestId: request.durableManifestId } : {}),
       ...(request.semanticTask ? { semanticTask: request.semanticTask } : {}),
       ...(request.riskOverride ? { riskOverride: request.riskOverride } : {}),
-      ...(request.contextContract ? { contextContract: normalizeContextContract(request.contextContract) } : {}),
+      ...(request.contextContract ? { contextContract: persistedContextContract(request.contextContract) } : {}),
       ...(request.routingDecision ? { routingDecision: request.routingDecision } : {}),
       ...(request.interactiveScope ? { interactiveSession: {
         stage: request.interactiveScope.stage, branch: request.interactiveScope.branch,

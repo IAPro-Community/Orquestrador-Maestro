@@ -303,12 +303,13 @@ async function superviseSubmissionOnce({
               // against the approved time.
               goalDeadline = sampledAt + remainingMs;
               remainingCalls = manifest.goalPolicy.maxProviderCalls - usage.providerCalls;
-              if (remainingMs <= 0 || remainingCalls <= 0) {
+              const overBudget = usage.knownCostUSD > 0 && usage.knownCostUSD >= latest.maxCostUSD;
+              if (remainingMs <= 0 || remainingCalls <= 0 || overBudget) {
                 if (!dispatchedAny) {
                   // Nothing ran: a correction that waited past the deadline is
                   // cancelled, which ends the chain.
                   await store.requestRunSubmissionCancellation(submissionId, {
-                    reason: remainingMs <= 0 ? "DURATION_BUDGET_EXHAUSTED" : "PROVIDER_CALL_BUDGET_EXHAUSTED" });
+                    reason: remainingMs <= 0 ? "DURATION_BUDGET_EXHAUSTED" : remainingCalls <= 0 ? "PROVIDER_CALL_BUDGET_EXHAUSTED" : "COST_BUDGET_EXHAUSTED" });
                   return await cancelBeforeDispatch();
                 }
                 outcomes.set(task.taskId, "blocked");

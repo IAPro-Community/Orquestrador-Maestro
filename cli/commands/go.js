@@ -216,7 +216,7 @@ async function handleGoCommand(args, planningOnly = false) {
     metadata: {
       missionBriefId: approvedBrief.id,
       routing: routingShadow,
-      ...(contextMetrics ? { contextContract: require(path.join(rootDir, "runtime", "planner", "context-contract")).normalizeContextContract({ ...contextMetrics, items: relevantContext.items }) } : {})
+      ...(contextMetrics ? { contextContract: require(path.join(rootDir, "runtime", "planner", "context-contract")).persistedContextContract({ ...contextMetrics, items: relevantContext.items }) } : {})
     }
   });
 
@@ -413,12 +413,20 @@ async function handleGoCommand(args, planningOnly = false) {
   });
 
   const runningTasks = new Set();
+  // The library spinner reads the keyboard itself and answers Ctrl+C with process.exit(0). While agents work, the
+  // terminal stays in its normal mode, so Ctrl+C arrives as SIGINT and the mission is recorded as cancelled.
+  const live = {
+    line: (text) => { if (process.stdout.isTTY) process.stdout.write(`\r\x1b[2K${text}`); },
+    start: (text) => p.log.step(text),
+    message: (text) => live.line(`◒  ${text}`.slice(0, Math.max(20, (process.stdout.columns || 80) - 1))),
+    stop: (text) => { live.line(""); p.log.step(text); }
+  };
   const updateSpinner = () => {
     if (runningTasks.size === 0) {
-      s.message("Aguardando tarefas...");
+      live.message("Aguardando tarefas...");
     } else {
       const runningNames = Array.from(runningTasks).join(", ");
-      s.message(`Executando (${runningTasks.size}/${tasks.length}): ${runningNames}`);
+      live.message(`Executando (${runningTasks.size}/${tasks.length}): ${runningNames}`);
     }
   };
 
@@ -440,20 +448,21 @@ async function handleGoCommand(args, planningOnly = false) {
     p.log.error(`✗ Falha: ${e.label}: ${e.error}`);
   });
 
-  s.start("Inicializando execução...");
+  live.start("Inicializando execução...");
   let results;
   const interruptedController = new AbortController();
   let interrupted = false;
   const onInterrupt = () => { interrupted = true; interruptedController.abort(); };
   process.once("SIGINT", onInterrupt);
   process.once("SIGTERM", onInterrupt);
+  process.once("SIGHUP", onInterrupt);
   const finishInterrupted = async () => {
     await app.updateMission(mission.id, {
       status: "cancelled",
       completedAt: new Date().toISOString(),
       metadata: { ...(mission.metadata || {}), failureStage: "interrupted" }
     });
-    s.stop("Execução interrompida");
+    live.stop("Execução interrompida");
     process.exitCode = 130;
     return 130;
   };
@@ -461,7 +470,7 @@ async function handleGoCommand(args, planningOnly = false) {
     results = await executor.execute(tasks, mission.id, { signal: interruptedController.signal });
     // The executor reports cancelled tasks instead of throwing. Work that finished before the signal still counts.
     if (interrupted && Object.values(results).some((entry) => entry.resolutionState === "cancelled")) return await finishInterrupted();
-    s.stop("Execução concluída");
+    live.stop("Execução concluída");
   } catch (error) {
     if (interrupted) return await finishInterrupted();
     await app.updateMission(mission.id, {
@@ -473,11 +482,12 @@ async function handleGoCommand(args, planningOnly = false) {
         failureCode: typeof error?.code === "string" ? error.code : "EXECUTION_FAILED"
       }
     });
-    s.stop("Execução interrompida");
+    live.stop("Execução interrompida");
     throw error;
   } finally {
     process.off("SIGINT", onInterrupt);
     process.off("SIGTERM", onInterrupt);
+    process.off("SIGHUP", onInterrupt);
     lifecycleMonitor.detach();
   }
 

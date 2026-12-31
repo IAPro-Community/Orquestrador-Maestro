@@ -187,7 +187,7 @@ Depois aplica a instalação como merge incremental: arquivos e skills desconhec
 
 Escolha pelo identificador da atualização que deseja desfazer. O primeiro item da listagem pode ser o mais antigo. Depois do rollback, rode `orquestrador-maestro verify`. O sincronizador Unix desta versão evita duplicar skills obrigatórias no relatório. A partir da 1.5.0, o rollback também aceita relatórios antigos que repetem a mesma skill, desde que a repetição seja `unchanged`, do mesmo programa e com os mesmos hashes. Se as entradas repetidas divergirem, a mensagem “skill duplicada no relatório” continua e o rollback é recusado. Nesse caso, preserve o backup original e use outro ponto de restauração válido, se disponível.
 
-`uninstall` só remove uma skill instalada pelo Maestro que continua igual à instalada. Skills editadas, personalizadas ou de outra origem ficam no lugar e são listadas; `uninstall --dry-run` mostra essa lista antes.
+`uninstall` só remove uma skill instalada pelo Maestro que continua igual à instalada. Skills editadas, personalizadas ou de outra origem ficam no lugar e são listadas; `uninstall --dry-run` mostra essa lista antes. O `AGENTS.md` do diretório do usuário só é removido se continuar igual ao instalado. Um `rollback` para o backup criado pelo `uninstall` devolve as skills removidas.
 
 A integração opt-in de harnesses mantém backups separados em `~/.maestro-harness-backups`, fora da árvore pública acima, porque o conteúdo anterior das configurações do host pode conter credenciais. O rollback desses arquivos usa `orquestrador-maestro harness rollback <claude|gemini|opencode>`.
 

@@ -62,6 +62,17 @@ function assertBeforeDeadline(deadline) {
   throw error;
 }
 
+// A provider runs in its own process group, so it would outlive the CLI. Whatever ends this process
+// (a prompt library calling process.exit on Ctrl+C, an uncaught error) takes its providers with it.
+const running = new Set();
+let exitHook = false;
+function trackUntilExit(child) {
+  running.add(child);
+  if (exitHook) return;
+  exitHook = true;
+  process.on("exit", () => { for (const entry of running) { try { signalManagedProcess(entry, "SIGKILL"); } catch { /* already gone */ } } });
+}
+
 function startProcess({ executable: nativeExecutable, args: nativeArgs, request, providerId }) {
   const prompt = requiredPrompt(request);
   // A resolved Nexus account runs the same official CLI inside that account's profile.
@@ -91,6 +102,8 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     stdio: ["ignore", "pipe", "pipe"]
   });
 
+  trackUntilExit(child);
+
   let stdout = "";
   let stderr = "";
   let stdoutTruncated = false;
@@ -108,6 +121,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
   const finish = (partial) => {
     if (settled) return;
     settled = true;
+    running.delete(child);
     if (timeout) clearTimeout(timeout);
     if (escalation) clearTimeout(escalation);
     if (terminationDeadline) clearTimeout(terminationDeadline);
