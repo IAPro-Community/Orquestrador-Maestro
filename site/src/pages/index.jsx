@@ -197,7 +197,7 @@ export default function Home(){
           <div className="v2-evidence-numbers">
             <div><b>{data.benchmark.scenarioCount}</b><span>cenários versionados</span></div>
             <div><b>4</b><span>condições documentadas</span></div>
-            <div><b>≥5</b><span>runs para claims de significância</span></div>
+            <div><b>≥20</b><span>pares medidos para claims públicos</span></div>
           </div>
         </div>
       </section>

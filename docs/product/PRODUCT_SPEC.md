@@ -102,7 +102,7 @@ e Bridge v1 por stdio.
 
 - **`maestro-cli` (em teste na 1.5.0-rc.0, validado no Linux):** Sua IA trabalha numa cópia, roda os testes e só altera seu projeto quando você aprova. Usa o OMP como tela opcional, com planejador,
   implementador e revisor configuráveis. Para tarefas pequenas com `@arquivo` pula o planejador; nas demais custa
-  mais que o harness sozinho ([medições](../architecture/OMP_BENCHMARK.md)). No Windows e no macOS, os testes automatizados passam, mas o uso real não foi homologado.
+  mais que o harness sozinho ([medições](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/architecture/OMP_BENCHMARK.md)). No Windows e no macOS, os testes automatizados passam, mas o uso real não foi homologado.
   Guia: [`docs/maestro-cli/`](../maestro-cli/README.md).
 - **Admissão durável de Runs:** `runs.submit` persiste manifesto imutável,
   recibo autoverificável e ACK `PENDING_WORKER`; um worker Maestro-owned executa

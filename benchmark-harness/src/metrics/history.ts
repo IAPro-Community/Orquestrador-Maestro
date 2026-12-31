@@ -83,6 +83,19 @@ function comparisonKeyOf(run: BenchmarkRunReport): string {
   ].join('\u0000');
 }
 
+// Between arms the driver differs by design (the tool alone against Maestro running it), so it is not part of the pair.
+// The provider is: both arms must have run the same one.
+function armKeyOf(run: BenchmarkRunReport): string {
+  return [
+    run.scenarioId,
+    run.scenarioHash ?? '',
+    run.taskHash ?? '',
+    run.fixtureHash ?? run.fixture?.hash ?? '',
+    run.provider ?? '',
+    run.model ?? '',
+  ].join('\u0000');
+}
+
 function sharedKeyCount(left: BenchmarkRunReport[], right: BenchmarkRunReport[]): number {
   const leftKeys = new Set(left.map(comparisonKeyOf));
   const rightKeys = new Set(right.map(comparisonKeyOf));
@@ -98,7 +111,7 @@ export function compareConditionArms(runs: BenchmarkRunReport[]): HistoryCompari
     runs.filter((run) => definition.conditions.includes(run.condition)),
   ));
   const present = groups.filter((group) => group.runs > 0);
-  const armKeySets = present.map((group) => new Set(runs.filter((run) => group.conditions.includes(run.condition)).map(comparisonKeyOf)));
+  const armKeySets = present.map((group) => new Set(runs.filter((run) => group.conditions.includes(run.condition)).map(armKeyOf)));
   const sharedKeys = armKeySets.length >= 2
     ? [...armKeySets[0]].filter((key) => armKeySets.slice(1).every((set) => set.has(key))).length
     : 0;
@@ -124,16 +137,22 @@ export function compareCurrentAgainstHistory(current: BenchmarkRunReport[], hist
     const previous = previousSummary.groups.find((item) => item.arm === group.arm);
     const currentRuns = current.filter((run) => group.conditions.includes(run.condition));
     const previousRuns = history.filter((run) => group.conditions.includes(run.condition));
+    // Only scenarios present on both sides: anything else would be reported as a change over time.
+    const previousKeys = new Set(previousRuns.map(comparisonKeyOf));
+    const currentKeys = new Set(currentRuns.map(comparisonKeyOf));
+    const definition = ARM_DEFINITIONS_WITH_CONDITIONS.find((item) => item.arm === group.arm)!;
+    const now = summarizeArm(definition, currentRuns.filter((run) => previousKeys.has(comparisonKeyOf(run))));
+    const before = summarizeArm(definition, previousRuns.filter((run) => currentKeys.has(comparisonKeyOf(run))));
     const shared = sharedKeyCount(currentRuns, previousRuns);
     const comparable = group.runs > 0 && (previous?.runs ?? 0) > 0 && shared > 0;
     return {
       arm: group.arm,
       comparable,
       sharedScenarios: shared,
-      acceptRateDelta: comparable && group.acceptRate !== null && previous?.acceptRate !== null && previous?.acceptRate !== undefined
-        ? group.acceptRate - previous.acceptRate : null,
-      medianTokenDelta: comparable && typeof group.trustedMedianTokens === 'number' && typeof previous?.trustedMedianTokens === 'number'
-        ? group.trustedMedianTokens - previous.trustedMedianTokens : null,
+      acceptRateDelta: comparable && now.acceptRate !== null && before.acceptRate !== null
+        ? now.acceptRate - before.acceptRate : null,
+      medianTokenDelta: comparable && typeof now.trustedMedianTokens === 'number' && typeof before.trustedMedianTokens === 'number'
+        ? now.trustedMedianTokens - before.trustedMedianTokens : null,
     };
   });
   return { schemaVersion: 1, current: currentSummary, previous: previousSummary, deltas };
@@ -209,6 +228,7 @@ export function sanitizeRunsForHistory(runs: BenchmarkRunReport[]): Array<Record
       status: run.status,
       failureType: run.failureType ?? null,
       accepted: run.results?.accepted === true,
+      publicClaimEligible: run.evidence?.publicClaimEligible === true,
       acceptanceRate: finiteOrNull(run.results?.acceptanceRate),
       tokens: {
         total: finiteOrNull(run.tokens?.total),

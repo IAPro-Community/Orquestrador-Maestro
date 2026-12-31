@@ -196,6 +196,8 @@ export interface BenchmarkReport {
   scenarios: ReportScenario[];
   /** Flattened list of all paired comparisons. */
   pairs: PairedComparison[];
+  /** Runs outside every vanilla/maestro pair, e.g. from `adaptive-pair` or `--arms A,D`. */
+  unpairedRuns?: Array<RunSummary & { scenarioId: string; condition: string }>;
   /** Aggregate summary statistics. */
   summary: BenchmarkSummary;
   /** Statistical claims derived from the data. */

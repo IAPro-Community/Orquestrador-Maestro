@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Bootstrap oficial para macOS/Linux. Pode ser executado antes da CLI existir.
 PACKAGE="@iapro/orquestrador-maestro-cli"
-PACKAGE_VERSION="1.5.0-rc.0"
+# Always a published stable version: people run this file straight from main, also while a candidate is being tested.
+PACKAGE_VERSION="1.3.1"
 BOOTSTRAP_VERSION="2026.10.12.1"
 PREFIX="${ORQUESTRADOR_NPM_PREFIX:-$HOME/.npm-global}"
 

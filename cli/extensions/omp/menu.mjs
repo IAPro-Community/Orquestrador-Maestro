@@ -149,7 +149,7 @@ export async function integrationView(ctx, catalog) {
   } else if (choice === "status") {
     await ask(ctx, { title: "Status e rollback", lines: [
       ...list, "",
-      "Governed só com evidência real de bloqueio/registro no host; hoje o registro não tem nenhum.",
+      "Governed: hooks do Maestro configurados e íntegros. O bloqueio dentro do host ainda não foi homologado.",
       "Cada instalação gera backup; para reverter:", "orquestrador-maestro harness rollback <host>",
       "orquestrador-maestro harness status · doctor"],
       options: [{ key: "close", label: "Voltar" }] });

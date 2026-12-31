@@ -73,8 +73,9 @@ function sanitizeBenchmarkEvidence(value) {
       ? value.tokens.source : value.usage && typeof value.usage.tokenSource === "string" ? value.usage.tokenSource : null,
     64
   );
-  const durationMs = value.timing && Number.isFinite(value.timing.durationMs) && value.timing.durationMs >= 0
-    ? value.timing.durationMs : null;
+  // A report nests these fields; a history snapshot keeps them at the top.
+  const elapsed = value.timing?.durationMs ?? value.durationMs;
+  const durationMs = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
   const runId = boundedLabel(value.runId, 160);
   return Object.freeze({
     ...(runId ? { runId } : {}),
@@ -82,9 +83,9 @@ function sanitizeBenchmarkEvidence(value) {
     model,
     scenarioId: boundedLabel(value.scenarioId, 256),
     driver,
-    results: { accepted: value.results?.accepted === true },
+    results: { accepted: (value.results?.accepted ?? value.accepted) === true },
     validation: { passed: value.validation?.passed === true },
-    evidence: { publicClaimEligible: value.evidence?.publicClaimEligible === true },
+    evidence: { publicClaimEligible: (value.evidence?.publicClaimEligible ?? value.publicClaimEligible) === true },
     tokens: { total, source },
     timing: { durationMs }
   });

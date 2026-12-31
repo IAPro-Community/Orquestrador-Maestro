@@ -1,6 +1,6 @@
 # 5. Problemas
 
-A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico completo: `maestro-cli doctor`, ou `/maestro` → *Detalhes e diagnóstico*.
+A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico completo: `maestro-cli doctor`, ou `/maestro` → *Diagnóstico*.
 
 | Situação | O que fazer |
 | --- | --- |
@@ -45,7 +45,7 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Com `--dry-r
 | `PROVIDER_MODEL_UNAVAILABLE` | O modelo do perfil não está disponível no &lt;harness&gt;. | Veja os modelos com /maestro → Modelos e ajuste o perfil. |
 | `PROVIDER_EXECUTION_FAILED` | O &lt;harness&gt; terminou com erro. | Tente de novo; se repetir, rode `maestro-cli doctor`. |
 | `PROVIDER_REPORTED_ERROR` | O &lt;harness&gt; informou um erro durante a tarefa. | Tente de novo; se repetir, rode `maestro-cli doctor`. |
-| `MODEL_LOCK_MISMATCH` | O &lt;harness&gt; usou um modelo diferente do pedido, então o resultado foi descartado. | Confira o modelo do perfil com /maestro → Detalhes. |
+| `MODEL_LOCK_MISMATCH` | O &lt;harness&gt; usou um modelo diferente do pedido, então o resultado foi descartado. | Confira o modelo do perfil com /maestro → Diagnóstico. |
 | `MODEL_LOCK_UNVERIFIED` | Não foi possível confirmar qual modelo o &lt;harness&gt; usou, então o resultado foi descartado. | Tente de novo; se repetir, escolha outro perfil. |
 | `MODEL_LOCK_DISPATCH_UNSUPPORTED` | Este harness não permite confirmar o modelo usado. | Escolha outro perfil com /maestro → Modelos. |
 | `PROVIDER_ROLE_UNSUPPORTED` | O OpenCode só pode ser o executor, e o perfil o usa para planejar ou revisar. | Escolha outro programa para esse papel em /maestro → Modelos. |

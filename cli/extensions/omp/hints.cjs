@@ -35,7 +35,7 @@ const HINTS = {
   PROVIDER_MODEL_UNAVAILABLE: ["O modelo do perfil não está disponível no {provider}.", "Veja os modelos com /maestro → Modelos e ajuste o perfil."],
   PROVIDER_EXECUTION_FAILED: ["O {provider} terminou com erro.", "Tente de novo; se repetir, rode `maestro-cli doctor`."],
   PROVIDER_REPORTED_ERROR: ["O {provider} informou um erro durante a tarefa.", "Tente de novo; se repetir, rode `maestro-cli doctor`."],
-  MODEL_LOCK_MISMATCH: ["O {provider} usou um modelo diferente do pedido, então o resultado foi descartado.", "Confira o modelo do perfil com /maestro → Detalhes."],
+  MODEL_LOCK_MISMATCH: ["O {provider} usou um modelo diferente do pedido, então o resultado foi descartado.", "Confira o modelo do perfil com /maestro → Diagnóstico."],
   MODEL_LOCK_UNVERIFIED: ["Não foi possível confirmar qual modelo o {provider} usou, então o resultado foi descartado.", "Tente de novo; se repetir, escolha outro perfil."],
   MODEL_LOCK_DISPATCH_UNSUPPORTED: ["Este harness não permite confirmar o modelo usado.", "Escolha outro perfil com /maestro → Modelos."],
   PROVIDER_ROLE_UNSUPPORTED: ["O OpenCode só pode ser o executor, e o perfil o usa para planejar ou revisar.", "Escolha outro programa para esse papel em /maestro → Modelos."],

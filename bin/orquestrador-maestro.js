@@ -126,9 +126,9 @@ Uso:
   orquestrador-maestro memory status
   orquestrador-maestro memory cleanup [--project PATH]
   orquestrador-maestro benchmark list
-  orquestrador-maestro benchmark run [scenario] [--scenario ID] [--condition CONDITION] [opcoes]
+  orquestrador-maestro benchmark run --scenario ID [--condition CONDITION] [opcoes]
   orquestrador-maestro benchmark validate <scenario>
-  orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|suite> [opcoes]
+  orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|compare-arms|history|suite> [opcoes]
   orquestrador-maestro session [--project-path PATH] [--profile-file JSON]
   orquestrador-maestro orchestrate [--discover [--json] | --review | --configure] [--conversation NOME] [--project-path PATH]
       [--profile ID | --profile-file JSON | --preference economy|balanced|deep] ["tarefa"]
@@ -160,7 +160,7 @@ Uso:
   orquestrador-maestro providers goals [--project-path PATH]
   orquestrador-maestro bridge --stdio [--with-worker] [--project-path PATH]
   orquestrador-maestro desktop-plugin <install|status|doctor|stats|remove> [opcoes]
-  orquestrador-maestro harness <status|install|update|remove|rollback|doctor> [alvo] [opcoes]
+  orquestrador-maestro harness <status|capabilities|install|update|remove|rollback|doctor> [alvo] [opcoes]
   orquestrador-maestro harness --render|--merge|--remove claude|gemini
   orquestrador-maestro harness --preview-review|--verify-review [APPROVAL_DIGEST] (JSON via stdin)
   orquestrador-maestro adapters <list|paths|validate> [id]
@@ -1236,7 +1236,9 @@ function runBenchmarkCommand(args) {
     BENCHMARK_MAESTRO_VERSION: packageJson.version,
     BENCHMARK_MAESTRO_BINARY: path.join(rootDir, "bin", "orquestrador-maestro.js")
   };
-  return run(process.execPath, ["--import", "tsx", path.join(rootDir, "benchmark-harness", "src", "cli", "index.ts"), ...forwarded], { cwd: rootDir, env: benchmarkEnv });
+  // Paths such as --evidence belong to the folder the user is in; only the loader comes from this package.
+  const loader = require("node:url").pathToFileURL(require.resolve("tsx")).href;
+  return run(process.execPath, ["--import", loader, path.join(rootDir, "benchmark-harness", "src", "cli", "index.ts"), ...forwarded], { cwd: process.cwd(), env: benchmarkEnv });
 }
 
 async function dispatch(command, args) {

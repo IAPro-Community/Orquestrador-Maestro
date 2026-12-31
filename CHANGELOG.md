@@ -56,6 +56,10 @@ O `maestro-cli` é experimental e foi validado no Linux. Antes de atualizar auto
   - instalações iniciadas no mesmo segundo no Linux e no macOS não compartilham mais a pasta temporária;
   - o custo informado pelos assistentes também limita novas tarefas do Goal Loop, não só as correções;
   - testes Python `test_*.py` fora de `tests/` ficam protegidos contra alteração pelo agente;
+  - o instalador de uma linha instala sempre uma versão estável publicada, também enquanto um candidato está em teste;
+  - `benchmark` lê e grava caminhos a partir da pasta atual, `benchmark suite` volta a executar, `compare-arms` aceita comparar a ferramenta sozinha com o Maestro, e a comparação com o histórico usa só cenários presentes nos dois lados;
+  - `--benchmark-evidence` lê snapshots de histórico sem tratar execuções aprovadas como falhas; o histórico de roteamento passa a guardar tokens e duração;
+  - `maestro-cli doctor` exige Node 20.19, e não só Node 20;
   - `color.ui=always` e `diff.context=0` no Git não impedem mais copiar ou aplicar uma alteração;
   - interromper o `go` durante a execução (Ctrl+C) termina como cancelado, com código 130, em vez de "Execução concluída" com a missão em falha; dependência inexistente aparece como bloqueio, não como cancelamento;
   - aprovar o plano de reserva não falha mais com `ROUTING_CONTAMINATION` quando uma skill foi detectada;

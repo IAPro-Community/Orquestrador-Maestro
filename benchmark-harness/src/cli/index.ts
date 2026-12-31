@@ -1119,7 +1119,7 @@ async function handleSuite(args: string[]): Promise<CLIResult> {
         if (useContainer) runArgs.push('--container');
 
         // Delegate to CLI via process.argv[0] (node) + this script
-        const result = await runCmd(process.execPath, [process.argv[1], ...runArgs], { timeout: timeout + 10_000 });
+        const result = await runCmd(process.execPath, [...process.execArgv, process.argv[1], ...runArgs], { timeout: timeout + 10_000 });
         totalRuns++;
         if (result.exitCode === 0) passedRuns++;
         process.stdout.write(` ${result.exitCode === 0 ? 'PASS' : 'FAIL'}\n`);
@@ -1227,6 +1227,9 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
   const maestroRuns = runs.filter((r) => r.condition === 'maestro');
   const maestroFocusRuns = runs.filter((r) => r.condition === 'maestro-focus');
   const maestroAdaptiveRuns = runs.filter((r) => r.condition === 'maestro-adaptive');
+  const pairs = scenarios.flatMap((scenario) => scenario.pairs);
+  const pairedIds = new Set(pairs.flatMap((pair) => [pair.vanilla, pair.maestro, pair.maestroFocus, pair.maestroAdaptive]
+    .flatMap((run) => (run ? [run.runId] : []))));
 
   return {
     benchmarkId: `benchmark-${Date.now()}`,
@@ -1240,7 +1243,9 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
       goldenFixture: true,
     },
     scenarios,
-    pairs: buildPairs(runs),
+    pairs,
+    unpairedRuns: runs.filter((run) => !pairedIds.has(run.runId))
+      .map((run) => ({ ...summarizeForPair(run), scenarioId: run.scenarioId, condition: run.condition })),
     summary: {
       totalRuns: runs.length,
       vanillaRuns: vanillaRuns.length,
@@ -1265,20 +1270,31 @@ function buildBenchmarkReport(runs: BenchmarkRunReport[]): BenchmarkReport {
   };
 }
 
+/** Only the numbers: a report never carries the raw agent output of the run. */
+const summarizeForPair = (r: BenchmarkRunReport): PairedRunSummary => ({
+  runId: r.runId,
+  status: r.status,
+  accepted: r.results.accepted ?? false,
+  tokens: r.tokens.total,
+  durationMs: r.timing.durationMs,
+  acceptanceRate: r.results.acceptanceRate,
+});
+
+/** Runs belong together when they share the scenario and the pair id; the folder order means nothing. */
 function buildPairs(runs: BenchmarkRunReport[]): PairedComparison[] {
+  const groups = new Map<string, BenchmarkRunReport[]>();
+  for (const run of [...runs].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+    const key = [run.scenarioId, run.pairId ?? ''].join('\u0000');
+    groups.set(key, [...(groups.get(key) ?? []), run]);
+  }
+  return [...groups.values()].flatMap(pairGroup);
+}
+
+function pairGroup(runs: BenchmarkRunReport[]): PairedComparison[] {
   const vanillaRuns = runs.filter((r) => r.condition === 'vanilla');
   const maestroRuns = runs.filter((r) => r.condition === 'maestro');
   const maestroFocusRuns = runs.filter((r) => r.condition === 'maestro-focus');
   const maestroAdaptiveRuns = runs.filter((r) => r.condition === 'maestro-adaptive');
-
-  const summarizeForPair = (r: BenchmarkRunReport): PairedRunSummary => ({
-    runId: r.runId,
-    status: r.status,
-    accepted: r.results.accepted ?? false,
-    tokens: r.tokens.total,
-    durationMs: r.timing.durationMs,
-    acceptanceRate: r.results.acceptanceRate,
-  });
 
   const pairs: PairedComparison[] = [];
   const maxLen = Math.max(vanillaRuns.length, maestroRuns.length, maestroFocusRuns.length, maestroAdaptiveRuns.length);

@@ -302,3 +302,73 @@ test("Ctrl+C typed in a terminal cancels go and stops its agent", { skip: !hasSc
   assert.match(output, /CODE=130;MISSION=cancelled/, output.slice(-1500));
   assert.ok(await until(() => !alive(pid)), "the agent is still running");
 });
+
+test("benchmark commands read paths from the folder the user is in", (t) => {
+  const folder = temp(t);
+  fs.mkdirSync(path.join(folder, "evidence"));
+  const report = (condition, driver, extra = {}) => ({ schemaVersion: 3, runId: condition, condition, scenarioId: "s", scenarioHash: "h", taskHash: "t", fixtureHash: "f",
+    provider: "opencode", driver: { name: driver, version: "1" }, model: "m", status: "completed", results: { accepted: true, acceptanceRate: 1 }, tokens: { total: 10, source: "provider-reported" }, timing: { durationMs: 5 }, createdAt: "2026-01-01T00:00:00Z", ...extra });
+  for (const [condition, driver] of [["vanilla", "opencode"], ["maestro", "maestro"]]) {
+    fs.mkdirSync(path.join(folder, "evidence", condition));
+    fs.writeFileSync(path.join(folder, "evidence", condition, "run-report.json"), JSON.stringify(report(condition, driver)));
+  }
+  const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "benchmark", "compare-arms", "--evidence", "evidence"], { cwd: folder, encoding: "utf8", timeout: 60000 });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  // The driver differs by design; the scenario, the task and the model are what make the pair.
+  assert.match(result.stdout, /Comparable: yes/);
+});
+
+test("a benchmark report pairs runs by scenario and pair id, and lists the unpaired ones", (t) => {
+  const folder = temp(t);
+  const save = (runId, condition, scenarioId, pairId, second) => {
+    fs.mkdirSync(path.join(folder, "evidence", runId), { recursive: true });
+    fs.writeFileSync(path.join(folder, "evidence", runId, "run-report.json"), JSON.stringify({ runId, condition, scenarioId, pairId, provider: "opencode", driver: { name: "d", version: "1" }, model: "m", status: "passed",
+      results: { accepted: true, acceptanceRate: 1, criteria: [] }, tokens: { total: 10, source: "provider-reported" }, timing: { startMs: 0, endMs: 5, durationMs: 5 }, evidence: { agentOutput: "raw agent output" }, createdAt: "2026-01-01T00:00:0" + second + "Z" }));
+  };
+  // Folder order puts the arms of different scenarios side by side.
+  save("a1", "vanilla", "s1", "p1", 1); save("a2", "vanilla", "s2", "p2", 2);
+  save("b1", "maestro", "s2", "p2", 3); save("b2", "maestro", "s1", "p1", 4);
+  save("c1", "maestro-adaptive", "s3", "p3", 5);
+  const result = spawnSync(process.execPath, [path.join(root, "bin/orquestrador-maestro.js"), "benchmark", "report", "--evidence", "evidence", "--output", "out", "--format", "all"], { cwd: folder, encoding: "utf8", timeout: 60000 });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const json = fs.readFileSync(path.join(folder, "out.json"), "utf8");
+  assert.doesNotMatch(json, /raw agent output/);
+  const report = JSON.parse(json);
+  assert.deepEqual(report.pairs.map((pair) => [pair.scenarioId, pair.vanilla.runId, pair.maestro.runId]).sort(), [["s1", "a1", "b2"], ["s2", "a2", "b1"]]);
+  const csv = fs.readFileSync(path.join(folder, "out.csv"), "utf8");
+  assert.equal(csv.trim().split("\n").length, 6);
+  assert.match(csv, /c1/);
+});
+
+test("routing evidence reads reports and history snapshots alike", () => {
+  const { sanitizeBenchmarkEvidence } = require("../runtime/interaction/routing-evidence");
+  const base = { provider: "codex", model: "m", tokens: { total: 1, source: "provider-reported" } };
+  const nested = sanitizeBenchmarkEvidence({ ...base, results: { accepted: true }, evidence: { publicClaimEligible: true }, timing: { durationMs: 5 } });
+  const flat = sanitizeBenchmarkEvidence({ ...base, accepted: true, publicClaimEligible: true, durationMs: 5 });
+  assert.deepEqual(flat, nested);
+  assert.equal(sanitizeBenchmarkEvidence(base).results.accepted, false);
+});
+
+test("the Claude read-only trial sends the prompt and runs in the requested folder", async () => {
+  const { runClaudeCodePoc, createChildProcessRunner } = require("../runtime/integrations/harness/claude-code-poc");
+  const calls = [];
+  await runClaudeCodePoc({ prompt: "leia o README", cwd: "/project" }, { maxCalls: 1, runner: async (argv, options) => { calls.push([argv, options]); return { ok: false, exitCode: 1, stdout: "", stderr: "" }; } });
+  assert.equal(calls[0][0].at(-1), "leia o README");
+  assert.equal(calls[0][1].cwd, "/project");
+  const { EventEmitter } = require("node:events");
+  let options;
+  const run = createChildProcessRunner({ spawn: (command, argv, given) => { options = given; const child = new EventEmitter(); setImmediate(() => child.emit("close", 0)); return child; } });
+  await run(["x"], { cwd: "/project" });
+  assert.equal(options.cwd, "/project");
+});
+
+test("uninstalling the interface twice says there is nothing left to remove", (t) => {
+  const home = temp(t);
+  const directory = path.join(home, "omp");
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory, ".maestro-omp-retained"), JSON.stringify({ omp: "1.0.0", bun: "1.0.0", installedAt: "2026-01-01T00:00:00Z" }));
+  const result = spawnSync(process.execPath, [path.join(root, "bin/maestro-cli.js"), "uninstall", "--dry-run"], { env: { ...process.env, HOME: home, USERPROFILE: home, MAESTRO_OMP_DIR: directory }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /Nada a remover/);
+  assert.doesNotMatch(result.stdout, /removidos/);
+});

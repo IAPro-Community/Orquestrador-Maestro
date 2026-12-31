@@ -68,6 +68,22 @@ describe('benchmark history', () => {
     assert.equal(summary.sharedScenarios, 0);
   });
 
+  it('compares the tool alone with Maestro running the same provider', () => {
+    const summary = compareConditionArms([
+      run({ condition: 'vanilla', provider: 'opencode', driver: { name: 'opencode', version: '1' } }),
+      run({ condition: 'maestro', provider: 'opencode', driver: { name: 'maestro', version: '2' } }),
+    ]);
+    assert.equal(summary.comparable, true);
+    assert.equal(summary.sharedScenarios, 1);
+  });
+
+  it('measures change over time only on scenarios present on both sides', () => {
+    const failed = { acceptanceRate: 0, accepted: false, criteria: [] };
+    const previous = [run({ condition: 'maestro' })];
+    const current = [run({ condition: 'maestro' }), run({ condition: 'maestro', scenarioId: 'new', results: failed })];
+    assert.equal(compareCurrentAgainstHistory(current, previous).deltas.find((item) => item.arm === 'B')?.acceptRateDelta, 0);
+  });
+
   it('counts shared scenarios across present arms', () => {
     const summary = compareConditionArms([
       run({ condition: 'vanilla', scenarioId: 'scenario-a' }),

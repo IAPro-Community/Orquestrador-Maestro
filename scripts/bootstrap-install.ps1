@@ -3,7 +3,8 @@ param()
 
 $ErrorActionPreference = "Stop"
 $package = "@iapro/orquestrador-maestro-cli"
-$packageVersion = "1.5.0-rc.0"
+# Always a published stable version: people run this file straight from main, also while a candidate is being tested.
+$packageVersion = "1.3.1"
 $bootstrapVersion = "2026.10.12.1"
 Write-Host "Orquestrador Maestro bootstrap $bootstrapVersion"
 

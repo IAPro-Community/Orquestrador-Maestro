@@ -765,7 +765,7 @@ The methodology above defines the paired conditions (`vanilla`, `maestro`, `maes
 
 Each arm records model/provider/version, driver, available tools, workspace isolation, context budget, token/cost source, duration, verification result and task acceptance result. Provider-reported incomplete usage stays incomplete; unknown values stay `null` or `undefined`, never invented.
 
-`benchmark-harness/src/metrics/history.ts` groups runs by arm and keeps history snapshots free of raw output and secrets. `benchmark-harness/src/metrics/comparison.ts` compares current and previous runs descriptively; it never converts a comparison into promotion eligibility. Unit tests, provider shims and descriptive history are not public performance claims. A public claim still requires paired, comparable, reproducible runs with at least 20 measured pairs, real providers and trusted token measurements.
+`benchmark-harness/src/metrics/history.ts` groups runs by arm and keeps history snapshots free of raw output and secrets. It also compares current and previous runs of the same arm. `benchmark-harness/src/metrics/comparison.ts` compares paired `vanilla` and `maestro` runs. Neither converts a comparison into promotion eligibility. Unit tests, provider shims and descriptive history are not public performance claims. A public claim still requires paired, comparable, reproducible runs with at least 20 measured pairs, real providers and trusted token measurements.
 
 ### 18.1 Descriptive A/B/C/D comparison (offline)
 

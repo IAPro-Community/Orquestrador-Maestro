@@ -92,6 +92,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help
@@ -254,6 +256,8 @@ jobs:
       - name: CLI smoke tests
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help
@@ -341,6 +345,8 @@ jobs:
       - name: CLI smoke tests
         run: |
           orquestrador-maestro version
+          maestro-cli --version
+          maestro-cli --help
           orquestrador-maestro memory --help
           orquestrador-maestro memory status
           orquestrador-maestro benchmark --help

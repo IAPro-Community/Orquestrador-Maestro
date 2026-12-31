@@ -17,8 +17,8 @@ function doctor({ env = process.env, exec = launcher.run, cwd = process.cwd() } 
   add("session-checks", isolated ? "ok" : "warn", isolated
     ? "Testes das sessões em cópia com escrita isolada e sem rede externa (bubblewrap)"
     : "Sem isolamento adicional dos testes da sessão", isolated ? undefined : "Só execute scripts locais de projetos de confiança. No Linux, confira o suporte a bubblewrap e namespaces.");
-  const nodeMajor = Number(process.versions.node.split(".")[0]);
-  nodeMajor >= 20 ? add("node", "ok", "Node " + process.versions.node) : add("node", "fail", "Node " + process.versions.node + " (precisa ≥ 20)", "Instale Node 20.19 ou mais novo.");
+  const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+  nodeMajor > 20 || (nodeMajor === 20 && nodeMinor >= 19) ? add("node", "ok", "Node " + process.versions.node) : add("node", "fail", "Node " + process.versions.node + " (precisa ≥ 20.19)", "Instale Node 20.19 ou mais novo.");
   const git = exec("git", ["--version"]);
   git.ok ? add("git", "ok", first(git.stdout)) : add("git", "fail", "git não encontrado", "Instale o Git: o Maestro isola cada tarefa em uma worktree.");
 

@@ -1512,7 +1512,7 @@ class MaestroApplication {
         : null;
       const routeOutcome = expectedRouting
         ? routeOutcomeRecord({
-            run: finalRun,
+            run: { ...finalRun, metadata: { ...(finalRun.metadata || {}), resolution: committedResolution, cognitiveTelemetry } },
             decision: expectedRouting,
             observed: routingObservation
           })

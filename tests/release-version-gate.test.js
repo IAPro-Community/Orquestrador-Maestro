@@ -16,8 +16,8 @@ test("release version gate validates all manifests and refuses stale versions", 
     "plugins/maestro-openai/plugin.json": JSON.stringify({version}),
     "plugins/maestro-openai/.codex-plugin/plugin.json": JSON.stringify({version}),
     "docs/product/CAPABILITY_MATRIX.json": JSON.stringify({product:{packageVersion:version}}),
-    "scripts/bootstrap-install.sh": 'PACKAGE_VERSION="'+version+'"\n',
-    "scripts/bootstrap-install.ps1": '$packageVersion = "'+version+'"\n',
+    "scripts/bootstrap-install.sh": 'PACKAGE_VERSION="1.1.0"\n',
+    "scripts/bootstrap-install.ps1": '$packageVersion = "1.1.0"\n',
     "CHANGELOG.md": "## "+version+" - 2026-01-01\n"
   };
   function write(name, content) {
@@ -29,9 +29,21 @@ test("release version gate validates all manifests and refuses stale versions", 
   assert.equal(checkReleaseVersion(root, version),version);
   assert.throws(() => checkReleaseVersion(root, "1.2.0"), /Requested version/);
   for (const [name, content] of Object.entries(files)) {
-    if (name === "package.json") continue;
+    if (name === "package.json" || name.startsWith("scripts/")) continue;
     write(name, content.replaceAll(version,"1.2.0-rc.20"));
     assert.throws(() => checkReleaseVersion(root, version), /mismatch|Missing changelog/);
     write(name, content);
   }
+  // A candidate never reaches the one-line installer; a stable release always does.
+  for (const [name, content] of Object.entries(files).filter(([name]) => name.startsWith("scripts/"))) {
+    for (const wrong of [version, "1.2.0", "1.0.1"]) {
+      write(name, content.replace("1.1.0", wrong));
+      assert.throws(() => checkReleaseVersion(root, version), /mismatch/, name + " " + wrong);
+    }
+    write(name, content);
+  }
+  for (const [name, content] of Object.entries(files)) write(name, content.replaceAll(version, "1.2.0"));
+  assert.throws(() => checkReleaseVersion(root, "1.2.0"), /mismatch/);
+  for (const [name, content] of Object.entries(files)) write(name, content.replaceAll(version, "1.2.0").replace("1.1.0", "1.2.0"));
+  assert.equal(checkReleaseVersion(root, "1.2.0"), "1.2.0");
 });

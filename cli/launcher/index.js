@@ -185,7 +185,7 @@ function uninstall({ env = process.env, dryRun = false } = {}) {
   const dir = dataDir(env);
   if (!fs.existsSync(dir)) return { ok: true, removed: false, dir };
   if (!ownsHost(dir)) {
-    if (ownsHost(dir, RETAINED)) return { ok: true, removed: false, retained: true, dir };
+    if (ownsHost(dir, RETAINED)) return { ok: true, ...(dryRun ? { dryRun: true } : {}), removed: false, retained: true, nothingToRemove: true, dir };
     return { ok: false, code: "UNINSTALL_NOT_OURS", message: "Recusado: " + dir + " não foi instalado por este launcher." };
   }
   if (dryRun) return { ok: true, dryRun: true, removed: false, retained: hasHostData(dir), dir };

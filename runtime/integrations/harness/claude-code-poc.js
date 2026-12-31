@@ -268,7 +268,7 @@ function blockedReport({ code, reason, argvFlags, maxTurns, runnerInvocations })
 async function runClaudeCodePoc(request = {}, options = {}) {
   const runner = options.runner;
   const maxTurns = clampMaxTurns(request.maxTurns);
-  const argvInfo = buildReadOnlyArgv({ maxTurns });
+  const argvInfo = buildReadOnlyArgv({ maxTurns, prompt: typeof request.prompt === "string" ? request.prompt : "" });
 
   if (typeof runner !== "function") {
     return blockedReport({ code: BLOCK_CODES.RUNNER_REQUIRED, reason: "no injected runner; the PoC never dispatches on its own", argvFlags: argvInfo.argvFlags, maxTurns, runnerInvocations: 0 });
@@ -362,11 +362,11 @@ async function runClaudeCodePoc(request = {}, options = {}) {
 function createChildProcessRunner({ executable = "claude", spawn } = {}) {
   const spawnFn = spawn || require("node:child_process").spawn;
   const CAP = 1_000_000;
-  return function runner(argv) {
+  return function runner(argv, { cwd } = {}) {
     return new Promise((resolve) => {
       let stdout = "";
       let stderr = "";
-      const child = spawnFn(executable, [...argv], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawnFn(executable, [...argv], { stdio: ["ignore", "pipe", "pipe"], ...(cwd ? { cwd } : {}) });
       child.stdout?.on("data", (chunk) => { if (stdout.length < CAP) stdout += chunk; });
       child.stderr?.on("data", (chunk) => { if (stderr.length < CAP) stderr += chunk; });
       child.on("error", (error) => resolve({ ok: false, exitCode: null, stdout, stderr: `${stderr}\n${error.message}` }));

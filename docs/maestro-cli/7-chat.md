@@ -15,7 +15,7 @@ O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenC
 
 ## Primeiro teste
 
-Use **Linux, Git, Node 20 ou superior**, um cliente já instalado e o `bubblewrap` com suporte a overlay e aos namespaces exigidos pelo sistema. O piloto testa o isolamento antes de abrir o cliente. Se o teste falhar, a abertura é interrompida. OMP e Nexus são opcionais.
+Use **Linux, Git, Node 20.19 ou superior**, um cliente já instalado e o `bubblewrap` com suporte a overlay e aos namespaces exigidos pelo sistema. O piloto testa o isolamento antes de abrir o cliente. Se o teste falhar, a abertura é interrompida. OMP e Nexus são opcionais.
 
 Na raiz Git de um projeto de confiança, verifique primeiro o que está instalado. A listagem não faz inferência e não confirma login, acesso ao modelo ou saldo.
 

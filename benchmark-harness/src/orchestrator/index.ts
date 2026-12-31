@@ -317,7 +317,7 @@ export async function orchestrateRun(
       pairId,
       replicate,
       model: driverOptions.model,
-      provider: activeDriver.name,
+      provider: activeDriver.runtimeProvider ?? activeDriver.name,
       scenarioHash: scenario.integrity?.scenarioHash,
       fixtureHash,
       condition: validCondition,

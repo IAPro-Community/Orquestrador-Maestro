@@ -29,7 +29,7 @@ const DENY_RULES = Object.freeze([
   Object.freeze({
     id: "deny:destructive-rm",
     description: "Forbid recursive removal of filesystem roots, home, or with --no-preserve-root.",
-    pattern: /(^|[\s;&|])rm\s+(-[a-zA-Z]*r[a-zA-Z]*f?|-[a-zA-Z]*f[a-zA-Z]*r?|--recursive|--force)\s+[^\n]*?(--no-preserve-root|(\/|~|\$HOME|%USERPROFILE%|\$env:USER_PROFILE))(?=$|[\s;&|/])/i
+    pattern: /(^|[\s;&|])rm\s+(-[a-zA-Z]*r[a-zA-Z]*f?|-[a-zA-Z]*f[a-zA-Z]*r?|--recursive|--force)\s+[^\n]*?(--no-preserve-root|(\/|~|\$HOME|%USERPROFILE%|\$env:USER_?PROFILE))(?=$|[\s;&|/])/i
   }),
   Object.freeze({
     id: "deny:secret-in-command",

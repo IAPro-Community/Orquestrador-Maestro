@@ -70,6 +70,11 @@ test("terminal route outcome is written to project feedback ledger", async (t) =
   assert.equal(rows[0].policyId, "evidence-based-model-routing-v1");
   assert.equal(rows[0].selectedModel, "recommended-model");
   assert.equal(outcome.run.metadata.routeOutcome.policyFingerprint, "f".repeat(64));
+  // The run's own telemetry reaches the ledger: without it cost and latency never count in the ranking.
+  const telemetry = outcome.run.metadata.cognitiveTelemetry;
+  assert.equal(Number.isFinite(telemetry.durationMs), true);
+  assert.equal(outcome.run.metadata.routeOutcome.durationMs, telemetry.durationMs);
+  assert.equal(rows[0].durationMs, telemetry.durationMs);
 });
 
 test("context performance preserves normalized contract metrics with provider-reported usage", async (t) => {

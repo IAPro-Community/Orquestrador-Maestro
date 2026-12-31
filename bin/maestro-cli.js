@@ -54,6 +54,10 @@ async function main(argv) {
   }
   if (command === "uninstall") {
     const result = launcher.uninstall({ dryRun: rest.includes("--dry-run") });
+    if (result.nothingToRemove) {
+      console.log("Nada a remover. Configurações e dados locais já estavam preservados em " + result.dir);
+      return 0;
+    }
     if (result.dryRun) {
       console.log("Plano (nada foi executado): " + (result.retained ? "remover OMP e Bun e preservar configurações e dados locais em " : "remover ") + result.dir);
       return 0;

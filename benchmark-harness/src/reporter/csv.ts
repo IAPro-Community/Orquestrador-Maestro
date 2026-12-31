@@ -161,6 +161,20 @@ export function generateCsvReport(report: BenchmarkReport): string {
     }
   }
 
+  for (const run of report.unpairedRuns ?? []) {
+    rows.push({
+      scenario: run.scenarioId,
+      condition: run.condition,
+      run: run.runId,
+      model: '',
+      tokens: run.tokens !== null ? String(run.tokens) : '',
+      duration: String(run.durationMs),
+      accepted: run.accepted ? 'true' : 'false',
+      evidence_gate: run.acceptanceRate === 1 ? 'pass' : 'fail',
+      claim_eligible: 'false',
+    });
+  }
+
   const lines = [CSV_HEADER, ...rows.map(rowToCsv)];
   return lines.join('\n');
 }
