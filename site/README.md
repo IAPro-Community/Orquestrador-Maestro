@@ -12,6 +12,8 @@ Site público em React/Docusaurus para GitHub Pages.
 
 ## Desenvolvimento
 
+Requer Node.js 22.13 ou superior. A CLI continua aceitando Node.js 20.19.
+
 ```bash
 cd site
 npm install

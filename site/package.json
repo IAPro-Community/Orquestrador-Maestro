@@ -11,7 +11,7 @@
     "start": "docusaurus start",
     "prebuild": "npm run generate",
     "build": "docusaurus build",
-    "postbuild": "node --test tests/doc-routes.test.mjs",
+    "postbuild": "node --test tests/doc-routes.test.mjs tests/html-minifier.test.mjs",
     "serve": "docusaurus serve",
     "check:router-parity": "node --test tests/router-parity.test.mjs"
   },
