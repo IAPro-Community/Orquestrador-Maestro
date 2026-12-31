@@ -147,6 +147,8 @@ class Memory {
       .replace(/(?:mysql|postgres|postgresql|mongodb):\/\/[^\s`"']+/gi, "[CONNECTION_STRING_REDACTED]")
       .replace(/\b(bearer)\s+(?=[A-Za-z._~+/-]*[0-9=])[A-Za-z0-9._~+/=-]{8,}/giu, "$1 [REDACTED]")
       .replace(/(api[_-]?key|token|secret|passwd|password|bearer)\\{0,7}["']?\s*[:=]\s*(?!\[REDACTED\])[^\s`"']+/giu, "$1=[REDACTED]")
+      // Command flags take the value after a space: --token VALUE.
+      .replace(/(-(?:[a-z0-9]{1,20}[-_]){0,4}(?:api[_-]?key|token|secret|passwd|password)\s+)(?![-\["'\\])[^\s`"'\\]+/giu, "$1[REDACTED]")
       .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]");
     const withoutContacts = redactEmails(text, "[EMAIL_REDACTED]")
       .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[PHONE_REDACTED]")

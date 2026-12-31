@@ -72,6 +72,26 @@ test("memory and diagnostics hide the whole credential, not just its first word"
     { tool: "x", nested: { accessToken: "[REDACTED]", password: "[REDACTED]", files: ["a.js"] } });
 });
 
+test("no combination of header, separator, quoting and JSON level shows a credential", () => {
+  const memory = Object.create(require("../orquestrador/bin/memory").Memory.prototype);
+  const { sanitizeDiagnostic } = require("../runtime/telemetry/diagnostic-sanitizer");
+  const headers = ["Bearer FAKE_CRED_1", "Basic dTpwYQ==", "Token FAKE_CRED_1", "OAuth FAKE_CRED_1", "FAKE_CRED_1",
+    ...["=", " = "].flatMap((eq) => [
+      `AWS4-HMAC-SHA256 Credential${eq}x/y, SignedHeaders${eq}host;x-amz-date, Signature${eq}FAKE_CRED_1`,
+      `AWS4-HMAC-SHA256 Credential${eq}x/y, Signature${eq}FAKE_CRED_1, SignedHeaders${eq}host;x-amz-date`,
+      `Digest username${eq}"u", response${eq}"FAKE_CRED_1"`, `Digest username${eq}"a\\"b", response${eq}"FAKE_CRED_1"`,
+      `Digest username${eq}"d\\\\u", response${eq}FAKE_CRED_1`, `OAuth oauth_token${eq}"FAKE_CRED_1", oauth_signature${eq}"FAKE_CRED_1"`])];
+  const after = ["", ";password=FAKE_CRED_1", "; password = FAKE_CRED_1", ", token=FAKE_CRED_1", " secret: FAKE_CRED_1", ";api_key=\"FAKE VALUE 1234\"", " --token FAKE_CRED_1"];
+  const levels = [(text) => text, (text) => `curl -H '${text}'`, (text) => JSON.stringify({ log: text }), (text) => JSON.stringify(JSON.stringify({ log: text })), (text) => JSON.stringify({ list: [text], n: 1 })];
+  const leaks = [];
+  for (const header of headers) for (const tail of after) for (const level of levels) for (const name of ["Authorization: ", "authorization=", "Proxy-Authorization : "]) {
+    const text = level(name + header + tail);
+    if (LEAK.test(memory.redactContent(text))) leaks.push("memory: " + text);
+    if (LEAK.test(sanitizeDiagnostic(text))) leaks.push("diagnostic: " + text);
+  }
+  assert.deepEqual(leaks, []);
+});
+
 test("credential redaction stays fast on long hostile input", () => {
   const memory = Object.create(require("../orquestrador/bin/memory").Memory.prototype);
   const { sanitizeDiagnostic } = require("../runtime/telemetry/diagnostic-sanitizer");
