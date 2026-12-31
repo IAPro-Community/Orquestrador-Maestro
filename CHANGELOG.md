@@ -105,6 +105,8 @@
 - Atualizar a partir de `~/.orquestrador-maestro` mantém as integrações ativadas.
 - O instalador de uma linha confirma que a versão existe no npm antes de alterar qualquer coisa.
 - `memory import` e o briefing ocultam credenciais.
+- Um arquivo de roteamento de skills inválido não derruba mais `go` e `route explain`: ele é ignorado com um aviso na saída de erro.
+- O pacote npm continua trazendo os testes do Benchmark Harness, porque o script `bench:test` publicado depende deles.
 
 ### Correções e execução durável já preparadas para a linha 1.5.0
 

@@ -1,9 +1,8 @@
 "use strict";
 
-const fs = require("node:fs");
 const os = require("node:os");
-const path = require("node:path");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { readRouterConfig } = require("./router-config");
 const { SkillRegistry } = require("../skills/registry");
 const { classifyComplexity } = require("./complexity-gate");
 
@@ -175,16 +174,7 @@ class SkillRouterV3 {
   }
 
   _loadJson(filename, fallback) {
-    const filePath = path.join(this.maestroRoot, filename);
-    if (!fs.existsSync(filePath)) return fallback;
-    try {
-      const info = fs.lstatSync(filePath);
-      if (!info.isFile() || info.isSymbolicLink() || info.size > 2 * 1024 * 1024) return fallback;
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : fallback;
-    } catch {
-      return fallback;
-    }
+    return readRouterConfig(this.maestroRoot, filename) || fallback;
   }
 
   get aliases() {

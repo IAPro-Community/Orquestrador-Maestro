@@ -25,7 +25,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { evaluateToolCall } = require("../../governance/tool-call-guard");
+const { evaluateToolCall, validateRawPath } = require("../../governance/tool-call-guard");
 const { appendAuditEntry } = require("../../governance/audit-ledger");
 
 const PRE_TOOL_USE_EVENT = "PreToolUse";
@@ -67,13 +67,15 @@ function projectRootFor(cwd, options) {
   }
 }
 
-// Relative names start at the current folder, not at the project root. A ".."
-// is left as it came, for the guard to refuse.
+// Relative names start at the current folder, not at the project root. A name
+// the guard refuses, or reads as absolute, is left as it came for it to judge.
 function fromCurrentFolder(toolInput, cwd) {
   const input = { ...toolInput };
-  const absolute = (value) => typeof value !== "string" || !value.trim() || path.isAbsolute(value) || value.startsWith("~") ||
-    value.includes("\0") || (process.platform === "win32" && value.includes(":")) || value.split(/[\\/]/u).includes("..")
-    ? value : path.join(cwd, value);
+  const absolute = (value) => {
+    const checked = validateRawPath(value);
+    return checked.rule || path.isAbsolute(checked.value) || (process.platform === "win32" && checked.value.includes(":"))
+      ? value : path.join(cwd, checked.value);
+  };
   for (const field of ["path", "paths", "file_path", "filePath", "_path", "_paths"]) {
     if (Object.hasOwn(input, field)) input[field] = Array.isArray(input[field]) ? input[field].map(absolute) : absolute(input[field]);
   }

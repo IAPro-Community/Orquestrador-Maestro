@@ -1,9 +1,8 @@
 "use strict";
 
-const fs = require("node:fs");
 const os = require("node:os");
-const path = require("node:path");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { readRouterConfig } = require("./router-config");
 const { discoverSkills } = require("../skills/discovery");
 
 /**
@@ -25,16 +24,7 @@ class IntentRouter {
 
   // Lazy-load config files
   _loadJson(filename) {
-    const filePath = path.join(this.maestroRoot, filename);
-    if (!fs.existsSync(filePath)) return null;
-    try {
-      const info = fs.lstatSync(filePath);
-      if (!info.isFile() || info.isSymbolicLink() || info.size > 2 * 1024 * 1024) return null;
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
+    return readRouterConfig(this.maestroRoot, filename);
   }
 
   get aliases() {

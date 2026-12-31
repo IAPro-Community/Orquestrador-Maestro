@@ -344,6 +344,7 @@ function evaluateToolCall(options = {}) {
 }
 
 module.exports = {
+  validateRawPath,
   evaluateToolCall,
   isMaestroActive,
   RULES,

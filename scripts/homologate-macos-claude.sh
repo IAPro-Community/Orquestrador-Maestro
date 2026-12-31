@@ -56,7 +56,6 @@ LOG_DIR="$OUTPUT_DIR/logs"
 mkdir -p "$LOG_DIR"
 CASES_RUN=0
 CASES_FAILED=0
-HOMOLOGATION_STATUS="pendente de execução em host alvo"
 
 cleanup() {
   if [ "${KEEP_HOMOLOGATION_HOME:-0}" != "1" ]; then
@@ -120,7 +119,6 @@ echo "homologate-macos-claude — issue #44 acceptance"
 echo "repo:   $ROOT_DIR"
 echo "output: $OUTPUT_DIR"
 echo "home:   $TEMP_HOME (throwaway)"
-echo "status: $HOMOLOGATION_STATUS"
 echo ""
 
 build_sandbox_bin
@@ -151,6 +149,16 @@ elif [ "${MAESTRO_HOMOLOGATION_FAKE_CLAUDE:-0}" = "1" ]; then
   CLAUDE_EVIDENCE="stub (fake claude executable; real Claude Code CLI absent)"
 fi
 echo "claude:  $CLAUDE_EVIDENCE"
+
+# What this run proves. Only a real Claude Code on macOS counts as the target.
+if [ "$(uname -s)" != "Darwin" ]; then
+  HOMOLOGATION_STATUS="executado fora do host alvo (macOS)"
+else
+  case "$CLAUDE_EVIDENCE" in
+    stub*|unavailable) HOMOLOGATION_STATUS="executado no host alvo, sem Claude Code real" ;;
+    *) HOMOLOGATION_STATUS="executado no host alvo com Claude Code" ;;
+  esac
+fi
 
 ########## Case 1: install into a throwaway HOME without sudo ##########
 if run_cli install --home-path "$TEMP_HOME" --non-interactive \

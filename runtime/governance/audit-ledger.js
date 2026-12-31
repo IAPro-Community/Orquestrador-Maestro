@@ -13,6 +13,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
+const { rotateFull } = require("./rotate-file");
 
 const MAX_LEDGER_BYTES = 1024 * 1024; // 1 MiB
 const MAX_READ_ENTRIES = 200;
@@ -152,9 +153,7 @@ function appendAuditEntry(workspacePath, entry, options = {}) {
       const existing = fs.lstatSync(file);
       if (existing.isSymbolicLink() || !existing.isFile() || existing.nlink !== 1) return fail("unsafe-ledger");
       // Full: keep it as the single previous file and start a new one, so recording never stops.
-      if (existing.size + lineBytes > MAX_LEDGER_BYTES) {
-        try { fs.renameSync(file, file + ".1"); } catch { return fail("ledger-full"); }
-      }
+      if (!rotateFull(file, lineBytes, MAX_LEDGER_BYTES)) return fail("ledger-full");
     } catch (error) {
       if (error.code !== "ENOENT") return fail("unsafe-ledger");
       // First record of this project: keep it out of the user's `git status`.

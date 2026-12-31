@@ -277,10 +277,15 @@ try { $branch = (git -C $RootDir branch --show-current 2>$null | Select-Object -
 $packageVersion = "unknown"
 try { $packageVersion = (Get-Content -LiteralPath (Join-Path $RootDir "package.json") -Raw | ConvertFrom-Json).version } catch { }
 
+# What this run proves. Only a real Claude Code on Windows counts as the target.
+$executionStatus = if (-not $isWindowsHost) { "executado fora do host alvo (Windows)" }
+  elseif (-not $claudeEvidence -or $claudeEvidence -match "^(stub|unavailable)") { "executado no host alvo, sem Claude Code real" }
+  else { "executado no host alvo com Claude Code" }
+
 $evidence = [ordered]@{
   schemaVersion = 1
   issue = 44
-  executionStatus = "pendente de execução em host alvo"
+  executionStatus = $executionStatus
   generatedAt = (Get-Date).ToUniversalTime().ToString("o")
   repository = [ordered]@{ sha = $sha; branch = $branch; packageVersion = $packageVersion }
   environment = [ordered]@{

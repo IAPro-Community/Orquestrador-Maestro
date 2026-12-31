@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { computePolicyDigest } = require("../integrations/openai/context-ledger");
 const { summarizeEvidence, routingDecision, collectEvidence } = require("./routing-strategy");
+const { rotateFull } = require("../governance/rotate-file");
 
 /**
  * Bridge between Versioned routing policy, observed RunStore outcomes and
@@ -16,7 +17,7 @@ function safeProjectId(value) {
 }
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
-const MAX_OBSERVATION_READ_BYTES = 2 * 1024 * 1024;
+const MAX_OBSERVATION_BYTES = 2 * 1024 * 1024; // of the current file and of the previous one
 
 function routingDirectory(projectRoot, safeId, { create = false } = {}) {
   let root;
@@ -65,9 +66,11 @@ function recordRoutingObservation({ projectRoot, projectId = "project", outcome 
     createdAt: new Date().toISOString()
   };
   const file = path.join(base, "outcomes.jsonl");
+  const buffer = Buffer.from(JSON.stringify(event) + "\n", "utf8");
   try {
     const existing = fs.lstatSync(file);
     if (existing.isSymbolicLink() || !existing.isFile()) return null;
+    if (!rotateFull(file, buffer.length, MAX_OBSERVATION_BYTES)) return null;
   } catch (error) {
     if (error.code !== "ENOENT") return null;
   }
@@ -76,7 +79,6 @@ function recordRoutingObservation({ projectRoot, projectId = "project", outcome 
     fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | O_NOFOLLOW, 0o600);
     const info = fs.fstatSync(fd);
     if (!info.isFile()) return null;
-    const buffer = Buffer.from(JSON.stringify(event) + "\n", "utf8");
     let written = 0;
     while (written < buffer.length) {
       const count = fs.writeSync(fd, buffer, written, buffer.length - written);
@@ -125,13 +127,7 @@ function recordAsRun({ entry }) {
   };
 }
 
-function readRoutingObservations({ projectRoot, projectId = "project", max = 1000 } = {}) {
-  if (typeof projectRoot !== "string" || !projectRoot.trim()) return [];
-  const safeId = safeProjectId(projectId);
-  if (!safeId) return [];
-  const base = routingDirectory(projectRoot, safeId);
-  if (!base) return [];
-  const file = path.join(base, "outcomes.jsonl");
+function readObservationFile(file, limit) {
   let fd;
   try {
     const existing = fs.lstatSync(file);
@@ -139,8 +135,7 @@ function readRoutingObservations({ projectRoot, projectId = "project", max = 100
     fd = fs.openSync(file, fs.constants.O_RDONLY | O_NOFOLLOW);
     const info = fs.fstatSync(fd);
     if (!info.isFile()) return [];
-    const limit = Number.isInteger(max) && max > 0 ? max : 1000;
-    const start = Math.max(0, info.size - MAX_OBSERVATION_READ_BYTES);
+    const start = Math.max(0, info.size - MAX_OBSERVATION_BYTES);
     const length = Math.max(0, info.size - start);
     const buffer = Buffer.alloc(length);
     let offset = 0;
@@ -164,6 +159,18 @@ function readRoutingObservations({ projectRoot, projectId = "project", max = 100
     return rows;
   } catch { return []; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+function readRoutingObservations({ projectRoot, projectId = "project", max = 1000 } = {}) {
+  if (typeof projectRoot !== "string" || !projectRoot.trim()) return [];
+  const safeId = safeProjectId(projectId);
+  if (!safeId) return [];
+  const base = routingDirectory(projectRoot, safeId);
+  if (!base) return [];
+  const limit = Number.isInteger(max) && max > 0 ? max : 1000;
+  const file = path.join(base, "outcomes.jsonl");
+  const current = readObservationFile(file, limit);
+  return current.length < limit ? [...readObservationFile(file + ".1", limit - current.length), ...current] : current;
 }
 
 function summarizeRoutingFeedback({ projectRoot, projectId = "project", catalog = [] } = {}) {
