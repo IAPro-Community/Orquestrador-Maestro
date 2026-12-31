@@ -1,0 +1,10 @@
+{
+  "name": "html-minifier-terser",
+  "version": "99.0.0-maestro.1",
+  "private": true,
+  "description": "Loads the patched html-minifier where Docusaurus requires the unmaintained html-minifier-terser.",
+  "main": "index.cjs",
+  "dependencies": {
+    "html-minifier": "5.6.4"
+  }
+}

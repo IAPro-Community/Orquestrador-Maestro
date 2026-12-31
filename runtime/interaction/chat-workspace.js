@@ -140,7 +140,7 @@ function discardCopy(loc, record) {
 
 function applyCopy(loc, record, proposal) {
   if (!inspectCopy(loc, record).patch.equals(proposal.patch)) throw fault("APPLY_STALE", "A proposta mudou.");
-  applyChange({ workspacePath: loc.tree, projectPath: loc.project, expectedPatch: proposal.patch,
+  return applyChange({ workspacePath: loc.tree, projectPath: loc.project, expectedPatch: proposal.patch,
     expectedRef: record.ref, conversationKey: loc.key });
 }
 

@@ -82,3 +82,11 @@ test("non-strings and oversized values are safe", () => {
   assert.ok(sanitizeDiagnostic("x".repeat(5000)).length <= 2000);
   assert.equal(sanitizeDiagnostic({}), "[object Object]");
 });
+
+test("preserveWhitespace keeps markdown layout while still redacting secrets", () => {
+  const input = "# Plan\n\n- token: ghp_" + "A".repeat(40) + "\n- next line\n";
+  const out = sanitizeDiagnostic(input, { preserveWhitespace: true, maxChars: 1000 });
+  assert.match(out, /^# Plan\n\n- token: /);
+  assert.match(out, /\n- next line\n$/);
+  assert.equal(out.includes("ghp_"), false);
+});

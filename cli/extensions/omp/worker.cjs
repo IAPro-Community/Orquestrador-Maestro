@@ -4,7 +4,7 @@
 const readline = require("node:readline");
 const { createRuntimeApplication } = require("../../shared-context");
 const { runMode, failureTail } = require("../../../runtime/interaction/session-modes");
-const { getProfile, getActive } = require("../../../runtime/interaction/profiles");
+const { getProfile, getActive, describe } = require("../../../runtime/interaction/profiles");
 const { total } = require("../../../runtime/telemetry/session-usage");
 const { sessionsOf, dropRun, recordPending, settleResult, lockProject } = require("../../../runtime/interaction/result-lifecycle");
 const { createActivityTracker } = require("../../../runtime/interaction/activity");
@@ -18,6 +18,17 @@ const { loadProfileV2 } = require("../../../runtime/interaction/task-session");
 
 // The plan is always shown; it only stops the flow when a mistake would be expensive.
 const needsApproval = (plan, level) => ["COMPLEX", "DEEP"].includes(level) || plan.files.length > 5 || plan.tests?.length > 0 || plan.steps?.length > 1;
+
+// The profile the user saw when authorizing. Another window may have changed the active one, or its file, since then.
+function confirmedProfile(start, active) {
+  const seen = start.shown?.profile;
+  const profile = getProfile(seen ? String(seen.id) : typeof start.profile === "string" ? start.profile : active.profile);
+  const now = describe(profile);
+  if (seen && ["planner", "executor", "reviewer", "review"].some(key => (seen[key] ?? null) !== (now[key] ?? null))) {
+    throw Object.assign(new Error("O perfil mudou depois da sua confirmação."), { code: "PROFILE_CHANGED" });
+  }
+  return profile;
+}
 
 async function main() {
   const projectPath = process.cwd();
@@ -83,8 +94,8 @@ async function main() {
     orchestrating = mode === "orchestrate";
     // Only use the exact roles displayed at confirmation. Never re-resolve them from disk or change accounts.
     const profile = orchestrating ? loadProfileV2(start.orchestrationProfile || {})
-      : withAccounts(getProfile(typeof start.profile === "string" ? start.profile : active.profile), start.accounts || {},
-        { ...(active.accounts || {}), ...(start.settings?.accounts || {}) });
+      : withAccounts(confirmedProfile(start, active), start.accounts || {},
+        { ...(start.shown?.accounts || active.accounts || {}), ...(start.settings?.accounts || {}) });
     const app = await createRuntimeApplication(projectPath);
     const tracker = createActivityTracker(text => emit("activity", { text }));
     unsubscribe = app.subscribe(event => {
@@ -106,8 +117,10 @@ async function main() {
       approvePlan: (plan, commands) => {
         const view = { objective: plan.objective, failureEvidence: plan.failureEvidence, files: plan.files, create: plan.create || [], tests: plan.tests || [], constraints: plan.constraints,
           acceptanceCriteria: plan.acceptanceCriteria, steps: (plan.steps || []).length > 1 ? plan.steps.map(step => step.objective) : [] };
-        if (!orchestrating && !needsApproval(plan, level)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
-        return question("approval-required", { plan: view, isolatedChecks: Boolean(require("../../../runtime/verification/session-command").isolationTool()), checks: commands.map(c => c.command) }, "approval", bool, false)
+        const isolatedChecks = Boolean(require("../../../runtime/verification/session-command").isolationTool());
+        // Without isolation, the project's scripts run code nobody has read yet with the user's own permissions.
+        if (!orchestrating && !needsApproval(plan, level) && (isolatedChecks || !commands.length)) { emit("plan", { plan: view }); return !controller.signal.aborted; }
+        return question("approval-required", { plan: view, isolatedChecks, checks: commands.map(c => c.command) }, "approval", bool, false)
           .then(value => value === CANCELLED ? false : value);
       },
       approveContinue: info => question("continue-required", { iteration: info.iteration, reason: info.reason, failure: info.failure, callsRemaining: info.callsRemaining, diagnostic: info.diagnostic }, "continue", bool, false)

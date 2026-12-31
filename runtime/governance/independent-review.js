@@ -1,9 +1,16 @@
 "use strict";
 
 const { extractAssistantText } = require("../providers/provider-output");
+const { evaluateCognitiveBudget } = require("./change-governance");
 
 function reviewRequired(policy) {
   return policy?.reviewRequirement === "independent" && Number(policy?.maxReviewers ?? 1) > 0;
+}
+
+// Does this project's policy, as it is now, demand an independent review for a change of this risk?
+function reviewRequiredForRisk(governance, { changeClass, highRisk } = {}) {
+  if (!governance?.features?.independentReview) return false;
+  return reviewRequired(evaluateCognitiveBudget({ changeClass, risk: highRisk ? "high" : undefined }, governance.cognitiveBudget));
 }
 
 function bounded(value, maxChars) {
@@ -85,4 +92,4 @@ function parseReviewResult(stdout) {
   }
 }
 
-module.exports = { reviewRequired, buildReviewPrompt, parseReviewResult };
+module.exports = { reviewRequired, reviewRequiredForRisk, buildReviewPrompt, parseReviewResult };

@@ -4,10 +4,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { capabilities } = require("../../core");
 const { MaestroApplication, ProviderRegistry } = require("../maestro-application");
 const { JsonFileRunStore } = require("../../store");
+const { checkpointResumePlan } = require("../../resolution/checkpoint/resume-state");
+const { captureGitState } = require("../../resolution/checkpoint/git-state");
 
 class Adapter {
   constructor(id, exitCode = 0, evidence = undefined) {
@@ -38,10 +41,10 @@ class Adapter {
   }
 }
 
-function createApp(root, adapters) {
+function createApp(root, adapters, filePath = path.join(root, "runs.json")) {
   return new MaestroApplication({
     projectRoot: root,
-    store: new JsonFileRunStore({ filePath: path.join(root, "runs.json") }),
+    store: new JsonFileRunStore({ filePath }),
     providers: new ProviderRegistry(adapters),
     skills: { get: () => null }
   });
@@ -84,6 +87,56 @@ test("provider handoff creates a checkpoint and continues the same semantic task
   assert.ok(firstRun);
   assert.equal((await app.listArtifacts({ runId: firstRun.id })).some((artifact) => artifact.type === "CHECKPOINT"), true);
   assert.equal((await app.store.listEvents({ runId: firstRun.id })).some((event) => event.type === "provider.handoff"), true);
+});
+
+test("provider handoff checkpoint binds the workspace git state", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-handoff-git-"));
+  const runGit = (args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")} failed: ${result.stderr}`);
+  };
+  runGit(["init"]);
+  runGit(["config", "user.email", "test@example.com"]);
+  runGit(["config", "user.name", "Test"]);
+  fs.writeFileSync(path.join(root, "tracked.txt"), "baseline\n");
+  runGit(["add", "."]);
+  runGit(["commit", "-m", "baseline"]);
+
+  const primary = new Adapter("primary", 1);
+  const fallback = new Adapter("fallback", 0);
+  const app = createApp(root, [primary, fallback], path.join(root, ".orquestrador", "runtime", "runs.json"));
+  const outcome = await app.executeTaskWithHandoff({
+    providerId: "primary",
+    providerFallbacks: ["fallback"],
+    description: "Complete task in git workspace",
+    semanticTaskId: "handoff-git-task",
+    semanticTask: { id: "handoff-git-task", objective: "Complete task", acceptanceCriteria: ["tests pass"] },
+    evidence: [{ type: "test", content: "deterministic verifier evidence", acceptanceCriterion: "tests pass", producer: "test-suite", confidence: 100 }],
+    verificationCommands: [passCommand]
+  });
+  assert.equal(outcome.handoff.providerSwitches, 1);
+
+  const runs = await app.listRuns({ taskId: "handoff-git-task" });
+  const firstRun = runs.find((run) => run.providerId === "primary");
+  assert.ok(firstRun);
+  const artifact = (await app.listArtifacts({ runId: firstRun.id })).find((item) => item.type === "CHECKPOINT");
+  assert.ok(artifact);
+  const binding = artifact.metadata?.git;
+  assert.ok(binding);
+  assert.equal(binding.complete, true);
+  assert.match(binding.head, /^[0-9a-f]{40}$/);
+  assert.match(binding.worktreeHash, /^[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(artifact.metadata).includes(root), false);
+
+  // The project does not ignore .orquestrador/. Maestro's own records are not a change of the project.
+  const status = () => spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout;
+  assert.match(status(), /\.orquestrador\//);
+  const resume = () => checkpointResumePlan(artifact.metadata, { allowedProviders: ["primary", "fallback"], currentGit: captureGitState(root) });
+  assert.equal(resume().gitBinding, "verified");
+  assert.equal(resume().resumable, true);
+  fs.writeFileSync(path.join(root, "tracked.txt"), "changed\n");
+  assert.equal(resume().reason, "CHECKPOINT_STALE_WORKTREE");
+  assert.equal(resume().resumable, false);
 });
 
 test("deterministic validation failure does not switch provider", async () => {

@@ -286,7 +286,9 @@ class DynamicInterviewer {
         });
       }
 
-      if (p.isCancel(answer) || answer === "skip" || answer === "q") {
+      // Cancelling stops the command; only an explicit skip goes on with what is known.
+      if (p.isCancel(answer)) return Object.freeze({ ...this.buildSpec(), status: "CANCELLED" });
+      if (answer === "skip" || answer === "q") {
         p.note("Prosseguindo com ambiguidade residual.", "Aviso");
         break;
       }

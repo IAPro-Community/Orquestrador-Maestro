@@ -12,6 +12,7 @@ const { CapturePolicy, POLICIES } = require("../lib/capture-policy.js");
 const { resolveGitContext, resolveProjectRoot, resolveRepositoryId } = require("../lib/git-context.js");
 const { isTrulyVerified, isValidScope, isObservationVisible, resolveObservationScope, rankObservations } = require("../lib/visibility.js");
 const { withLock, getLockPath } = require("../lib/lock.js");
+const { redactEmails, redactJwt, redactQuotedSecrets, redactAuthorization, redactBasic, redactPrivateKeys } = require("../lib/linear-redaction.js");
 
 const SAFE_DESTINATIONS = [
   "DEV/CONTEXT.md",
@@ -40,6 +41,9 @@ const PROMPT_INJECTION_PATTERNS = [
   /<script>/i,
   /\{\{[\s\S]*?\}\}/
 ];
+
+// A field with one of these names holds a credential, whatever its value looks like.
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|credentials?|private[_-]?key)$/i;
 
 class Memory {
   constructor(options = {}) {
@@ -138,17 +142,21 @@ class Memory {
 
   redactContent(content) {
     if (typeof content !== "string") return content;
-    return content
+    // Whole values first: schemes, quotes and key blocks included.
+    // A GitHub token keeps its own label, also after "token:".
+    const labelled = content.replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[GITHUB_TOKEN_REDACTED]");
+    const text = redactBasic(redactAuthorization(redactQuotedSecrets(redactPrivateKeys(labelled, "[PRIVATE_KEY_REDACTED]"), "[REDACTED]"), "[REDACTED]"), "[REDACTED]")
       .replace(/(?:mysql|postgres|postgresql|mongodb):\/\/[^\s`"']+/gi, "[CONNECTION_STRING_REDACTED]")
-      .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization|bearer)\s*[:=]\s*[^\s`"']+/giu, "$1=[REDACTED]")
-      .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]")
-      .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g, "[EMAIL_REDACTED]")
+      .replace(/\b(bearer)\s+(?=[A-Za-z._~+/-]*[0-9=])[A-Za-z0-9._~+/=-]{8,}/giu, "$1 [REDACTED]")
+      .replace(/(api[_-]?key|token|secret|passwd|password|bearer)\\{0,7}["']?\s*[:=]\s*(?!\[(?:GITHUB_TOKEN_)?REDACTED\])[^\s`"']+/giu, "$1=[REDACTED]")
+      // Command flags take the value after a space: --token VALUE.
+      .replace(/(-(?:[a-z0-9]{1,20}[-_]){0,4}(?:api[_-]?key|token|secret|passwd|password)\s+)(?![-\["'\\])[^\s`"'\\]+/giu, "$1[REDACTED]")
+      .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[PATH_REDACTED]");
+    const withoutContacts = redactEmails(text, "[EMAIL_REDACTED]")
       .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[PHONE_REDACTED]")
-      .replace(/\b\d{3}[-]?\d{2}[-]?\d{4}\b/g, "[SSN_REDACTED]")
-      .replace(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT_REDACTED]")
-      .replace(/-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g, "[PRIVATE_KEY_REDACTED]")
+      .replace(/\b\d{3}[-]?\d{2}[-]?\d{4}\b/g, "[SSN_REDACTED]");
+    return redactJwt(withoutContacts, "[JWT_REDACTED]")
       .replace(/(?:sk-|pk-|rk-|sk-ant-|sk-proj-)[A-Za-z0-9_-]{20,}/g, "[API_KEY_REDACTED]")
-      .replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[GITHUB_TOKEN_REDACTED]")
       .replace(/\bglpat-[A-Za-z0-9_-]{20,}/g, "[GITLAB_TOKEN_REDACTED]")
       .replace(/\bAIza[A-Za-z0-9_-]{35}\b/g, "[GOOGLE_KEY_REDACTED]")
       .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[AWS_KEY_REDACTED]")
@@ -163,7 +171,8 @@ class Memory {
     if (typeof value === "string") return this.redactContent(value);
     if (Array.isArray(value)) return value.map(item => this.redactValue(item));
     if (value && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.redactValue(item)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+        [key, SENSITIVE_KEY.test(key) && item !== null && item !== "" ? "[REDACTED]" : this.redactValue(item)]));
     }
     return value;
   }
@@ -952,10 +961,21 @@ class Memory {
           for (const field of IMPORTABLE_FIELDS) {
             if (raw[field] !== undefined) known[field] = raw[field];
           }
+          // Ids of the observations merged into this one: kept as history, never as free text.
+          if (Array.isArray(raw.consolidatedFrom) && raw.consolidatedFrom.length <= 1000 &&
+              raw.consolidatedFrom.every(id => typeof id === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(id))) {
+            known.consolidatedFrom = [...raw.consolidatedFrom];
+          }
           if (known.scope && typeof known.scope === "object") {
             const { promoted, ...scope } = known.scope;
             known.scope = scope;
           }
+          // Before redaction, which could break up the very text this looks for.
+          if (this.detectInjectionDeep(known)) throw new Error("Potential prompt injection detected in content");
+          // Same redaction as a local capture: an imported file is not trusted to be free of credentials.
+          known.summary = this.redactContent(known.summary);
+          if (known.details) known.details = this.truncateDetails(this.redactContent(known.details));
+          for (const field of ["files", "tags", "source"]) if (known[field] !== undefined) known[field] = this.redactValue(known[field]);
           const candidate = {
             ...known,
             project: projectId,

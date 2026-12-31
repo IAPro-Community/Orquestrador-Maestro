@@ -7,6 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { classifyTask } = require("../lib/task-classifier.js");
 const { resolveGitContext, shouldUseMemory } = require("../lib/git-context.js");
 const slices = require("../lib/context-slices.js");
+const { redactEmails, redactJwt } = require("../lib/linear-redaction.js");
 
 const DEFAULT_MAX_CHARS = 16000;
 const MAX_MAX_CHARS = 64000;
@@ -121,11 +122,10 @@ function parseArgs(argv) {
 }
 
 function sanitizeContent(content) {
-  return content
+  const text = content
     .replace(/(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)\s*[:=]\s*[^\s`"']+/giu, "$1=[redigido]")
-    .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[caminho local redigido]")
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g, "[email redigido]")
-    .replace(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[JWT redigido]")
+    .replace(/(?:[A-Za-z]:[\\/]|\/Users\/|\/home\/|\/root\/)[^\s`"']+/gu, "[caminho local redigido]");
+  return redactJwt(redactEmails(text, "[email redigido]"), "[JWT redigido]")
     .replace(/-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g, "[chave privada redigida]")
     .replace(/(?:sk-|pk-|rk-|sk-ant-|sk-proj-)[A-Za-z0-9_-]{20,}/g, "[chave de API redigida]")
     .replace(/(?:ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}/g, "[token GitHub redigido]")
@@ -140,8 +140,29 @@ function sanitizeContent(content) {
     .replace(/\.env[^a-zA-Z0-9]/gi, "[arquivo env redigido]");
 }
 
+const MAX_BRIEF_SOURCE_BYTES = 512 * 1024;
+
 function readUtf8(filePath) {
-  return sanitizeContent(fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n").trim());
+  try {
+    const info = fs.lstatSync(filePath);
+    if (!info.isFile() || info.isSymbolicLink()) return "";
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (!opened.isFile()) return "";
+      const limit = Math.min(MAX_BRIEF_SOURCE_BYTES, opened.size);
+      const buffer = Buffer.alloc(limit);
+      let length = 0;
+      while (length < limit) {
+        const read = fs.readSync(fd, buffer, length, limit - length, null);
+        if (!read) break;
+        length += read;
+      }
+      return sanitizeContent(buffer.subarray(0, length).toString("utf8").replace(/\r\n/g, "\n").trim());
+    } finally { fs.closeSync(fd); }
+  } catch {
+    return "";
+  }
 }
 
 function isSafeRegularFile(filePath) {
@@ -190,9 +211,15 @@ function collectMarkdownFiles(root) {
 
   const result = [];
   const pending = [root];
-  while (pending.length > 0) {
+  let visited = 0;
+  const MAX_VISITED_ENTRIES = 4096;
+  const MAX_RESULTS = 256;
+  while (pending.length > 0 && visited < MAX_VISITED_ENTRIES && result.length < MAX_RESULTS) {
     const current = pending.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    let entries;
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (++visited > MAX_VISITED_ENTRIES || result.length >= MAX_RESULTS) break;
       const fullPath = path.join(current, entry.name);
       const relative = path.relative(root, fullPath).replace(/\\/g, "/");
       if (isExcluded(relative)) {
@@ -651,7 +678,7 @@ function buildBrief(options) {
         const selected = [];
 
         for (const obs of memResults) {
-          const entry = `- [${isTrulyVerified(obs) ? "verified" : "unverified"}] ${sanitizeMemoryEntry(obs.summary)}`;
+          const entry = `- [${isTrulyVerified(obs) ? "verified" : "unverified"}] ${sanitizeMemoryEntry(mem.redactContent(obs.summary))}`;
           if (usedMemory + entry.length > budget.memoryChars) break;
           selected.push(entry);
           usedMemory += entry.length;

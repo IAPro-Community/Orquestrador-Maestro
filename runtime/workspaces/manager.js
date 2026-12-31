@@ -77,18 +77,32 @@ class WorkspaceManager {
       // The checkout also materializes committed credentials and symlinks. Exclude
       // those from the visible session tree before its baseline is recorded.
       const index = (await runGit(["ls-files", "-z"], directory)).split("\0").filter(Boolean);
+      const root = fs.realpathSync(directory);
       let filtered = false;
+      const drop = (file, full) => {
+        if (fs.realpathSync(path.dirname(full)) !== path.dirname(root + path.sep + file)) throw new Error("session path outside workspace");
+        fs.unlinkSync(full);
+        filtered = true;
+      };
+      const links = [];
       for (const file of index) {
         const full = path.join(directory, file);
         const info = fs.lstatSync(full, { throwIfNoEntry: false });
-        if (info && (info.isSymbolicLink() || (info.isFile() && isSensitivePath(file)))) {
-          if (fs.realpathSync(path.dirname(full)) !== path.dirname(fs.realpathSync(directory) + path.sep + file)) {
-            throw new Error("session path outside workspace");
-          }
-          fs.unlinkSync(full);
-          filtered = true;
-        }
+        if (info?.isSymbolicLink()) links.push([file, full]);
+        else if (info?.isFile() && isSensitivePath(file)) drop(file, full);
       }
+      // A link to another versioned path of the copy is part of the project and its build may need it. Any other link
+      // could reach the original checkout, the home folder or Git's own metadata. Judged once, before any is removed:
+      // the target of a chain is its final destination.
+      const tracked = new Set(index);
+      const inside = full => {
+        try {
+          const target = path.relative(root, fs.realpathSync(full)).split(path.sep).join("/");
+          if (!target || path.isAbsolute(target) || target === ".." || target.startsWith("../")) return false;
+          return tracked.has(target) || index.some(name => name.startsWith(target + "/"));
+        } catch { return false; } // dangling or cyclic
+      };
+      for (const [file, full] of links.filter(([file, full]) => isSensitivePath(file) || !inside(full))) drop(file, full);
       return Object.freeze({ id: sessionId, path: directory, filtered, isolated: true, repositoryPath: repositoryRoot, ref });
     } catch (error) {
       try { await runGit(["worktree", "remove", "--force", directory], repositoryRoot); } catch { /* Best-effort rollback. */ }
@@ -100,7 +114,7 @@ class WorkspaceManager {
     // Staged or modified credential files stay out of the copy, like untracked ones.
     const changed = await runGit(["diff", "--name-only", "--no-renames", "-z", "HEAD"], repositoryRoot);
     const excluded = changed.split("\0").filter(file => file && isSensitivePath(file)).map(file => `:(top,exclude,literal)${file}`);
-    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
+    const patch = await runGit(["diff", "--binary", "--no-renames", "--no-color", "-U3", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", ":/", ...excluded], repositoryRoot, { encoding: null });
     if (patch.length > 0) await runGit(["apply", "--binary", "--whitespace=nowarn", "-"], worktreePath, { input: patch });
     const untracked = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], repositoryRoot, { encoding: null });
     for (const relativePath of untracked.toString("utf8").split("\0").filter(Boolean)) {

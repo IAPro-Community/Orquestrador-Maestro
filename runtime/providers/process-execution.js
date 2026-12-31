@@ -3,6 +3,7 @@
 const { spawn } = require("node:child_process");
 const { spawnProvider } = require("../runs/provider-lifetime");
 const { ownProcessGroup, signalManagedProcess } = require("./managed-process");
+const { resolveCommand } = require("./windows-command");
 const { isDeniedCommand } = require("../governance/policy-enforcer");
 const { wrapWithAccount, createBannerFilter } = require("../accounts/nexus");
 
@@ -53,6 +54,25 @@ function emit(onEvent, type, data) {
   }
 }
 
+// The approved Goal deadline is checked where the call really starts: everything awaited before may have used it up.
+function assertBeforeDeadline(deadline) {
+  if (deadline === undefined || deadline === Infinity || Date.now() < deadline) return;
+  const error = new Error(`GOAL_DEADLINE_EXPIRED: the approved Goal time ended at ${new Date(deadline).toISOString()}, before the provider was launched. No call was made.`);
+  error.code = "GOAL_DEADLINE_EXPIRED";
+  throw error;
+}
+
+// A provider runs in its own process group, so it would outlive the CLI. Whatever ends this process
+// (a prompt library calling process.exit on Ctrl+C, an uncaught error) takes its providers with it.
+const running = new Set();
+let exitHook = false;
+function trackUntilExit(child) {
+  running.add(child);
+  if (exitHook) return;
+  exitHook = true;
+  process.on("exit", () => { for (const entry of running) { try { signalManagedProcess(entry, "SIGKILL"); } catch { /* already gone */ } } });
+}
+
 function startProcess({ executable: nativeExecutable, args: nativeArgs, request, providerId }) {
   const prompt = requiredPrompt(request);
   // A resolved Nexus account runs the same official CLI inside that account's profile.
@@ -72,13 +92,17 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     error.rule = denial.rule;
     throw error;
   }
-  const child = spawnProvider(executable, commandArgs, {
+  const native = resolveCommand(executable);
+  assertBeforeDeadline(request.deadline);
+  const child = spawnProvider(native.command, [...native.prefix, ...commandArgs], {
     cwd: request.workspacePath,
     env: safeEnvironment(request.environment),
     shell: false,
     detached: ownProcessGroup,
     stdio: ["ignore", "pipe", "pipe"]
   });
+
+  trackUntilExit(child);
 
   let stdout = "";
   let stderr = "";
@@ -97,6 +121,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
   const finish = (partial) => {
     if (settled) return;
     settled = true;
+    running.delete(child);
     if (timeout) clearTimeout(timeout);
     if (escalation) clearTimeout(escalation);
     if (terminationDeadline) clearTimeout(terminationDeadline);
@@ -175,9 +200,10 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
   }
   if (timeoutMs) {
     timeout = setTimeout(() => {
+      if (settled || cancelled) return;
       timedOut = true;
       terminate();
-    }, timeoutMs);
+    }, request.deadline === undefined ? timeoutMs : Math.max(1, Math.min(timeoutMs, request.deadline - Date.now())));
   }
 
   emit(request.onEvent, "provider.started", { providerId, pid: child.pid, command: executable });
@@ -186,7 +212,7 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
     pid: child.pid,
     result,
     cancel() {
-      if (!settled) {
+      if (!settled && !timedOut) {
         cancelled = true;
         terminate();
       }
@@ -197,7 +223,8 @@ function startProcess({ executable: nativeExecutable, args: nativeArgs, request,
 function detectExecutable({ executable, args = [], providerId, timeoutMs = 5000 }) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn(executable, [...args, "--version"], { shell: false, detached: ownProcessGroup, env: safeEnvironment(), stdio: ["ignore", "pipe", "pipe"] }); }
+    const native = resolveCommand(executable);
+    try { child = spawn(native.command, [...native.prefix, ...args, "--version"], { shell: false, detached: ownProcessGroup, env: safeEnvironment(), stdio: ["ignore", "pipe", "pipe"] }); }
     catch { resolve(Object.freeze({id:providerId,installed:false,executable,error:"DETECTION_SPAWN_FAILED"})); return; }
     let stdout = "", stderr = "", settled = false;
     const done = result => {
@@ -223,7 +250,8 @@ function detectExecutable({ executable, args = [], providerId, timeoutMs = 5000 
 // UTF-8 response is never usable as a catalogue or proof of model identity.
 function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 1024 * 1024 } = {}) {
   return new Promise(resolve => {
-    const child = spawn(executable, args, { cwd, env: safeEnvironment(), shell: false, detached: ownProcessGroup,
+    const native = resolveCommand(executable);
+    const child = spawn(native.command, [...native.prefix, ...args], { cwd, env: safeEnvironment(), shell: false, detached: ownProcessGroup,
       stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     const chunks = [];
     let bytes = 0, settled = false;
@@ -241,12 +269,12 @@ function runProbe(executable, args, { cwd, timeoutMs = 15000, maxBytes = 4 * 102
     const timer = setTimeout(() => finish("ETIMEDOUT", true), timeoutMs);
     child.stdout.on("data", chunk => {
       bytes += chunk.length;
-      if (bytes > maxBytes) finish("OUTPUT_LIMIT", true);
-      else chunks.push(chunk);
+      if (bytes > maxBytes) { finish("OUTPUT_LIMIT", true); return; }
+      chunks.push(chunk);
     });
     child.once("error", error => finish(error.code || "SPAWN_FAILED"));
     child.once("close", code => finish(code));
   });
 }
 
-module.exports = { detectExecutable, startProcess, safeEnvironment, runProbe };
+module.exports = { detectExecutable, startProcess, assertBeforeDeadline, safeEnvironment, runProbe };

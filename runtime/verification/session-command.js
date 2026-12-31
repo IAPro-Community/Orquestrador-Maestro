@@ -25,6 +25,22 @@ function hideDockerHome() {
     .filter(dir => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).flatMap(dir => ["--tmpfs", dir]);
 }
 
+// Checks may run code an AI has just written, and their output goes back to it. They see the system and the project, not
+// the folders where clients, SSH and cloud tools keep credentials.
+const PRIVATE = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".config/gh", ".config/gcloud", ".password-store", ".local/share/keyrings",
+  ".claude", ".claude.json", ".codex", ".gemini", ".local/share/opencode", ".netrc", ".npmrc", ".pypirc", ".git-credentials"];
+function hidePrivateHome(homes = [os.homedir(), process.env.NEXUS_REAL_HOME]) {
+  const mounts = [];
+  for (const home of new Set(homes.filter(Boolean))) for (const name of PRIVATE) {
+    let target, info;
+    try { target = fs.realpathSync(path.join(home, name)); info = fs.statSync(target); } catch { continue; }
+    if (process.execPath.startsWith(target + path.sep)) continue; // Node itself must stay reachable
+    if (info.isDirectory()) mounts.push("--tmpfs", target);
+    else if (info.isFile()) mounts.push("--ro-bind", "/dev/null", target);
+  }
+  return mounts;
+}
+
 // Older bubblewrap or kernels have no overlay support: dependencies are then mounted read-only.
 function overlaySupported() {
   const bin = isolationTool();
@@ -69,8 +85,8 @@ function sessionCommand(command, args, cwd, env, projectPath) {
     if (/^(?:HOME|USERPROFILE|NEXUS_.*|MAESTRO_.*|XDG_.*|GIT_.*|NPM_CONFIG_.*|TMUX.*|SSH_.*|DBUS_.*|CODEX_HOME|CLAUDE_CONFIG_DIR)$/i.test(key)) continue;
     clean[key] = value;
   }
-  return { command: bin, env: clean, args: [...base, ...hideDockerHome(), "--bind", tree, tree, ...dependencyMounts(projectPath, tree),
+  return { command: bin, env: clean, args: [...base, ...hideDockerHome(), ...hidePrivateHome(), "--bind", tree, tree, ...dependencyMounts(projectPath, tree),
     "--ro-bind", metadata, metadata, "--chdir", tree, "--", command, ...args] };
 }
 
-module.exports = { sessionCommand, isolationTool, dependencyMounts, hideDockerHome };
+module.exports = { sessionCommand, isolationTool, dependencyMounts, hideDockerHome, hidePrivateHome };

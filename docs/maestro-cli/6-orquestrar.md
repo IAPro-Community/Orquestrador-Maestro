@@ -1,5 +1,7 @@
 # 6. Orquestrar
 
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
+
 **Orquestrar é opcional e vale por conversa.** Quem trabalha no Codex comum continua usando o Codex como antes. A tela descrita aqui pertence ao Maestro CLI com OMP. Os modos Automático, Só planejar e OMP puro mantêm a preferência anterior. A instalação por si só não ativa o fluxo.
 
 ## Experimente sem gastar cota de modelo
@@ -23,7 +25,7 @@ maestro-cli orchestrate --conversation cadastro "Migrar autenticação"
 maestro-cli orchestrate --conversation cadastro --review
 ```
 
-Use de 1 a 64 letras ASCII, números, hífens ou sublinhados no nome. Sem nome, usa-se a conversa padrão do terminal daquele projeto, separada das conversas OMP. Para outro projeto, repita `--project-path ../meu-projeto`. Com os binários desta versão, `orquestrador-maestro orchestrate` é equivalente. A partir deste clone, use `node bin/maestro-cli.js orchestrate`. No terminal a opção **Limpar preferências desta conversa** restaura a escolha automática. O próprio comando solicita orquestração.
+Use de 1 a 64 letras ASCII, números, hífens ou sublinhados no nome. Sem nome, usa-se a conversa padrão do terminal daquele projeto, separada das conversas OMP. Para outro projeto, repita `--project-path ../meu-projeto`. `orquestrador-maestro orchestrate` é equivalente. No terminal a opção **Limpar preferências desta conversa** restaura a escolha automática. O próprio comando solicita orquestração.
 
 ## Como funciona a descoberta
 
@@ -42,12 +44,13 @@ A [inspeção local](../../runtime/interaction/project-brief.js) lista linguagen
 
 | Tipo de pedido | Prioridade | Ordem de tentativa na seleção |
 | --- | --- | --- |
-| Ajuste pontual ou simples | Econômico | Claude Haiku → GPT Luna → Gemini Neon Low |
-| Pedido comum | Equilíbrio | Claude Sonnet → Gemini Neon Medium → GPT Luna |
-| Complexo ou amplo, como migração de autenticação | Profundo | Claude Opus → Gemini Neon XHigh → Gemini Neon High |
+| Ajuste pontual ou simples | Mediano, depois forte | Claude Sonnet → GPT Sol → Gemini Neon Medium |
+| Pedido comum, complexo ou amplo | Forte, depois mediano | Claude Opus → GPT Astra → Gemini Neon XHigh → Gemini Neon High |
+
+A prioridade **Econômico** usa a primeira linha em todo pedido; **Profundo** usa a segunda. Modelos leves, como Haiku e Luna, nunca são sugeridos para planejar. Se só houver modelos leves, o Maestro avisa e espera você fixar um planejador.
 
 - Três arquivos citados elevam o nível mínimo para comum, oito para complexo e vinte para amplo. Termos de risco podem elevar o nível mesmo com um arquivo.
-- O executor automático prioriza Haiku, Luna e DeepSeek Flash pelo OpenCode, nessa ordem. Ele aplica o plano aprovado na cópia. O mesmo modelo pode ocupar dois papéis com permissões diferentes.
+- O executor automático prioriza Haiku, Luna e DeepSeek Flash pelo OpenCode, nessa ordem, e depois um modelo mediano. Um modelo forte só executa se você o fixar. O histórico de execuções muda a ordem apenas entre modelos da mesma faixa. Ele aplica o plano aprovado na cópia. O mesmo modelo pode ocupar dois papéis com permissões diferentes.
 - O revisor opcional por risco entra em tarefas complexas ou amplas e em planos com três ou mais arquivos. A revisão consome uma chamada adicional. Se o diff contiver dados binários, estiver fora de UTF-8 ou ultrapassar 20 mil caracteres, a revisão é bloqueada. Divida o pedido. O Maestro executa as verificações do projeto independentemente da revisão por IA.
 - Se nenhum ID preferido estiver disponível, a tela identifica o primeiro compatível e avisa que o desempenho é desconhecido. As regras não medem preços, qualidade ou saldo real. Um modelo fixado manualmente e ausente bloqueia a sugestão até você rever a escolha.
 - Escolher outra prioridade libera o planejador fixo. No terminal, `--preference economy`, `--preference balanced` e `--preference deep` valem para um pedido e preservam o executor e o revisor. Para substituir a combinação inteira naquele pedido, use um [perfil](3-modelos-e-contas.md) com `--profile ID` ou `--profile-file arquivo.json`.

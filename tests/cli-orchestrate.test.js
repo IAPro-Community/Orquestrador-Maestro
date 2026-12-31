@@ -148,12 +148,12 @@ test("named terminal conversations remember role choices and isolate pending wor
   assert.match(preview, /Prévia[\s\S]*autenticação[\s\S]*opus[\s\S]*haiku[\s\S]*Configuração mantida/);
   // Planner -> Claude -> Opus, save. No inference or edits in configuration.
   const output = run(f, [...chat, "--configure"], "3\n2\n3\n1\n");
-  assert.match(output, /Configuração salva.*[\s\S]*claude-opus-5-5/);
+  assert.match(output, /Configuração salva.*[\s\S]*claude-opus-5-6/);
   assert.equal(fs.existsSync(path.join(f.home, "claude-calls.log")), false);
   const describe = args => JSON.parse(run(f, [...args, "--discover", "--json", task]));
-  assert.equal(describe(chat).profile.planner.model, "claude-opus-5-5");
-  assert.equal(describe(other).profile.planner.model, "claude-sonnet-5-5");
-  assert.equal(describe([...chat, "--preference", "economy"]).profile.planner.model, "claude-haiku-5-5");
+  assert.equal(describe(chat).profile.planner.model, "claude-opus-5-6");
+  assert.equal(describe(other).profile.planner.model, "claude-opus-5-6");
+  assert.equal(describe([...chat, "--preference", "economy"]).profile.planner.model, "claude-sonnet-5-6");
   assert.match(run(f, [...chat, task], "sim\nsim\n"), /APPLY_PENDING.*--conversation cadastro/);
   assert.match(run(f, [...other, "--review"]), /Nenhum resultado/);
   assert.match(run(f, [...chat, "--review"], "descartar\n"), /descartado/);

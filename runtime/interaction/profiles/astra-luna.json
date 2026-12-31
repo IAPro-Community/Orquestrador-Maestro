@@ -1,0 +1,4 @@
+{ "version": 2, "id": "astra-luna",
+  "planner":  { "provider": "codex", "model": "gpt-6.3-astra" },
+  "executor": { "provider": "codex", "model": "gpt-6-luna" },
+  "limits": { "planMaxTurns": 8, "implementMaxTurns": 16, "timeoutMs": 600000 } }

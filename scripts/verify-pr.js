@@ -79,8 +79,8 @@ if (packResult.status !== 0) {
     const report = JSON.parse(packResult.stdout.toString());
     assert(Array.isArray(report) && report.length === 1 && Array.isArray(report[0].files), "Invalid npm pack report");
     const forbidden = report[0].files.map(file => file.path).filter(p =>
-      /(?:^|\/)(?:DEV|\.omx|\.local|node_modules|\.evidence)(?:\/|$)/i.test(p) ||
-      /^docs\/(?:product-review|evidence)\//i.test(p) || /\.tgz$/i.test(p));
+      /(?:^|\/)(?:DEV|\.omx|\.local|\.superpowers|node_modules|\.evidence)(?:\/|$)/i.test(p) ||
+      /^docs\/(?:product-review|evidence|superpowers)\//i.test(p) || /\.tgz$/i.test(p));
     assert(forbidden.length === 0, "Forbidden package entries: " + forbidden.join(", "));
     console.log("  ✓ npm pack --dry-run passed");
   });
@@ -192,8 +192,8 @@ runCheck("install-state module exports", () => {
 });
 
 console.log("\n9. No private roots tracked");
-runCheck("No .omx, .local, or DEV in git tracked files", () => {
-  const result = spawnSync("git", ["ls-files", ".omx", ".local", "DEV"], {
+runCheck("No .omx, .local, .superpowers, docs/superpowers or DEV in git tracked files", () => {
+  const result = spawnSync("git", ["ls-files", ".omx", ".local", ".superpowers", "docs/superpowers", "DEV"], {
     cwd: rootDir,
     encoding: "utf8",
     shell: false

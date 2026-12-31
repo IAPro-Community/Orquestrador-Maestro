@@ -89,7 +89,7 @@ test("reconciliation provider failures cannot fall through to legacy refinement"
   const { interview, requests } = stub("opencode", (_, n) => n === 1 ? success(discovery) : failure);
   await assert.rejects(interview.runBatch(), e => e.code === "PROVIDER_MODEL_UNAVAILABLE");
   assert.equal(requests.length, 2);
-  assert.ok(requests.every(q => q.sessionStage === undefined));
+  assert.ok(requests.every(q => q.sessionStage === "plan"), "OpenCode plans read-only like the other clients");
 });
 
 test("only malformed output is retried, a later auth failure stops immediately", async () => {

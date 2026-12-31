@@ -25,15 +25,18 @@ function inspectProject(root, task = "") {
     if (names.has("package.json")) {
       try {
         const stat = fs.lstatSync(manifest);
-        if (!stat.isFile() || stat.size > 1024 * 1024) throw Error();
-        pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw Error();
+        const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error();
+        pkg = parsed;
       } catch { invalidManifest = true; }
     }
     const checks = inferCommands(pkg).map(check => check.command);
     const targets = [...new Set([...task.matchAll(/(?:^|\s)@([A-Za-z0-9_][A-Za-z0-9_./-]{0,239})/g)]
       .map(match => match[1]).filter(file => !ignore(file) && !file.split("/").includes("..")))].slice(0, 12);
+    const deps = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
     const frameworks = ["react", "vue", "next", "express", "svelte", "@angular/core"]
-      .filter(name => pkg?.dependencies?.[name] || pkg?.devDependencies?.[name]);
+      .filter(name => deps(pkg?.dependencies)[name] || deps(pkg?.devDependencies)[name]);
     return { languages, frameworks, checks, invalidManifest, hasInstructions: names.has("AGENTS.md"),
       workspaces: Boolean(pkg?.workspaces || names.has("pnpm-workspace.yaml")),
       targets: targets.map(file => ({ file, listed: names.has(file) })) };
@@ -43,7 +46,7 @@ function inspectProject(root, task = "") {
 function describeProject(info) {
   if (!info) return "Abra a raiz Git para inspecionar o projeto.";
   const stack = [...info.languages, ...info.frameworks, ...(info.workspaces ? ["monorepo"] : [])];
-  const checks = info.invalidManifest ? "package.json indisponível" : info.checks.join(", ") || "nenhuma verificação npm detectada";
+  const checks = [...(info.invalidManifest ? ["package.json indisponível"] : []), ...info.checks].join(", ") || "nenhuma verificação detectada";
   return ["Projeto", stack.join(", ") || "linguagem não identificada", checks,
     ...info.targets.map(target => target.file + (target.listed ? " encontrado" : " não listado"))].join(" · ");
 }

@@ -159,3 +159,17 @@ test("parseArgs mantém erro para --task sem valor seguinte (token inválido)", 
   assert.throws(() => parseArgs(["brief", "--task"]), /exige um valor/u);
   assert.throws(() => parseArgs(["brief", "--task", "--json"]), /exige um valor/u);
 });
+
+test("context brief bounds oversized markdown sources instead of reading them unbounded", () => {
+  const fs = require("node:fs"); const os = require("node:os"); const path = require("node:path");
+  const { spawnSync } = require("node:child_process");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-brief-size-"));
+  try {
+    fs.writeFileSync(path.join(root, "AGENTS.md"), "A".repeat(600 * 1024));
+    const cli = path.join(__dirname, "../orquestrador/bin/context-brief.js");
+    const result = spawnSync(process.execPath, [cli, "brief", "--project-path", root, "--task", "test", "--json"], { encoding: "utf8", timeout: 20000 });
+    assert.equal(result.status, 0, result.stderr);
+    const parsed = JSON.parse(result.stdout);
+    assert.ok(parsed.content.length <= 16000);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

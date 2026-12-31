@@ -84,3 +84,43 @@ test("PlanArtifactStore.writePlanArtifact overwrites existing PLAN.md", async ()
 
   fs.rmSync(workspacePath, { recursive: true, force: true });
 });
+
+test("PlanArtifactStore rejects traversal mission IDs and symlinked PLAN.md", async () => {
+  const workspacePath = makeTmpDir();
+  const outside = makeTmpDir();
+  try {
+    const store = new PlanArtifactStore({ workspacePath });
+    assert.throws(() => store.planArtifactPath(".."), /opaque identifier/u);
+    assert.throws(() => store.planArtifactPath("a..b"), /opaque identifier/u);
+    assert.throws(() => store.planArtifactPath("a/b"), /opaque identifier/u);
+    await assert.rejects(() => store.writePlanArtifact("mission-ok", "x".repeat(2 * 1024 * 1024 + 1)), /2 MiB/u);
+    const dir = path.join(workspacePath, "DEV", "MISSIONS", "mission-symlink");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(outside, "PLAN.md"), "outside");
+    fs.symlinkSync(path.join(outside, "PLAN.md"), path.join(dir, "PLAN.md"));
+    await assert.rejects(() => store.readPlanArtifact("mission-symlink"), /regular file/u);
+    await assert.rejects(() => store.writePlanArtifact("mission-symlink", "# plan"), /regular file/u);
+  } finally {
+    fs.rmSync(workspacePath, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("PlanArtifactStore rejects hardlinked PLAN.md without truncating the original", { skip: process.platform === "win32" }, async () => {
+  const workspacePath = makeTmpDir();
+  const outside = makeTmpDir();
+  try {
+    const store = new PlanArtifactStore({ workspacePath });
+    const dir = path.join(workspacePath, "DEV", "MISSIONS", "mission-hardlink");
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(outside, "target.md");
+    fs.writeFileSync(target, "ORIGINAL\n");
+    fs.linkSync(target, path.join(dir, "PLAN.md"));
+    await assert.rejects(() => store.writePlanArtifact("mission-hardlink", "NEW\n"), /regular file/u);
+    assert.equal(fs.readFileSync(target, "utf8"), "ORIGINAL\n");
+    await assert.rejects(() => store.readPlanArtifact("mission-hardlink"), /regular file/u);
+  } finally {
+    fs.rmSync(workspacePath, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

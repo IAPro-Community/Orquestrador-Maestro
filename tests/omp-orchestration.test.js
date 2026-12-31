@@ -8,7 +8,7 @@ const options = { skip: process.platform === "win32", timeout: 90000 };
 
 describe("OMP orchestration", { concurrency: 3 }, () => {
   it("discovers roles for one task only and cancels without launching a worker", options, async t => {
-    const s = await openUi(t);
+    const s = await openUi(t, { confirmPlans: false });
     // This fixture has an unmanaged CLI login, so the automatic suggestion may include Claude.
     fs.writeFileSync(path.join(s.f.tmp, "bin", "nexus"), "#!/usr/bin/env node\nconsole.log(process.argv[2] === 'version' ? 'IAPro Nexus 1.4.0' : '[]');\n");
     await s.say("", "Modo", "Orquestrar", "Ativar nesta conversa");
@@ -16,7 +16,7 @@ describe("OMP orchestration", { concurrency: 3 }, () => {
     const before = fs.readFileSync(path.join(dir, "interaction-state.json"), "utf8");
     assert.equal(JSON.parse(before).mode, "maestro");
     await s.say("corrigir cadastro", "Mudar preferência", "Profundo", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /claude\/claude-opus-5-5/);
+    assert.match(s.dialogs.at(-1).title, /claude\/claude-opus-5-6/);
     assert.equal(s.children.length, 0);
     assert.deepEqual(s.calls(), []);
     assert.deepEqual(s.notes.at(-1), ["editor", "corrigir cadastro"]);
@@ -103,12 +103,12 @@ describe("Orchestration belongs to the conversation", () => {
 
   it("a partial draft can be cancelled, and changing only this request does not change later routing", options, async t => {
     const s = await openUi(t, { mode: "orchestrate" });
-    await s.say("", "Modelos desta conversa", "Prioridade", "Profundo", "Cancelar");
-    await s.say("validar nome", "Ajustar modelos", "Planejador ·", "claude", "claude-opus", "Conferir seleção", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /só neste pedido[\s\S]*opus.*fixado manualmente/);
+    await s.say("", "Modelos desta conversa", "Prioridade", "Econômico", "Cancelar");
+    await s.say("validar nome", "Ajustar modelos", "Planejador ·", "claude", "claude-sonnet", "Conferir seleção", "Cancelar");
+    assert.match(s.dialogs.at(-1).title, /só neste pedido[\s\S]*sonnet.*fixado manualmente/);
     await s.say("validar nome", "Cancelar");
-    assert.match(s.dialogs.at(-1).title, /sonnet/);
-    assert.doesNotMatch(s.dialogs.at(-1).title, /opus/);
+    assert.match(s.dialogs.at(-1).title, /opus/);
+    assert.doesNotMatch(s.dialogs.at(-1).title, /sonnet|fixado manualmente/);
     assert.equal(s.children.length, 0);
   });
 

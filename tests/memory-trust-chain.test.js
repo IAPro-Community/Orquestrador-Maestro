@@ -735,3 +735,18 @@ test("rankObservations does not boost forged bare verified:true observations", (
   assert.equal(ranked[0].obs.id, "trusted-1");
   assert.equal(ranked[0].score - ranked[1].score, 10);
 });
+
+test("import keeps the ids of consolidated observations and nothing that is not an id", () => {
+  const { tmpDir, memory } = makeMemory();
+  try {
+    const row = (id, consolidatedFrom) => ({ schemaVersion: 1, id, timestamp: new Date().toISOString(), project: "p1", type: "discovery", summary: "Ok " + id, scope: { level: "repository", repositoryId: "r" }, consolidatedFrom });
+    const ids = ["obs_aaaaaaaaaaaaaaaa", "obs_bbbbbbbbbbbbbbbb"];
+    const res = memory.importData("p1", JSON.stringify({ observations: [row("obs_cccccccccccccccc", ids), row("obs_dddddddddddddddd", ["free text here"])] }));
+    assert.equal(res.imported, 2);
+    const back = Object.fromEntries(memory.search("p1", {}).map(o => [o.id, o]));
+    assert.deepEqual(back.obs_cccccccccccccccc.consolidatedFrom, ids);
+    assert.equal(back.obs_dddddddddddddddd.consolidatedFrom, undefined);
+  } finally {
+    cleanup(tmpDir);
+  }
+});

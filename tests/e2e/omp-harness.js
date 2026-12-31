@@ -13,6 +13,9 @@ const skip = !iso ? "MAESTRO_OMP_ISO not set" :
   !fs.existsSync(path.join(iso, "node_modules/.bin/bun")) ? "isolated OMP not installed" :
   process.platform === "win32" ? "tmux driver is POSIX-only" : false;
 
+// The CI job that installs OMP must fail, not pass, when these flows would be skipped.
+if (skip && process.env.MAESTRO_OMP_E2E_REQUIRED === "1") throw new Error("OMP e2e required but unavailable: " + skip);
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tmux = (...args) => execFileSync("tmux", args, { encoding: "utf8" });
 

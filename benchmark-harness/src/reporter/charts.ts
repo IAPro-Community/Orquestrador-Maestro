@@ -34,6 +34,10 @@ export function generateAcceptanceBarChart(report: BenchmarkReport): string {
     conditions.push('Maestro Focus');
     values.push(report.summary.acceptanceRates.maestroFocus * 100);
   }
+  if (report.summary.acceptanceRates.maestroAdaptive !== undefined) {
+    conditions.push('Maestro Adaptive');
+    values.push(report.summary.acceptanceRates.maestroAdaptive * 100);
+  }
 
   lines.push(`  x-axis [${conditions.map((c) => `"${sanitizeLabel(c)}"`).join(', ')}]`);
   lines.push(`  y-axis "Acceptance Rate (%)" 0 --> 100`);
@@ -82,6 +86,12 @@ export function generateTokenBoxPlot(report: BenchmarkReport): string {
     means.push(Math.round(tokens.maestroFocus.mean));
     p25s.push(Math.round(tokens.maestroFocus.p25));
     p75s.push(Math.round(tokens.maestroFocus.p75));
+  }
+  if (tokens.maestroAdaptive) {
+    conditions.push('Maestro Adaptive');
+    means.push(Math.round(tokens.maestroAdaptive.mean));
+    p25s.push(Math.round(tokens.maestroAdaptive.p25));
+    p75s.push(Math.round(tokens.maestroAdaptive.p75));
   }
 
   lines.push(`  x-axis [${conditions.map((c) => `"${sanitizeLabel(c)}"`).join(', ')}]`);

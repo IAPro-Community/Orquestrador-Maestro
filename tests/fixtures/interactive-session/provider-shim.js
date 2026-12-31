@@ -77,9 +77,9 @@ if (kind === "agy") {
   const allowed = (args.find(arg => arg.startsWith("--allowedTools=")) || "").slice(15).split(",");
   const denied = (args.find(arg => arg.startsWith("--disallowedTools=")) || "").slice(18).split(",");
   if (!args.includes("--print") || !args.includes("--model") || !denied.includes("Bash") || args.includes("--dangerously-skip-permissions")) process.exit(21);
-  const reported = scenario === "claude-mismatch" ? "claude-opus-5-5" : model;
+  const reported = scenario === "claude-mismatch" ? "claude-opus-5-6" : model;
   if (process.env.SHIM_NEXUS_PROFILE) fs.appendFileSync(path.join(process.env.HOME, "claude-profiles.log"), process.env.SHIM_NEXUS_PROFILE + "\n");
-  emit({ type: "system", subtype: "init", model: reported });
+  emit({ type: "system", subtype: "init", model: reported, session_id: "ses_claude_simulated" });
   if (scenario === "claude-oauth-expired") {
     // Real Claude Code 2.1.x envelope when the OAuth login expired: synthetic assistant turn + error result.
     const message = "Failed to authenticate: OAuth session expired and could not be refreshed";
@@ -157,8 +157,8 @@ if (kind === "agy") {
     text = "feito";
   }
   fs.appendFileSync(path.join(process.env.HOME, "claude-calls.log"), (planning ? (prompt.includes("REVISÃO SOMENTE LEITURA") ? "review" : "plan") : "implement") + "\n");
-  emit({ type: "assistant", message: { model: reported, role: "assistant", content: [{ type: "text", text }] } });
-  emit({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 11, output_tokens: 7 },
+  emit({ type: "assistant", message: { model: reported, role: "assistant", content: [{ type: "text", text }] }, session_id: "ses_claude_simulated" });
+  emit({ type: "result", subtype: "success", is_error: false, result: text, session_id: "ses_claude_simulated", usage: { input_tokens: 11, output_tokens: 7 },
     modelUsage: { [reported]: {} } });
 } else if (kind === "codex") {
   // Mirrors `codex exec --json`: no model on stdout; the model lives only in the session record under CODEX_HOME.

@@ -10,8 +10,10 @@ function deriveDependencies(tasks) {
   if (!Array.isArray(tasks)) return {};
   const map = {};
   for (const task of tasks) {
-    if (task && typeof task.id === "string") {
-      map[task.id] = Array.isArray(task.dependsOn) ? [...task.dependsOn] : [];
+    if (task && typeof task.id === "string" && task.id.trim()) {
+      map[task.id] = Array.isArray(task.dependsOn)
+        ? [...new Set(task.dependsOn.filter((dep) => typeof dep === "string" && dep.trim()))]
+        : [];
     }
   }
   return Object.freeze(map);
@@ -36,10 +38,10 @@ function validateDAG(tasks, externalDependenciesMap = null) {
   }
 
   const errors = [];
-  const taskIds = new Set(tasks.map((t) => (t && t.id)).filter(Boolean));
+  const taskIds = new Set(tasks.map((t) => (t && typeof t.id === "string" ? t.id : null)).filter(Boolean));
   const dependencies = deriveDependencies(tasks);
 
-  if (externalDependenciesMap && typeof externalDependenciesMap === "object") {
+  if (externalDependenciesMap && typeof externalDependenciesMap === "object" && !Array.isArray(externalDependenciesMap)) {
     for (const [id, deps] of Object.entries(externalDependenciesMap)) {
       const canonical = dependencies[id] || [];
       const depsArr = Array.isArray(deps) ? deps : [];
@@ -52,8 +54,11 @@ function validateDAG(tasks, externalDependenciesMap = null) {
     }
   }
 
+  const seenIds = new Set();
   for (const task of tasks) {
     if (!task || typeof task.id !== "string") continue;
+    if (seenIds.has(task.id)) errors.push(`DUPLICATE_TASK_ID: task ${task.id} is declared more than once`);
+    seenIds.add(task.id);
     const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
     for (const dep of deps) {
       if (dep === task.id) {

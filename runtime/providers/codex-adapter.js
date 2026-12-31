@@ -49,8 +49,28 @@ class CodexAdapter extends ProviderAdapter {
   }
 
   supportsReadOnlyReview() { return true; }
+  async sessionCapabilities() {
+    const caps = await this.capabilities();
+    return Object.freeze({
+      explicitModelSelection: Boolean(caps.modelSelection && typeof this.supportsExplicitModelLock === "function" && typeof this.observeModelLock === "function"),
+      sessionManagement: false,
+      streamingEvents: caps.streaming && caps.structuredEvents,
+      toolExecution: caps.sandboxControl || caps.toolApproval,
+      permissionControl: Boolean(caps.sandboxControl),
+      interruption: true,
+      contextInjection: true,
+      usageMetrics: true,
+      accountManagement: false,
+      nonInteractiveExecution: caps.headless
+    });
+  }
 
   async execute(request) {
+    if ((request.sessionId && request.freshSession !== true) || request.continue === true) {
+      const error = new Error("SESSION_RESUME_UNSUPPORTED: this adapter cannot resume a provider session");
+      error.code = "SESSION_RESUME_UNSUPPORTED";
+      throw error;
+    }
     const args = [...this.commandPrefixArgs, "exec", "--json", "--color", "never"];
     if (request.model && request.model !== "default") args.push("--model", request.model);
     if (request.sessionStage) args.push(...codexSessionArgs(request.sessionStage));

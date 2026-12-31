@@ -5,7 +5,7 @@ const { safeEnvironment } = require("../providers/process-execution");
 const { ownProcessGroup,signalManagedProcess } = require("../providers/managed-process");
 const crypto = require("node:crypto");
 const { sanitizeTerminalError, toPersistedTerminalIdentity } = require("./terminal-persistence");
-const { isDeniedCommand } = require("../governance/policy-enforcer");
+const { isDeniedArgv } = require("../governance/policy-enforcer");
 
 function terminalId() { return `terminal-${crypto.randomUUID()}`; }
 
@@ -91,7 +91,7 @@ class TerminalManager {
     if (typeof command !== "string" || !command) throw new TypeError("command is required");
     if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) throw new TypeError("args must be an array of strings");
     // Same SEC-03 deny policy as the provider spawn path.
-    const denial = isDeniedCommand([command, ...args].join(" "));
+    const denial = isDeniedArgv(command, args);
     if (denial) {
       const error = new Error(`Denied by ${denial.rule}: ${denial.description}`);
       error.code = "POLICY_DENIED";

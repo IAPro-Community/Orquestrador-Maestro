@@ -195,8 +195,8 @@ describe("OMP TUI", { concurrency: 3 }, () => {
     await choose(o, /Pronto/);
     await o.waitFor(/Aplicado/);
     o.type("/jobs");
-    const jobs = await o.waitFor(/maestro-implement/);
-    assert.match(jobs, /agy\/gemini-4-neon-medium/);
+    const jobs = await o.waitFor(/Background Jobs[\s\S]*maestro-implement/);
+    assert.match(jobs, /agy\/gemini-4-neon-high/);
     assert.match(jobs, /opencode\/deepseek-v4\.1-flash/);
     assert.doesNotMatch(jobs.slice(jobs.indexOf("Background Jobs")), /TASK_MARKER_E2E|form\.js/);
     assert.equal(o.inferences().length, 0);
@@ -217,7 +217,7 @@ describe("OMP TUI", { concurrency: 3 }, () => {
   });
   test("first launch: configures itself; typing is enough", O, async t => {
     const o = await startOmp({ firstRun: true }); t.after(o.stop);
-    await o.waitFor(/Maestro · claude-haiku-5-5 \(conta claude:work\)/); await o.waitFor(/Mock 1/);
+    await o.waitFor(/Maestro · claude-opus-5-6 \(conta claude:work\) \+ claude-haiku-5-5/); await o.waitFor(/Mock 1/);
     o.type("corrigir cadastro");
     await authorise(o);
     await choose(o, /Pronto/);

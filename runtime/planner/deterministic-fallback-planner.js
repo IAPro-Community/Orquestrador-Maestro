@@ -10,6 +10,9 @@ class DeterministicFallbackPlanner {
 
     const objective = missionBrief.objective.trim();
     const requirements = missionBrief.requirements || [];
+    // A task names its skills; the router hands over whole records, primary first. A named skill
+    // is mandatory for the Run and a small task accepts only one, so the plan names the primary.
+    const requiredSkills = resolvedSkills.map((skill) => typeof skill === "string" ? skill : skill?.id).filter(Boolean).slice(0, 1);
     const lowerObj = objective.toLowerCase();
     const tasks = [];
     let counter = 1;
@@ -27,7 +30,7 @@ class DeterministicFallbackPlanner {
         type: "analyze",
         dependsOn: [],
         requiredCapabilities: ["documentation"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Target documentation layout identified"]
@@ -40,7 +43,7 @@ class DeterministicFallbackPlanner {
         type: "documentation",
         dependsOn: ["task-1"],
         requiredCapabilities: ["documentation"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Documentation written and validated"]
@@ -53,7 +56,7 @@ class DeterministicFallbackPlanner {
         type: "analyze",
         dependsOn: [],
         requiredCapabilities: ["testing", "architecture"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Test runners and helper conventions identified"]
@@ -66,7 +69,7 @@ class DeterministicFallbackPlanner {
         type: "test",
         dependsOn: ["task-1"],
         requiredCapabilities: ["testing"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "medium",
         risk: "low",
         acceptanceCriteria: ["All new tests pass successfully"]
@@ -79,7 +82,7 @@ class DeterministicFallbackPlanner {
         type: "analyze",
         dependsOn: [],
         requiredCapabilities: ["frontend"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Component hierarchy designed"]
@@ -92,7 +95,7 @@ class DeterministicFallbackPlanner {
         type: "ui",
         dependsOn: ["task-1"],
         requiredCapabilities: ["frontend"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "medium",
         risk: "low",
         acceptanceCriteria: ["UI renders according to requirements"]
@@ -105,7 +108,7 @@ class DeterministicFallbackPlanner {
         type: "analyze",
         dependsOn: [],
         requiredCapabilities: ["architecture", "backend"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Conventions and module layout established"]
@@ -118,7 +121,7 @@ class DeterministicFallbackPlanner {
         type: "persistence",
         dependsOn: ["task-1"],
         requiredCapabilities: ["backend", "database"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "medium",
         risk: isDangerous ? "critical" : "low",
         acceptanceCriteria: ["Data access and domain logic implemented"]
@@ -131,7 +134,7 @@ class DeterministicFallbackPlanner {
         type: "api",
         dependsOn: ["task-2"],
         requiredCapabilities: ["backend"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "medium",
         risk: isDangerous ? "high" : "low",
         acceptanceCriteria: ["API endpoints operational"]
@@ -144,7 +147,7 @@ class DeterministicFallbackPlanner {
         type: "test",
         dependsOn: ["task-3"],
         requiredCapabilities: ["testing"],
-        requiredSkills: resolvedSkills,
+        requiredSkills,
         complexity: "simple",
         risk: "low",
         acceptanceCriteria: ["Test suite covers new functionality"]

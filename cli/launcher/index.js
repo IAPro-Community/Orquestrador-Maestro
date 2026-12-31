@@ -8,6 +8,7 @@ const { spawnSync, spawn } = require("node:child_process");
 
 const root = path.resolve(__dirname, "../..");
 const { maestroHome } = require("../../runtime/config/maestro-paths");
+const { resolveCommand } = require("../../runtime/providers/windows-command");
 const compat = require("../extensions/omp/compat.json");
 const extensionFile = path.join(root, "cli/extensions/omp/maestro.mjs");
 const hostModelFile = path.join(root, "cli/extensions/omp/host-model.mjs");
@@ -41,7 +42,8 @@ function dataDir(env = process.env) {
 }
 
 function run(command, args, { env, timeout = 15000, cwd } = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout, shell: false, env: { ...process.env, ...env }, cwd, windowsHide: true });
+  const native = resolveCommand(command);
+  const result = spawnSync(native.command, [...native.prefix, ...args], { encoding: "utf8", timeout, shell: false, env: { ...process.env, ...env }, cwd, windowsHide: true });
   return { ok: !result.error && result.status === 0, status: result.status, stdout: String(result.stdout || ""), stderr: String(result.stderr || ""), error: result.error };
 }
 
@@ -179,13 +181,14 @@ function hasHostData(dir) {
 }
 
 // Removes only a directory this launcher created (marker file); never the global OMP nor Maestro's own state.
-function uninstall({ env = process.env } = {}) {
+function uninstall({ env = process.env, dryRun = false } = {}) {
   const dir = dataDir(env);
   if (!fs.existsSync(dir)) return { ok: true, removed: false, dir };
   if (!ownsHost(dir)) {
-    if (ownsHost(dir, RETAINED)) return { ok: true, removed: false, retained: true, dir };
+    if (ownsHost(dir, RETAINED)) return { ok: true, ...(dryRun ? { dryRun: true } : {}), removed: false, retained: true, nothingToRemove: true, dir };
     return { ok: false, code: "UNINSTALL_NOT_OURS", message: "Recusado: " + dir + " não foi instalado por este launcher." };
   }
+  if (dryRun) return { ok: true, dryRun: true, removed: false, retained: hasHostData(dir), dir };
   if (hasHostData(dir)) {
     fs.rmSync(path.join(dir, "node_modules"), { recursive: true, force: true });
     fs.renameSync(path.join(dir, MARKER), path.join(dir, RETAINED));
@@ -195,4 +198,4 @@ function uninstall({ env = process.env } = {}) {
   return { ok: true, removed: true, dir };
 }
 
-module.exports = { compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, ownsHost, MARKER, root };
+module.exports = { resolveCommand, compat, extensionFile, hostModelFile, satisfies, dataDir, detectOmp, launchArgs, seedHost, fallback, install, uninstall, run, bunBinary, ownsHost, MARKER, root };

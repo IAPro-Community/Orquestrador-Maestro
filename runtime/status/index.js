@@ -8,13 +8,38 @@ const { projectIdForPath } = require("../application/maestro-application");
 const { projectProgress } = require("../progress");
 const { resolveInteractionProfile } = require("../interaction");
 
+const MAX_STATE_BYTES = 1024 * 1024;
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
+
 function readState(filePath) {
-  try { return JSON.parse(fs.readFileSync(filePath, "utf8")); } catch (error) { throw new Error(`State inválido: ${filePath} (${error.message})`); }
+  let fd;
+  try {
+    const link = fs.lstatSync(filePath);
+    if (!link.isFile() || link.isSymbolicLink() || link.size > MAX_STATE_BYTES) throw new Error("arquivo de state inseguro ou grande demais");
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | O_NOFOLLOW);
+    const info = fs.fstatSync(fd);
+    if (!info.isFile() || info.size > MAX_STATE_BYTES) throw new Error("arquivo de state inseguro ou grande demais");
+    return JSON.parse(fs.readFileSync(fd, "utf8"));
+  } catch (error) {
+    throw new Error(`State inválido: ${filePath} (${error.message})`);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
 }
 function stateFiles(projectRoot) {
   const root = path.join(projectRoot, ".local", "orquestrador", "workflow-state");
-  if (!fs.existsSync(root)) return [];
-  return fs.readdirSync(root).filter((name) => name.endsWith(".json")).map((name) => path.join(root, name));
+  let info;
+  try { info = fs.lstatSync(root); } catch { return []; }
+  if (!info.isDirectory() || info.isSymbolicLink()) return [];
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  return entries
+    .filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".json"))
+    .map((entry) => path.join(root, entry.name))
+    .sort();
+}
+function fileMtime(filePath) {
+  try { return fs.statSync(filePath).mtimeMs; } catch { return 0; }
 }
 function statusFromFiles({ projectRoot, taskId, lockfile } = {}) {
   if (taskId || lockfile) {
@@ -24,8 +49,10 @@ function statusFromFiles({ projectRoot, taskId, lockfile } = {}) {
     const state = readState(statePath); validateState(state, lock);
     return { state, lock, inferred: false };
   }
-  const candidates = stateFiles(projectRoot).map((filePath) => ({ filePath, state: readState(filePath) })).filter(({ state }) => state.status !== "completed" && state.status !== "cancelled");
-  candidates.sort((a, b) => String(b.state.updatedAt || b.state.history?.at(-1)?.at || fs.statSync(b.filePath).mtimeMs).localeCompare(String(a.state.updatedAt || a.state.history?.at(-1)?.at || fs.statSync(a.filePath).mtimeMs)) || a.state.taskId.localeCompare(b.state.taskId));
+  const candidates = stateFiles(projectRoot)
+    .map((filePath) => ({ filePath, state: readState(filePath), mtime: fileMtime(filePath) }))
+    .filter(({ state }) => state.status !== "completed" && state.status !== "cancelled");
+  candidates.sort((a, b) => String(b.state.updatedAt || b.state.history?.at(-1)?.at || b.mtime).localeCompare(String(a.state.updatedAt || a.state.history?.at(-1)?.at || a.mtime)) || a.state.taskId.localeCompare(b.state.taskId));
   if (!candidates[0]) return null;
   const state = candidates[0].state;
   const lock = loadLock(resolveLockPath(projectRoot, state.lockfile, state.taskId).absolute);

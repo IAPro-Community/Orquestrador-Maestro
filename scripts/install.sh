@@ -529,7 +529,9 @@ uninstall_mapped_directory() {
   local src_dir="$1"
   local dest_dir="$2"
   local tool="${3:-}"
-  local src_file relative dest_file
+  local src_file relative dest_file check=1
+  # The library inside the core belongs to Maestro; everywhere else the user may have edited or written the file.
+  case "$dest_dir" in "$TARGET_SKILL_LIBRARY"/*) check=0 ;; esac
   [ -d "$dest_dir" ] || return 0
   if ! path_under_root "$dest_dir" "$HOME_PATH"; then
     echo "Error: refusing to uninstall target outside home: $dest_dir" >&2
@@ -539,8 +541,8 @@ uninstall_mapped_directory() {
     relative="${src_file#$src_dir/}"
     dest_file="$dest_dir/$relative"
     if [ -f "$dest_file" ]; then
-      if [ -n "$tool" ] && ! matches_installed_template "$src_file" "$dest_file"; then
-        echo "Preserved customized file in the $tool profile."
+      if [ "$check" = 1 ] && ! matches_installed_template "$src_file" "$dest_file"; then
+        echo "Preserved customized file: ~/${dest_file#"$HOME_PATH"/}"
         continue
       fi
       rm -f "$dest_file"
@@ -609,6 +611,30 @@ get_managed_mirror_names() {
     "ultrawork" "web-clone" "worker"
 }
 
+# One line per managed skill found in a mirror: "remove|name" or "keep|name". A skill the user customized or Maestro did
+# not install stays where it is. Without an answer, nothing is removed.
+plan_synced_mirrors() {
+  local rel="$1" name kept
+  local present=()
+  while IFS= read -r name; do
+    if [ -n "$name" ] && [ -d "$HOME_PATH/$rel/$name" ]; then
+      present+=("$name")
+    fi
+  done < <(get_managed_mirror_names)
+  [ "${#present[@]}" -gt 0 ] || return 0
+  if ! kept="$(node "$REPO_ROOT/scripts/install-profile-state.js" keep-mirrors "$HOME_PATH/$rel" "$REPO_ROOT" "${present[@]}")"; then
+    echo "Warning: could not check the skills in ~/$rel; they were preserved." >&2
+    return 0
+  fi
+  for name in "${present[@]}"; do
+    if printf '%s\n' "$kept" | grep -Fqx -- "$name"; then
+      printf 'keep|%s\n' "$name"
+    else
+      printf 'remove|%s\n' "$name"
+    fi
+  done
+}
+
 uninstall_synced_mirror_dir() {
   local dest_dir="$1"
   local label="$2"
@@ -620,6 +646,16 @@ uninstall_synced_mirror_dir() {
   backup_path "$dest_dir" "$label"
   rm -rf "$dest_dir"
 }
+
+# Identical content alone does not prove that Maestro installed a file: without the core, only indexed skills are removed.
+MAESTRO_CORE_PRESENT=0
+for _core in "$TARGET_ORQUESTRADOR" "$LEGACY_ORQUESTRADOR"; do
+  # An empty folder with this name is not an installation.
+  if [ -f "$_core/rules.md" ] || [ -f "$_core/SKILLS_INDEX.md" ] || [ -f "$_core/SKILLS_MANIFEST.json" ]; then
+    MAESTRO_CORE_PRESENT=1
+  fi
+done
+export MAESTRO_CORE_PRESENT
 
 SYNC_MIRROR_SPECS=(
   "codex|.codex/skills|.codex__skills"
@@ -810,23 +846,23 @@ if [ "$LIST_TARGETS" = true ] || [ "$DRY_RUN" = true ]; then
     fi
   fi
   if [ "$DRY_RUN" = true ] && [ "$UNINSTALL" = true ]; then
-    while IFS= read -r managed_name; do
-      [ -n "$managed_name" ] || continue
-      for spec in "${SYNC_MIRROR_SPECS[@]}"; do
-        IFS='|' read -r program rel prefix <<< "$spec"
-        if ! sync_mirror_selected "$program"; then
-          continue
+    for spec in "${SYNC_MIRROR_SPECS[@]}"; do
+      IFS='|' read -r program rel prefix <<< "$spec"
+      if ! sync_mirror_selected "$program"; then
+        continue
+      fi
+      while IFS='|' read -r decision managed_name; do
+        display="${prefix}__${managed_name}"
+        if [ "$VERBOSE_PATHS" = true ]; then
+          display="$HOME_PATH/$rel/$managed_name"
         fi
-        candidate="$HOME_PATH/$rel/$managed_name"
-        if [ -d "$candidate" ]; then
-          if [ "$VERBOSE_PATHS" = true ]; then
-            echo "- Would remove synced mirror: $candidate"
-          else
-            echo "- Would remove synced mirror: ${prefix}__${managed_name}"
-          fi
+        if [ "$decision" = remove ]; then
+          echo "- Would remove synced mirror: $display"
+        else
+          echo "- Would keep skill not managed by Maestro or customized: $display"
         fi
-      done
-    done < <(get_managed_mirror_names)
+      done < <(plan_synced_mirrors "$rel")
+    done
   fi
   exit 0
 fi
@@ -871,7 +907,11 @@ EOF
       echo "Error: refusing to remove target outside home: $TARGET_AGENTS" >&2
       exit 1
     fi
-    rm -f "$TARGET_AGENTS"
+    if [ "$MAESTRO_CORE_PRESENT" = 1 ] && matches_installed_template "$SOURCE_AGENTS" "$TARGET_AGENTS"; then
+      rm -f "$TARGET_AGENTS"
+    else
+      echo "Preserved AGENTS.md: it differs from the installed file or Maestro is not installed here."
+    fi
   fi
 
   for entry in "${TARGETS[@]+"${TARGETS[@]}"}"; do
@@ -898,19 +938,19 @@ EOF
     fi
   done
 
-  while IFS= read -r managed_name; do
-    [ -n "$managed_name" ] || continue
-    for spec in "${SYNC_MIRROR_SPECS[@]}"; do
-      IFS='|' read -r program rel prefix <<< "$spec"
-      if ! sync_mirror_selected "$program"; then
-        continue
+  for spec in "${SYNC_MIRROR_SPECS[@]}"; do
+    IFS='|' read -r program rel prefix <<< "$spec"
+    if ! sync_mirror_selected "$program"; then
+      continue
+    fi
+    while IFS='|' read -r decision managed_name; do
+      if [ "$decision" = remove ]; then
+        uninstall_synced_mirror_dir "$HOME_PATH/$rel/$managed_name" "${prefix}__${managed_name}"
+      else
+        echo "Preserved skill not managed by Maestro or customized: ~/$rel/$managed_name"
       fi
-      candidate="$HOME_PATH/$rel/$managed_name"
-      if [ -d "$candidate" ]; then
-        uninstall_synced_mirror_dir "$candidate" "${prefix}__${managed_name}"
-      fi
-    done
-  done < <(get_managed_mirror_names)
+    done < <(plan_synced_mirrors "$rel")
+  done
 
   for spec in "${SYNC_MIRROR_SPECS[@]}"; do
     IFS='|' read -r program rel prefix <<< "$spec"
@@ -963,8 +1003,8 @@ EOF
   backup_path "$dest" "$label"
 done
 
-STAGED_ORQUESTRADOR="$TARGET_ORQUESTRADOR.install-$STAMP-$"
-PREVIOUS_ORQUESTRADOR="$TARGET_ORQUESTRADOR.previous-$STAMP-$"
+STAGED_ORQUESTRADOR="$TARGET_ORQUESTRADOR.install-$STAMP-$$"
+PREVIOUS_ORQUESTRADOR="$TARGET_ORQUESTRADOR.previous-$STAMP-$$"
 
 cleanup_install_swap() {
   rm -rf "$STAGED_ORQUESTRADOR" 2>/dev/null || true

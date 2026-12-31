@@ -26,8 +26,14 @@ function spawnProvider(executable, args, options) {
 }
 
 if (require.main === module && process.connected && process.platform !== "win32") {
+  const { collectEscaped, signalEscaped } = require("../providers/managed-process");
+  const self = { pid: process.pid };
+  // A server that left the group and whose parent already exited can no longer be traced: remember it while it can.
+  setInterval(() => collectEscaped(self), 2000).unref();
   process.once("disconnect", () => {
-    // No stored PIDs, process enumeration, directory matching or other groups.
+    // Only descendants of this leader, each confirmed by its start time. Twice: one may start another while dying.
+    signalEscaped(self, "SIGKILL");
+    signalEscaped(self, "SIGKILL");
     // Our own PID cannot be reused while this leader is running.
     process.kill(-process.pid, "SIGKILL");
   });

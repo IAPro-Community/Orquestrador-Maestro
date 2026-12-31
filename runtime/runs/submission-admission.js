@@ -35,8 +35,16 @@ function validateDigest(value, name) {
 function normalizeCorrection(input) {
   if (!input || typeof input !== "object" || !Number.isInteger(input.iteration) ||
       input.iteration < 1 || input.iteration > 6) throw bad("invalid correction binding");
-  const map = (value, entry) => Object.fromEntries(Object.keys(value || {}).sort()
-    .map((taskId) => [validateTaskID(taskId), entry(value[taskId])]));
+  const map = (value, entry) => {
+    if (value === undefined) return Object.freeze({});
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw bad("correction binding map must be an object");
+    }
+    const keys = Object.keys(value).sort();
+    if (keys.length > 32) throw bad("correction binding map exceeds 32 tasks");
+    return Object.freeze(Object.fromEntries(keys.map((taskId) =>
+      [validateTaskID(taskId), Object.freeze(entry(value[taskId]))])));
+  };
   return Object.freeze({
     rootSubmissionId: validateID(input.rootSubmissionId, "rootSubmissionId"),
     parentSubmissionId: validateID(input.parentSubmissionId, "parentSubmissionId"),
@@ -121,6 +129,12 @@ function validateWorker(ownerId, fence, leaseMs) {
   if (leaseMs !== undefined && (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 600_000)) {
     throw bad("leaseMs must be between 1000 and 600000");
   }
+}
+// A paused correction is stored as RECONCILIATION_REQUIRED plus this marker. Workers of older versions refuse the whole
+// store on an unknown status and ignore unknown fields, but none of them ever claims this status.
+function isPausedCorrection(row) {
+  return Boolean(row?.pause && row.correction && row.status === "RECONCILIATION_REQUIRED" &&
+    row.runId === null && row.preparedRunId == null && row.taskRuns === undefined);
 }
 function isTerminal(status) { return TERMINAL.has(status); }
 function isWorkspaceOccupied(status) { return ACTIVE.has(status); }
@@ -236,5 +250,5 @@ function validateAdmissionLedger(rows) {
   return rows;
 }
 
-module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal,
+module.exports = { normalizeAdmission, validateID, validateTaskID, validateDigest, validateWorker, isTerminal, isPausedCorrection,
   isWorkspaceOccupied, validateAdmissionLedger, bad };

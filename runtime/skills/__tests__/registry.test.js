@@ -102,3 +102,22 @@ test("ambiguous short ids require a namespaced identity", () => {
   assert.equal(registry.get("maestro/react")?.id, "react");
   assert.equal(registry.get("user/codex/react")?.id, "react");
 });
+
+test("skill discovery ignores symlinked and oversized SKILL.md files", (t) => {
+  const { parseFrontmatter, findSkillFiles } = require("../discovery");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-skill-bounds-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-skill-outside-"));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  const external = path.join(outside, "SKILL.md");
+  fs.writeFileSync(external, "---\nname: linked\ndescription: outside\n---\n", "utf8");
+  fs.mkdirSync(path.join(root, "linked-skill"));
+  fs.symlinkSync(external, path.join(root, "linked-skill", "SKILL.md"));
+  fs.mkdirSync(path.join(root, "huge-skill"));
+  fs.writeFileSync(path.join(root, "huge-skill", "SKILL.md"), "---\nname: huge\n---\n" + "x".repeat(256 * 1024), "utf8");
+  assert.deepEqual(findSkillFiles(root), []);
+  assert.deepEqual(parseFrontmatter(path.join(root, "linked-skill", "SKILL.md")), { name: "", description: "" });
+  assert.deepEqual(parseFrontmatter(path.join(root, "huge-skill", "SKILL.md")), { name: "", description: "" });
+});

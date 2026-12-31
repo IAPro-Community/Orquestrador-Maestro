@@ -1,9 +1,8 @@
 "use strict";
 
-const fs = require("node:fs");
 const os = require("node:os");
-const path = require("node:path");
 const { resolveMaestroRoot } = require("../config/maestro-paths");
+const { readRouterConfig } = require("./router-config");
 const { discoverSkills } = require("../skills/discovery");
 
 /**
@@ -25,15 +24,13 @@ class IntentRouter {
 
   // Lazy-load config files
   _loadJson(filename) {
-    const filePath = path.join(this.maestroRoot, filename);
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return readRouterConfig(this.maestroRoot, filename);
   }
 
   get aliases() {
     if (!this._aliases) {
       const document = this._loadJson("SKILL_ALIASES.json") || {};
-      this._aliases = document.aliases || document;
+      this._aliases = document && typeof document.aliases === "object" && !Array.isArray(document.aliases) ? document.aliases : document;
     }
     return this._aliases;
   }
@@ -132,7 +129,9 @@ class IntentRouter {
 
     // 1. Alias matching. Exact means the complete user wording is the alias;
     // contained aliases are intentionally weaker so short words do not win.
-    for (const [alias, skillId] of Object.entries(this.aliases)) {
+    const aliases = this.aliases && typeof this.aliases === "object" && !Array.isArray(this.aliases) ? this.aliases : {};
+    for (const [alias, skillId] of Object.entries(aliases)) {
+      if (typeof skillId !== "string" || !skillId.trim()) continue;
       const normalizedAlias = String(alias).trim().toLocaleLowerCase("pt-BR");
       if (!normalizedAlias) continue;
       const genericAlias = new Set(["saas", "ia", "ai", "llm", "ux", "admin", "dashboard", "whatsapp"])
@@ -146,9 +145,12 @@ class IntentRouter {
     }
 
     // 2. Trigger matching. Complete trigger wording outranks contained terms.
-    for (const [skillId, skill] of Object.entries(this.router.skills || {})) {
-      for (const trigger of skill.triggers || []) {
-        const normalizedTrigger = String(trigger).trim().toLocaleLowerCase("pt-BR");
+    const routerSkills = this.router.skills && typeof this.router.skills === "object" && !Array.isArray(this.router.skills) ? this.router.skills : {};
+    for (const [skillId, skill] of Object.entries(routerSkills)) {
+      if (!skill || typeof skill !== "object") continue;
+      for (const trigger of Array.isArray(skill.triggers) ? skill.triggers : []) {
+        if (typeof trigger !== "string") continue;
+        const normalizedTrigger = trigger.trim().toLocaleLowerCase("pt-BR");
         if (!normalizedTrigger) continue;
         const priority = Number(skill.priority || 0);
         if (lowerDesc === normalizedTrigger) {
@@ -161,10 +163,13 @@ class IntentRouter {
 
     // Capability routing is deliberately separate from native skill triggers:
     // it lets a beginner express outcomes while keeping the loaded skill set small.
-    for (const [capability, route] of Object.entries(this.router.capabilityRoutes || {})) {
-      if (!(route.triggers || []).some((trigger) => this._phraseMatches(lowerDesc, trigger))) continue;
+    const capabilityRoutes = this.router.capabilityRoutes && typeof this.router.capabilityRoutes === "object" && !Array.isArray(this.router.capabilityRoutes) ? this.router.capabilityRoutes : {};
+    for (const [capability, route] of Object.entries(capabilityRoutes)) {
+      if (!route || typeof route !== "object") continue;
+      if (!(Array.isArray(route.triggers) ? route.triggers : []).some((trigger) => typeof trigger === "string" && this._phraseMatches(lowerDesc, trigger))) continue;
       engineeringCapabilities.push(capability);
-      for (const skillId of route.skills || []) {
+      for (const skillId of Array.isArray(route.skills) ? route.skills : []) {
+        if (typeof skillId !== "string") continue;
         capabilitySkillIds.add(skillId);
         addEvidence(skillId, { kind: "capability", value: capability, tier: 1, specificity: capability.length, priority: Number(route.priority || 0) });
       }
@@ -189,7 +194,7 @@ class IntentRouter {
       .map(([skillId, details]) => [skillId, summarize(details)])
       .sort((a, b) => b[1].tier - a[1].tier || b[1].specificity - a[1].specificity || b[1].priority - a[1].priority || a[0].localeCompare(b[0], "en"));
 
-    const primarySkillId = ranked[0]?.[0] || null;
+    const primarySkillId = typeof ranked[0]?.[0] === "string" ? ranked[0][0] : null;
     const primarySkill = primarySkillId
       ? { id: primarySkillId, ...(this.router.skills?.[primarySkillId] || this.router.librarySkills?.[primarySkillId] || this.discoveredSkills[primarySkillId] || {}) }
       : null;
@@ -203,7 +208,7 @@ class IntentRouter {
     const chainedSkills = [];
     if (primarySkillId && this.chains.chains?.[primarySkillId]) {
       const chain = this.chains.chains[primarySkillId];
-      for (const allowedSkill of chain.mayInvoke || []) {
+      for (const allowedSkill of Array.isArray(chain?.mayInvoke) ? chain.mayInvoke : []) {
         // Only include if user's intent also matches it
         if (matchedSkills.has(allowedSkill)) {
           const details = summarize(matchedSkills.get(allowedSkill));

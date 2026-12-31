@@ -114,3 +114,15 @@ test("fallback plan has planningMode: deterministic-fallback and passes GraphVal
   assert.ok(validated.normalizedProposal);
   assert.equal(validated.normalizedProposal.planningMode, "deterministic-fallback");
 });
+
+test("fallback tasks name the primary skill instead of carrying its record, so the plan can be saved", async () => {
+  const { TaskGraphPersistence } = require("../runtime/planner/task-graph-persistence");
+  const { tasks } = DeterministicFallbackPlanner.plan({
+    missionBrief: { objective: "corrigir label" },
+    resolvedSkills: [{ id: "skill-a", model: null }, { id: "skill-b", model: null }]
+  });
+  assert.ok(tasks.every((task) => task.requiredSkills.join() === "skill-a"));
+  const graphs = new TaskGraphPersistence({ store: { getTaskGraph: async () => null, saveTaskGraph: async (graph) => graph } });
+  const saved = await graphs.upsertGraph({ graphId: "g", projectId: "p", missionId: "m", planningMode: "deterministic-fallback", status: "approved", tasks });
+  assert.equal(saved.tasks.length, tasks.length);
+});

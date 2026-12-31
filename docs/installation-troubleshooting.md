@@ -22,7 +22,7 @@ Use uma sessão normal do usuário. Não use `sudo`, `su`, root nem PowerShell c
 macOS e Linux (baixe, inspecione e só então execute — nunca encane saída remota direto no shell):
 
 ```bash
-curl -fsSL -o /tmp/bootstrap-install.sh https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/v1/scripts/bootstrap-install.sh
+curl -fsSL -o /tmp/bootstrap-install.sh https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/main/scripts/bootstrap-install.sh
 less /tmp/bootstrap-install.sh
 bash /tmp/bootstrap-install.sh
 ```
@@ -30,7 +30,7 @@ bash /tmp/bootstrap-install.sh
 Windows PowerShell (mesma regra: salvar, ler, executar):
 
 ```powershell
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/v1/scripts/bootstrap-install.ps1 -OutFile $env:TEMP/bootstrap-install.ps1
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/main/scripts/bootstrap-install.ps1 -OutFile $env:TEMP/bootstrap-install.ps1
 notepad $env:TEMP/bootstrap-install.ps1
 & $env:TEMP/bootstrap-install.ps1
 ```
@@ -60,7 +60,7 @@ npm uninstall -g @iapro/orquestrador-maestro-cli
 rm -rf -- "$HOME/.orquestrador" "$HOME/.orquestrador-public-backups"
 
 # 5. Faça uma instalação limpa e verifique o resultado.
-curl -fsSL -o /tmp/bootstrap-install.sh https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/v1/scripts/bootstrap-install.sh
+curl -fsSL -o /tmp/bootstrap-install.sh https://raw.githubusercontent.com/IAPro-Community/Orquestrador-Maestro/main/scripts/bootstrap-install.sh
 bash /tmp/bootstrap-install.sh
 orquestrador-maestro verify
 ```

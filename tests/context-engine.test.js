@@ -228,3 +228,84 @@ test("ContextBudget strict mode permits an explicit fallback instead of forced o
   assert.equal(selected.length, 0);
   assert.equal(selected.overBudget, false);
 });
+
+test("context engine rejects invalid token budgets and records bounded ledger", async (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-context-budget-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new ContextEngine({ workspacePath: dir, semanticRanker: null });
+  engine._discoverFacts = async () => [
+    { key: "context.brief", value: { task: "test", content: "brief" }, kind: "FACT", confidence: 1, relevance: 1, sources: [] }
+  ];
+  for (const value of [0, -10, Number.NaN, Infinity, "100"]) {
+    await assert.rejects(() => engine.buildContext("test", value), { code: "INVALID_CONTEXT_BUDGET" });
+  }
+  const result = await engine.buildContext("test", 8000);
+  assert.ok(result.items.length >= 0);
+  const metrics = engine.getLastBuildMetrics();
+  assert.ok(metrics.contextLedgerEntries <= Math.max(64, metrics.selectedItems));
+  assert.ok(metrics.contextLedgerBytes <= 4 * 1024 * 1024);
+});
+
+test("context engine caps ledger capacity when budget selection exceeds the ledger limit", async (t) => {
+  const engine = new ContextEngine({ workspacePath: "/tmp", semanticRanker: null });
+  const items = Array.from({ length: 4100 }, (_, index) => ({
+    key: `fact.${index}`, value: `v${index}`, kind: "FACT", confidence: 1, relevance: 1, sources: []
+  }));
+  engine._discoverFacts = async () => [items[0]];
+  t.mock.method(ContextBudget, "applyBudget", () => {
+    const selected = [...items];
+    Object.defineProperty(selected, "overBudget", { value: false });
+    return selected;
+  });
+  await engine.buildContext("test", 8000);
+  const metrics = engine.getLastBuildMetrics();
+  assert.equal(metrics.selectedItems, 4100);
+  assert.equal(metrics.contextLedgerEntries, 4096);
+  assert.ok(metrics.contextLedgerBytes <= 4 * 1024 * 1024);
+});
+
+test("ContextEngine reports actual evidence IDs after brief fallback reintroduces covered DEV state", async () => {
+  const engine = new ContextEngine({ workspacePath: "/tmp", semanticRanker: null });
+  engine._discoverFacts = async () => [
+    {
+      key: "context.brief",
+      value: { task: "crud", content: "x".repeat(200), manifest: { entries: [{ path: "DEV/HANDOFF.md" }] } },
+      kind: "FACT", confidence: 1, relevance: 1, sources: []
+    },
+    {
+      key: "devstate.DEV/HANDOFF.md",
+      value: "handoff",
+      kind: "FACT", confidence: 1, relevance: 1, sources: [{ type: "dev-file", path: "DEV/HANDOFF.md" }]
+    }
+  ];
+  const result = await engine.buildContext("quero criar um crud de produtos", 1);
+  const metrics = engine.getLastBuildMetrics();
+  assert.ok(result.items.some((item) => item.key === "devstate.DEV/HANDOFF.md"));
+  assert.equal(metrics.evidenceRanking.actualContextIds.length, result.items.length);
+  assert.equal(metrics.budgetOverrun, true);
+});
+
+test("authority coverage ignores symlinked DEV authority files", async () => {
+  const root = makeBriefProject();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orquestrador-authority-out-"));
+  try {
+    fs.rmSync(path.join(root, "DEV", "HANDOFF.md"));
+    fs.writeFileSync(path.join(outside, "HANDOFF.md"), "# external handoff\n", "utf8");
+    fs.symlinkSync(path.join(outside, "HANDOFF.md"), path.join(root, "DEV", "HANDOFF.md"));
+    const brief = {
+      manifest: { entries: [
+        { path: "DEV state summary", digest: "state" },
+        { path: "DEV/SPECS/ACTIVE.md", digest: "spec" }
+      ] }
+    };
+    const coverage = evaluateBriefAuthorityCoverage(root, brief, brief);
+    assert.equal(coverage.required.includes("DEV/HANDOFF.md"), false);
+    assert.equal(coverage.safe, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

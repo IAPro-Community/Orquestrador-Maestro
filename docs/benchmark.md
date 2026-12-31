@@ -42,13 +42,16 @@ The following factors can invalidate results if uncontrolled.
 
 ## 3. Experimental Conditions
 
-A paired benchmark command evaluates three conditions on identical task prompts. A single run can select one of them.
+A paired benchmark command evaluates conditions on identical task prompts. A single run can select one of them. The four conditions map 1:1 to the comparison arms A/B/C/D used by the offline history tooling:
 
-| Condition | Agent sees | Purpose |
-|-----------|-----------|---------|
-| `vanilla` | Raw prompt only — no Maestro workflow, no `AGENTS.md`, no skill routing | Baseline: model performance without orchestration |
-| `maestro` | Prompt prefixed with Maestro rules (observe → route → select → act → verify → report) | Workflow-augmented: model performance with structured orchestration |
-| `maestro-focus` | Maestro workflow plus the focus interaction profile | A more constrained communication profile for comparison |
+| Arm | Condition | Agent sees | Purpose |
+|-----|-----------|-----------|---------|
+| A | `vanilla` | Raw prompt only — no Maestro workflow, no `AGENTS.md`, no skill routing | Baseline: model performance without orchestration |
+| B | `maestro` | Prompt prefixed with Maestro rules (observe → route → select → act → verify → report) | Workflow-augmented: model performance with structured orchestration |
+| C | `maestro-focus` | Maestro workflow plus the focus interaction profile | Planning/execution separated with a constrained communication profile |
+| D | `maestro-adaptive` | Policy-bound Adaptive Resolution runtime (`maestro` control vs `maestro-adaptive` treatment) | Multi-agent orchestration only when required; requires runtime-confirmed policy identity and pairId |
+
+Unknown conditions fail closed: the CLI, report generator, history comparison and reporters reject anything outside `vanilla`, `maestro`, `maestro-focus`, `maestro-adaptive` instead of guessing an arm.
 
 The `maestro` condition prepends the workflow guidance to the scenario task. The implementation is in `benchmark-harness/src/drivers/opencode.ts`.
 
@@ -611,7 +614,8 @@ This catches harness regressions (broken fixtures, schema changes) without burni
 | `npx tsx src/cli/index.ts list` | List available scenarios |
 | `npx tsx src/cli/index.ts validate` | Validate scenario definitions |
 | `npx tsx src/cli/index.ts run` | Run one condition |
-| `npx tsx src/cli/index.ts pair` | Run the three-condition comparison |
+| `npx tsx src/cli/index.ts pair` | Run the three-condition comparison (A/B/C default; `--arms` for explicit four-arm runs) |
+| `npx tsx src/cli/index.ts compare-arms --evidence <dir>` | Descriptive offline A/B/C/D grouping (no promotion) |
 | `npx tsx src/cli/index.ts --help` | Show CLI help |
 
 ---
@@ -745,3 +749,49 @@ The dedicated command intentionally runs only the two conditions needed by the V
 Local `adaptive-pair` runs execute the exact CLI file from the current checkout and use isolated temporary fixture workspaces, but they are **analysis-only for promotion** because they are not container-isolated. Add `--container --image <maestro-image>` only when the supplied image is known to contain the same Adaptive Resolution policy and OpenCode. The command refuses to guess a generic image.
 
 The promotion gate requires isolated policy-bound pairs in addition to verifier success. This prevents a local run from becoming production-promotion evidence merely because its acceptance checks passed.
+
+---
+
+## 18. Comparison arms and history (2026-12-26)
+
+The methodology above defines the paired conditions (`vanilla`, `maestro`, `maestro-focus`, `maestro-adaptive`). The harness maps them 1:1 to four comparison arms:
+
+| Arm | Condition | Meaning |
+| --- | --- | --- |
+| A | `vanilla` | Single agent executing directly |
+| B | `maestro` | Maestro with one agent |
+| C | `maestro-focus` | Maestro planning and executing separately |
+| D | `maestro-adaptive` | Maestro with multiple agents only when required |
+
+Each arm records model/provider/version, driver, available tools, workspace isolation, context budget, token/cost source, duration, verification result and task acceptance result. Provider-reported incomplete usage stays incomplete; unknown values stay `null` or `undefined`, never invented.
+
+`benchmark-harness/src/metrics/history.ts` groups runs by arm and keeps history snapshots free of raw output and secrets. It also compares current and previous runs of the same arm. `benchmark-harness/src/metrics/comparison.ts` compares paired `vanilla` and `maestro` runs. Neither converts a comparison into promotion eligibility. Unit tests, provider shims and descriptive history are not public performance claims. A public claim still requires paired, comparable, reproducible runs with at least 20 measured pairs, real providers and trusted token measurements.
+
+### 18.1 Descriptive A/B/C/D comparison (offline)
+
+`benchmark compare-arms` loads already-recorded run reports and prints the arm groups without executing any provider:
+
+```bash
+cd benchmark-harness
+npx tsx src/cli/index.ts compare-arms --evidence ../evidence
+npx tsx src/cli/index.ts compare-arms --evidence ../evidence --format json
+```
+
+The JSON output exposes `schemaVersion`, `groups` (A/B/C/D with run counts, acceptance rate, median tokens and trusted token samples), `comparable`, `sharedScenarios`, `trustedTokenSamples` and an explicit `limitation`. `promotionEligible` is always `false`. Groups are comparable only when at least two arms share identical scenario, task/fixture hash, provider, model and driver identity.
+
+This command is **descriptive only**. It is not homologation, not a public performance claim and never grants promotion. Real promotion still requires container isolation, independent verification, trusted provider-reported tokens and the gates described above. Unknown conditions in evidence fail closed with a clear error rather than being dropped.
+
+### 18.2 Running the four conditions
+
+The historical `benchmark pair` default remains `vanilla` / `maestro` / `maestro-focus` (A/B/C). To include the four arms explicitly, run:
+
+```bash
+cd benchmark-harness
+npx tsx src/cli/index.ts pair --scenario scenarios/bug-fix-auth.json --arms A,B,C,D [--pair-id <id>] [--container]
+```
+
+`--arms` accepts `all`, arm letters (A/B/C/D) or canonical condition names. `maestro-adaptive` requires either an explicit safe `--pair-id` or receives a deterministic grouping key derived from scenario identity and the selected arms; it still requires canonical policy identity (`BENCHMARK_ADAPTIVE_POLICY_ID` and `BENCHMARK_ADAPTIVE_POLICY_FINGERPRINT`, normally injected by `orquestrador-maestro benchmark`) and the runtime-confirmed marker. Missing or mismatched confirmation stays a `benchmark-integrity-violation` with `publicClaimEligible: false`.
+
+Single-condition runs accept the same four values through `benchmark run --condition ...`; `maestro-adaptive` still requires `--pair-id`. For the dedicated two-condition adaptive dataset (`maestro` control vs `maestro-adaptive`), keep using `orquestrador-maestro benchmark adaptive-pair`.
+
+Run the package's typecheck and focused tests for `metrics/history.test.ts`, `arms.test.ts`, `metrics/comparison.test.ts`, driver, reporter and orchestrator coverage. Generated result artifacts belong outside the public repository.
