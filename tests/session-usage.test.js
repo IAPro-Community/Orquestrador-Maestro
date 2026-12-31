@@ -23,3 +23,13 @@ test("OpenCode step usage is additive and absent fields remain unknown", () => {
   assert.equal(addUsage(usage,usage).inputTokens,40);
   assert.equal(sessionUsage("opencode",line+"\n"+JSON.stringify({ type:"step_finish",part:{} })).inputTokens,null);
 });
+
+test("addUsage never invents a cost when one side is unknown", () => {
+  const first = { source: "opencode-step_finish.tokens", turns: 1, costUSD: 0.25, inputTokens: 10, outputTokens: 5, cachedInputTokens: null, cacheWriteTokens: null };
+  const second = { source: "opencode-step_finish.tokens", turns: 1, costUSD: null, inputTokens: 4, outputTokens: 2, cachedInputTokens: null, cacheWriteTokens: null };
+  const third = { ...second, costUSD: 0.75 };
+  assert.equal(addUsage(first, second).costUSD, null);
+  assert.equal(addUsage(first, third).costUSD, 1);
+  assert.equal(addUsage(first, second).turns, 2);
+  assert.equal(addUsage(first, { ...second, source: "other" }), null);
+});

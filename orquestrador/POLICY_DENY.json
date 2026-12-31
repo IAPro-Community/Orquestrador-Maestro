@@ -5,12 +5,12 @@
     {
       "id": "deny:git-push",
       "description": "Forbid git push from automated verification/execution (only a human-led explicit flow may push).",
-      "pattern": "(^|[\\s;&|])(git\\s+push)\\b"
+      "pattern": "(^|[\\s;&|/\\\\\"'(\\x60])git(?:\\.exe)?[\"']?(?:\\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\\s+(?:[^\\s\"'\\\\]|\\\\[\"']|\\\\(?![\"'])|\"[^\"\\n]*\"|'[^'\\n]*')+|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\\s)(?:[^\\s\"'\\\\]|\\\\[\"']|\\\\(?![\"'])|\"[^\"\\n]*\"|'[^'\\n]*')+))*\\s+[\"']?push(?![\\w-])"
     },
     {
       "id": "deny:git-commit",
       "description": "Forbid git commit from automated verification/execution.",
-      "pattern": "(^|[\\s;&|])(git\\s+commit)\\b"
+      "pattern": "(^|[\\s;&|/\\\\\"'(\\x60])git(?:\\.exe)?[\"']?(?:\\s+(?:(?:-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix|--attr-source)\\s+(?:[^\\s\"'\\\\]|\\\\[\"']|\\\\(?![\"'])|\"[^\"\\n]*\"|'[^'\\n]*')+|-(?!(?:c|-git-dir|-work-tree|-namespace|-exec-path|-config-env|-super-prefix|-attr-source)\\s)(?:[^\\s\"'\\\\]|\\\\[\"']|\\\\(?![\"'])|\"[^\"\\n]*\"|'[^'\\n]*')+))*\\s+[\"']?commit(?![\\w-])"
     },
     {
       "id": "deny:yolo-full-auto",
@@ -20,7 +20,7 @@
     {
       "id": "deny:destructive-rm",
       "description": "Forbid recursive removal of filesystem roots, home, or with --no-preserve-root.",
-      "pattern": "(^|[\\s;&|])rm\\s+(-[a-zA-Z]*r[a-zA-Z]*f?|-[a-zA-Z]*f[a-zA-Z]*r?|--recursive|--force)\\s+[^\\n]*?(--no-preserve-root|(\\/|~|\\$HOME|%USERPROFILE%|\\$env:USER_PROFILE))(?=$|[\\s;&|\\/])"
+      "pattern": "(^|[\\s;&|])rm\\s+(-[a-zA-Z]*r[a-zA-Z]*f?|-[a-zA-Z]*f[a-zA-Z]*r?|--recursive|--force)\\s+[^\\n]*?(--no-preserve-root|(\\/|~|\\$HOME|%USERPROFILE%|\\$env:USER_?PROFILE))(?=$|[\\s;&|/])"
     },
     {
       "id": "deny:secret-in-command",

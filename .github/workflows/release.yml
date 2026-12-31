@@ -140,6 +140,8 @@ jobs:
           set -euo pipefail
           npm install -g "./$TARBALL"
           orquestrador-maestro --version
+          maestro-cli --version
+          maestro-cli install --dry-run
           orquestrador-maestro memory --help
           temp_home="$(mktemp -d)"
           fake_bin="$temp_home/bin"

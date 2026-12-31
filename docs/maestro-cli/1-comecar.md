@@ -1,18 +1,18 @@
 # 1. Começar
 
-Use **Node 20 ou superior**, **Git** e um assistente instalado e autenticado. O Maestro aceita diferentes programas. O Codex comum continua disponível mesmo se você nunca abrir o Maestro CLI.
+Use **Node 20.19 ou superior**, **Git** e um assistente instalado e autenticado. O Maestro aceita diferentes programas. O Codex comum continua disponível mesmo se você nunca abrir o Maestro CLI.
 
-> Recurso experimental exercitado no Linux. A distribuição 1.3.1 não inclui o binário `maestro-cli`. Para testar a versão em desenvolvimento sem trocar a instalação global, abra a raiz do clone que contém `bin/maestro-cli.js`.
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Use apenas um projeto de confiança.
 
 ```bash
-npm ci
-CLI="$PWD/bin/maestro-cli.js"
-cd ../meu-projeto     # substitua pela raiz Git do seu projeto de teste
-node "$CLI" doctor
-node "$CLI"
+npm install -g @iapro/orquestrador-maestro-cli@next
+orquestrador-maestro install
+cd meu-projeto        # a raiz Git do seu projeto
+maestro-cli doctor
+maestro-cli
 ```
 
-Nos demais exemplos do guia, substitua `maestro-cli` por `node "$CLI"` se estiver usando o clone. Use apenas um projeto de confiança. Para conferir a seleção de modelos sem gastar cota em inferência, rode `node "$CLI" orchestrate --discover "Corrigir validação em @form.js"`.
+Se você já usa o Maestro, troque `install` por `update`. Para conferir a seleção de modelos sem gastar cota em inferência, rode `maestro-cli orchestrate --discover "Corrigir validação em @form.js"`.
 
 Se não encontrar uma versão compatível da interface OMP, o Maestro oferece instalar OMP e Bun em uma pasta própria. Se você recusar a instalação, o lançador tenta abrir a sessão clássica. Ao entrar na tela, confira o modo e a conta em `/maestro`. O [modo de orquestração](6-orquestrar.md) só é ativado quando solicitado. Você também pode [abrir o cliente nativo](7-chat.md) sem OMP.
 

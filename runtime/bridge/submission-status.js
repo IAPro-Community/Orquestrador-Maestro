@@ -25,8 +25,9 @@ function sameRoot(a, b) {
 }
 function projectRootBinding(store, projectRoot) {
   return store.listProjects().then((projects) => {
+    if (!Array.isArray(projects)) throw invalid("project registry is malformed");
     const candidates = projects.filter((project) =>
-      project?.path && sameRoot(project.path, projectRoot));
+      project && typeof project === "object" && project.path && sameRoot(project.path, projectRoot));
     // Do not guess ownership if the same checkout was registered under
     // multiple project IDs. Caller projectId is never trusted here.
     if (candidates.length !== 1) throw invalid("no unique registered project for Bridge root");
@@ -43,6 +44,8 @@ function project(row) {
     owner: "MAESTRO",
     submissionId: row.id,
     status: row.status,
+    ...(row.pause ? { pauseReason: row.pause.reason } : {}),
+    ...(row.cancelReason ? { cancelReason: row.cancelReason } : {}),
     runId: row.runId || null,
     manifestId: row.manifestId || null,
     taskCount: row.taskCount,
@@ -87,16 +90,155 @@ function usageProjection(run) {
     durationMs: integerOrNull(telemetry.durationMs),
   });
 }
-// Fail-closed: without a trusted getRun adapter (or if the run lookup fails)
-// the projection is returned unchanged, without usage — never guessed.
-async function projectWithUsage(store, row) {
-  const base = project(row);
-  if (!row?.runId || typeof store?.getRun !== "function") return base;
+// Run identities bound to a submission. Multi-task DAGs keep one Run per
+// task in taskRuns; runId is only the first dispatched Run for compatibility.
+// The same 32-task bound as the manifest applies before any lookup.
+const MAX_TASK_BINDINGS = 32;
+function boundRunIds(row) {
+  const ids = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value === "string" && value.length > 0 && !seen.has(value)) {
+      seen.add(value);
+      ids.push(value);
+    }
+  };
+  add(row?.runId);
+  if (row?.taskRuns && typeof row.taskRuns === "object" && !Array.isArray(row.taskRuns)) {
+    for (const value of Object.values(row.taskRuns).slice(0, MAX_TASK_BINDINGS)) add(value);
+  }
+  return ids;
+}
+
+const SAFE_PROJECTION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const RUN_STATUSES = new Set([
+  "pending", "running", "blocked", "completed", "failed", "cancelled", "timed_out"
+]);
+
+// Bounded per-task view of the persisted Run bindings. Preserved tasks from a
+// Goal correction override the current submission's dispatch map, matching the
+// runtime's own `preserved?.runId || taskRuns[taskId]` precedence. Invalid or
+// unbounded bindings are ignored rather than projected.
+function boundTaskBindings(row) {
+  const byTask = new Map();
+  const add = (taskId, runId, preserved) => {
+    if (typeof taskId !== "string" || !SAFE_PROJECTION_ID.test(taskId)) return;
+    if (typeof runId !== "string" || !SAFE_PROJECTION_ID.test(runId)) return;
+    byTask.set(taskId, Object.freeze({ taskId, runId, preserved }));
+  };
+  if (row?.taskRuns && typeof row.taskRuns === "object" && !Array.isArray(row.taskRuns)) {
+    for (const [taskId, runId] of Object.entries(row.taskRuns)) add(taskId, runId, false);
+  }
+  const preserved = row?.correction?.preserved;
+  if (preserved && typeof preserved === "object" && !Array.isArray(preserved)) {
+    for (const [taskId, binding] of Object.entries(preserved)) {
+      if (binding && typeof binding === "object" && !Array.isArray(binding)) {
+        add(taskId, binding.runId, true);
+      }
+    }
+  }
+  return Object.freeze([...byTask.values()]
+    .sort((a, b) => a.taskId.localeCompare(b.taskId))
+    .slice(0, MAX_TASK_BINDINGS));
+}
+
+function safeRunStatus(run) {
+  const status = run?.status;
+  return typeof status === "string" && RUN_STATUSES.has(status) ? status : "unknown";
+}
+function sumCompleteField(usages, key) {
+  return usages.every((usage) => Number.isInteger(usage[key]) && usage[key] >= 0)
+    ? usages.reduce((total, usage) => total + usage[key], 0)
+    : null;
+}
+function aggregateUsageProjection(usages) {
+  if (usages.length === 1) return usages[0];
+  const tokensInput = sumCompleteField(usages, "tokensInput");
+  const tokensOutput = sumCompleteField(usages, "tokensOutput");
+  const tokensCached = sumCompleteField(usages, "tokensCached");
+  const tokensReasoning = sumCompleteField(usages, "tokensReasoning");
+  if ([tokensInput, tokensOutput, tokensCached, tokensReasoning].every((value) => value === null)) {
+    return null;
+  }
+  return Object.freeze({
+    schemaVersion: 1,
+    evidence: "RUN_STORE_OBSERVED",
+    tokensInput,
+    tokensOutput,
+    tokensCached,
+    tokensReasoning,
+    durationMs: sumCompleteField(usages, "durationMs"),
+  });
+}
+async function loadRunMap(store, projectId) {
+  if (typeof store?.listRuns !== "function") return null;
   try {
-    const usage = usageProjection(await store.getRun(row.runId));
-    if (usage) return Object.freeze({ ...base, usage });
+    const runs = await store.listRuns({ projectId });
+    if (!Array.isArray(runs)) return null;
+    return new Map(runs
+      .filter((run) => run && typeof run === "object" && typeof run.id === "string")
+      .map((run) => [run.id, run]));
   } catch {
-    // Omit usage; the redacted projection itself is still authoritative.
+    // Fall back to getRun below; a batch read failure must not hide usage.
+    return null;
+  }
+}
+// Fail-closed: without a trusted RunStore reader (or if the lookup fails)
+// the projection is returned unchanged, without observed Run fields — never
+// guessed. Tasks are projected when bound; usage is all-or-nothing across the
+// Runs dispatched by this submission so a missing Run cannot become a total.
+async function projectWithUsage(store, row, runMap = null) {
+  const base = project(row);
+  const usageIds = boundRunIds(row);
+  const bindings = boundTaskBindings(row);
+  const runIds = [...new Set([...usageIds, ...bindings.map((binding) => binding.runId)])];
+  if (runIds.length === 0 ||
+      (!runMap && typeof store?.getRun !== "function")) return base;
+  try {
+    const runsById = new Map();
+    if (runMap) {
+      for (const runId of runIds) {
+        const run = runMap.get(runId);
+        if (run) runsById.set(runId, run);
+      }
+    } else {
+      for (const runId of runIds) {
+        const run = await store.getRun(runId);
+        if (run) runsById.set(runId, run);
+      }
+    }
+    const out = { ...base };
+    let added = false;
+    if (bindings.length > 0) {
+      out.tasks = Object.freeze(bindings.map((binding) => {
+        const run = runsById.get(binding.runId);
+        return Object.freeze({
+          taskId: binding.taskId,
+          runId: binding.runId,
+          preserved: binding.preserved,
+          status: run ? safeRunStatus(run) : "missing",
+        });
+      }));
+      added = true;
+    }
+    if (usageIds.length > 0) {
+      const runs = usageIds.map((runId) => runsById.get(runId));
+      if (!runs.some((run) => !run)) {
+        const usages = runs.map(usageProjection);
+        // A multi-task aggregate is only a total when every bound Run carries
+        // measured evidence; one unmeasured task cannot be silently counted as 0.
+        if (!usages.some((usage) => !usage)) {
+          const usage = aggregateUsageProjection(usages);
+          if (usage) {
+            out.usage = usage;
+            added = true;
+          }
+        }
+      }
+    }
+    return added ? Object.freeze(out) : base;
+  } catch {
+    // Omit observed Run fields; the redacted projection itself is still authoritative.
   }
   return base;
 }
@@ -119,14 +261,19 @@ function createSubmissionStatusReader({ store, projectRoot }) {
       }
       const projectId = await scoped();
       const records = await store.listRunSubmissions({ projectId });
-      const filtered = records.filter((row) => row.projectId === projectId);
+      if (!Array.isArray(records)) throw invalid("submission store is malformed");
+      const filtered = records.filter((row) => row && typeof row === "object" && row.projectId === projectId);
       filtered.sort((a, b) =>
         String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+      const runMap = await loadRunMap(store, projectId);
+      const submissions = [];
+      for (const row of filtered.slice(0, limit)) {
+        submissions.push(await projectWithUsage(store, row, runMap));
+      }
       return Object.freeze({
         schemaVersion: 1, authority: "MAESTRO", projectId,
         total: filtered.length, truncated: filtered.length > limit,
-        submissions: await Promise.all(
-          filtered.slice(0, limit).map((row) => projectWithUsage(store, row))),
+        submissions,
       });
     },
     // Snapshot polling, NOT replayable events or a push subscription. The
@@ -148,12 +295,15 @@ function createSubmissionStatusReader({ store, projectRoot }) {
       }
       const projectId = await scoped();
       const rows = await store.listRunSubmissions({ projectId });
+      if (!Array.isArray(rows)) throw invalid("submission store is malformed");
+      const runMap = await loadRunMap(store, projectId);
       // Do not trust backend filtering. Deterministic ordering prevents cursor
       // jitter across processes, and mapping strips secrets before hashing.
-      const visible = (await Promise.all(
-        rows.filter((row) => row?.projectId === projectId)
-          .map((row) => projectWithUsage(store, row))))
-        .sort((a, b) => a.submissionId.localeCompare(b.submissionId));
+      const visible = [];
+      for (const row of rows.filter((item) => item && typeof item === "object" && item.projectId === projectId)) {
+        visible.push(await projectWithUsage(store, row, runMap));
+      }
+      visible.sort((a, b) => a.submissionId.localeCompare(b.submissionId));
       const cursor = "s1:" + createHash("sha256").update(
         JSON.stringify(["MAESTRO_SUBMISSIONS_SNAPSHOT_V1", projectId, limit, offset, visible])
       ).digest("hex");
@@ -180,11 +330,11 @@ function createSubmissionStatusReader({ store, projectRoot }) {
       const projectId = await scoped();
       const current = await store.getRunSubmission(params.submissionId);
       // Match the read surface: never reveal whether a foreign ID exists.
-      if (!current || current.projectId !== projectId) return null;
+      if (!current || typeof current !== "object" || current.projectId !== projectId) return null;
       const updated = await store.requestRunSubmissionCancellation(current.id);
       // The RunStore owns the atomic PENDING_WORKER -> CANCELLED transition,
       // or records CANCEL_REQUESTED for a worker already in flight.
-      if (!updated || updated.projectId !== projectId) {
+      if (!updated || typeof updated !== "object" || updated.projectId !== projectId) {
         throw invalid("submission ownership changed during cancellation");
       }
       return projectWithUsage(store, updated);
@@ -198,7 +348,7 @@ function createSubmissionStatusReader({ store, projectRoot }) {
       }
       const projectId = await scoped();
       const row = await store.getRunSubmission(params.submissionId);
-      if (!row || row.projectId !== projectId) return null;
+      if (!row || typeof row !== "object" || row.projectId !== projectId) return null;
       return projectWithUsage(store, row);
     },
   });

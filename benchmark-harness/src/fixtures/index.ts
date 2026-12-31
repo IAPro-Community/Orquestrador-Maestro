@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { readdir, readFile, copyFile, mkdir, rm } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { join, basename, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 
 /**
@@ -42,11 +42,11 @@ export async function hashFixture(fixturePath: string): Promise<string> {
   const hash = createHash('sha256');
   const files = await listFiles(fixturePath);
 
-  // Sort by relative path for determinism.
-  files.sort();
+  // Sort by relative path for determinism, written the same way on every system.
+  const portable = files.map((filePath) => ({ filePath, relativePath: filePath.slice(fixturePath.length).split(sep).join('/') }));
+  portable.sort((a, b) => (a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0));
 
-  for (const filePath of files) {
-    const relativePath = filePath.slice(fixturePath.length);
+  for (const { filePath, relativePath } of portable) {
     const content = await readFile(filePath);
     hash.update(relativePath);
     hash.update('\0');

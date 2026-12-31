@@ -23,8 +23,8 @@ export default function Benchmark(){
       <section className="shell section page-section">
         <div className="stats">
           <article><strong>{data.benchmark.scenarioCount}</strong><span>cenários versionados</span></article>
-          <article><strong>3</strong><span>condições: vanilla, maestro e maestro-focus</span></article>
-          <article><strong>≥5</strong><span>runs para claims de significância</span></article>
+          <article><strong>4</strong><span>condições: vanilla, maestro, maestro-focus e maestro-adaptive</span></article>
+          <article><strong>≥20</strong><span>pares medidos para claims públicos</span></article>
         </div>
 
         <div className="benchmark-principles">

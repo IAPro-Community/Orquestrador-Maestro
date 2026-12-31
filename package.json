@@ -1,6 +1,6 @@
 {
   "name": "@iapro/orquestrador-maestro-cli",
-  "version": "1.5.0",
+  "version": "1.5.0-rc.0",
   "description": "CLI npm para instalar, atualizar, verificar e remover o Orquestrador Maestro no usuário atual, com catálogo público deduplicado de skills versionadas.",
   "bin": {
     "orquestrador-maestro": "bin/orquestrador-maestro.js",
@@ -51,7 +51,6 @@
     "README.md",
     "plugins/maestro-openai/",
     "!runtime/**/__tests__/**",
-    "!benchmark-harness/tests/**",
     "!docs/architecture/OMP_BENCHMARK.md",
     "!docs/architecture/OMP_CLI_GO_NO_GO.md",
     "!docs/architecture/OMP_CLI_VALIDATION_PLAN.md",
@@ -61,6 +60,7 @@
     "!docs/architecture/benchmarks/**",
     "!docs/evidence/**",
     "!docs/product-review/**",
+    "!docs/superpowers/**",
     "!docs/research/**",
     "!docs/rfcs/**",
     "!scripts/homologate-real-*.js",

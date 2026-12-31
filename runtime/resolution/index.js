@@ -9,6 +9,7 @@ module.exports = {
   ...require("./escalation/classifier"),
   ...require("./escalation/controller"),
   ...require("./checkpoint/provider-checkpoint"),
+  ...require("./checkpoint/resume-state"),
   ...require("./evidence-ranker"),
   ...require("./evidence/signal-extractor"),
   ...require("./evidence/proof-bundle"),

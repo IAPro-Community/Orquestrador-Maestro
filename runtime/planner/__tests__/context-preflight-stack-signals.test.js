@@ -49,9 +49,11 @@ test("ambiguous or non-regular build markers are not promoted to an invented pri
   fs.writeFileSync(path.join(project, "pom.xml"), "<project></project>");
   fs.writeFileSync(path.join(project, "pyproject.toml"), "[project]\n");
   fs.mkdirSync(path.join(project, "Cargo.toml")); // Directory is not a manifest.
+  fs.writeFileSync(path.join(project, "go.mod"), "module example.test\n");
+  fs.symlinkSync(path.join(project, "go.mod"), path.join(project, "composer.json"));
   const facts = gatherPreflight(project, "Review architectures");
   assert.equal(facts.stack, null);
   assert.equal(facts.stackSourcePath, null);
-  assert.deepEqual(facts.buildSignals.map((item) => item.path), ["pom.xml", "pyproject.toml"]);
+  assert.deepEqual(facts.buildSignals.map((item) => item.path), ["pom.xml", "pyproject.toml", "go.mod"]);
   assert.equal(facts.hasTests, false);
 });

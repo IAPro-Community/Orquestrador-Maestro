@@ -8,7 +8,10 @@ const conversation = require("./conversation");
 const { isTestPath } = require("../verification/input-integrity");
 const { blocked } = require("./task-session");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
-const { commitResult, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
+const { commitResult, contentId, editedSince, ownsSession, removeSessions, projectRef, headOf, assertLocalGit } = require("./session-base");
+const { loadGovernanceConfig } = require("../governance/compatibility");
+const { reviewRequiredForRisk } = require("../governance/independent-review");
+const { classifyChange } = require("../governance/change-governance");
 const { excludeMaestroState } = require("./session-scope");
 const { summarizeChange, readPatch, applyChange } = require("./apply-result");
 
@@ -24,43 +27,62 @@ const dropRun = (projectPath, state) => removeSessions(projectPath, ownSessions(
 function recordPending(projectPath, { last, pending, state, task, extra, history = conversation }) {
   const resultHead = commitResult(last.workspace, last.paths);
   const value = { resultHead, projectRef: pending?.projectRef || last.projectRef || projectRef(projectPath),
-    workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths, sessions: sessionsOf(pending, state),
-    task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)), ...extra };
+    workspace: last.workspace, branch: last.branch, origin: last.origin, paths: last.paths,
+    // What each worktree held when the result was ready: later edits by the user are recognised and never deleted.
+    sessions: sessionsOf(pending, state).map(session => session.content ? session : { ...session, content: contentId(session.workspace) }),
+    task: sanitizeDiagnostic(task, { maxChars: 2000 }), testsChanged: Boolean(pending?.testsChanged || last.planArtifact?.tests?.length || last.paths?.some(isTestPath)),
+    // The review covers the whole difference from `origin`, which `resultHead` pins.
+    ...(last.risk ? { risk: last.risk } : {}), reviewed: last.review?.verdict === "approve", ...extra };
   history.setPending(projectPath, value);
   return value;
 }
 
+// Returns the worktrees left in place because they were edited after the result was recorded.
 function finish(projectPath, result, history, outcome) {
-  removeSessions(projectPath, result.sessions);
+  const sessions = result.sessions || [];
+  const kept = sessions.filter(session => ownsSession(projectPath, session) && editedSince(session));
+  removeSessions(projectPath, sessions.filter(session => !kept.includes(session)));
   history.setPending(projectPath, null);
   if (outcome) history.setLastOutcome(projectPath, outcome);
+  return kept.length ? { kept: kept.map(session => session.workspace) } : {};
+}
+
+// The project may have started to require an independent review after this result was recorded.
+function reviewMissing(projectPath, result) {
+  if (result.reviewed === true) return false;
+  const risk = result.risk || classifyChange({ text: String(result.task || ""), paths: result.paths });
+  return reviewRequiredForRisk(loadGovernanceConfig({ cwd: projectPath }).config, risk);
 }
 
 // Offers a finished result through `ask`. Until the user decides, it stays recorded as pending and the next request continues it.
 async function settleResult(projectPath, result, ask, history = conversation) {
   const files = summarizeChange(result.workspace, { origin: result.origin });
-  if (!files.length) { finish(projectPath, result, history); return { ok: false, code: "APPLY_NOTHING" }; }
+  if (!files.length) return { ok: false, code: "APPLY_NOTHING", ...finish(projectPath, result, history) };
   const expectedPatch = readPatch(result.workspace, { origin: result.origin });
   const patch = expectedPatch.toString("utf8");
   const patchTruncated = expectedPatch.length > MAX_PATCH || files.some(file => file.added === null) ||
     !Buffer.from(patch, "utf8").equals(expectedPatch);
-  const action = await ask({ files, verified: result.verified, failed: Boolean(result.repair), testsChanged: result.testsChanged === true,
+  const action = await ask({ files, reviewMissing: reviewMissing(projectPath, result), verified: result.verified, failed: Boolean(result.repair), testsChanged: result.testsChanged === true,
     workspace: result.workspace, patch: patch.slice(0, MAX_PATCH), patchTruncated });
   if (action === "apply") {
     if (patchTruncated) return { ok: false, code: "APPLY_INCOMPLETE_DIFF" };
     if (result.repair) return { ok: false, code: "APPLY_VERIFICATION_FAILED" };
+    // Read again: the rule may have changed while the question was open.
+    if (reviewMissing(projectPath, result)) return { ok: false, code: "APPLY_REVIEW_REQUIRED" };
+    let applied;
     try {
       if (result.resultHead && result.resultHead !== headOf(result.workspace)) return { ok: false, code: "APPLY_STALE" };
-      applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
+      applied = applyChange({ workspacePath: result.workspace, projectPath, origin: result.origin, conversationKey: history.key,
         expectedPatch, expectedRef: result.projectRef });
     }
     catch (error) { return { ok: false, code: /^[A-Z][A-Z0-9_]{0,90}$/.test(error.code || "") ? error.code : "APPLY_FAILED" }; }
-    finish(projectPath, result, history, "applied");
-    return { ok: true };
+    // The project already has the change: a failed cleanup must not be reported as a failed apply.
+    let cleanup = {};
+    try { cleanup = finish(projectPath, result, history, "applied"); } catch { try { history.setPending(projectPath, null); } catch { /* reported as applied */ } }
+    return { ok: true, undoAvailable: applied.undoAvailable, ...cleanup };
   }
   if (action === "discard") {
-    finish(projectPath, result, history, "discarded");
-    return { ok: false, code: "APPLY_DECLINED" };
+    return { ok: false, code: "APPLY_DECLINED", ...finish(projectPath, result, history, "discarded") };
   }
   return { ok: false, code: "APPLY_PENDING", action, task: result.task };
 }

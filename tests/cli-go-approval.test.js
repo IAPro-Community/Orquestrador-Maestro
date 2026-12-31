@@ -84,3 +84,60 @@ for (const [reason, status] of [["cancelled", "CANCELLED"], ["blocked", "HUMAN_I
     assert.doesNotMatch(child.stdout, /UNEXPECTED_AFTER_STOP|Montando plano de engenharia/);
   });
 }
+
+test("go rejects invalid --max-parallel before creating runtime state", t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-go-parallel-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const shared = path.resolve(__dirname, "../cli/shared-context");
+  const go = path.resolve(__dirname, "../cli/commands/go");
+  const mock = `
+    const shared = require(${JSON.stringify(shared)});
+    shared.createRuntimeApplication = async () => { console.log("APP_CALLED"); throw new Error("should not run"); };
+    require(${JSON.stringify(go)}).handleGoCommand(["--max-parallel", "1x", "--project-path", process.cwd(), "test"])
+      .then(() => process.exitCode = 0)
+      .catch((error) => { console.log(error.message); process.exitCode = 1; });
+  `;
+  const child = spawnSync(process.execPath, ["-e", mock], { cwd: tmp, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, MAESTRO_HOME: path.join(tmp, "maestro"), HOME: tmp } });
+  assert.equal(child.status, 1);
+  assert.match(child.stdout, /--max-parallel/u);
+  assert.doesNotMatch(child.stdout, /APP_CALLED/u);
+});
+
+test("go interrupted during execution ends as cancelled with exit code 130", { skip: process.platform === "win32" }, t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-go-interrupt-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const at = file => JSON.stringify(path.resolve(__dirname, "..", file));
+  const mock = `
+    const shared = require(${at("cli/shared-context")});
+    const { AiInterviewer } = require(${at("runtime/planner/ai-interviewer")});
+    const { SemanticPlanner } = require(${at("runtime/planner/semantic-planner")});
+    AiInterviewer.prototype.runBatch = async () => ({ status: "READY", answers: {} });
+    const plan = SemanticPlanner.prototype.plan;
+    const offline = new SemanticPlanner({ application: { providers: { get: () => null } }, plannerTarget: { providerId: "opencode", model: "default", local: true } });
+    SemanticPlanner.prototype.plan = async input => ({ ...await plan.call(offline, input), planningMode: "local-ai" });
+    const original = shared.createRuntimeApplication;
+    let app;
+    shared.createRuntimeApplication = async root => {
+      app = await original(root);
+      const codex = app.providers.get("codex");
+      codex.detect = async () => ({ id: "codex", installed: true });
+      codex.execute = async () => { throw new Error("no real provider"); };
+      app.executeTaskWithHandoff = ({ signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("stopped")));
+        process.kill(process.pid, "SIGINT");
+      });
+      return app;
+    };
+    require(${at("cli/commands/go")}).handleGoCommand(["--auto", "--provider", "codex", "--project-path", process.cwd(), "corrigir label do formulário"])
+      .then(async code => {
+        console.log("CODE=" + code + ";MISSION=" + (await app.store.listMissions()).map(row => row.status).join());
+        process.exitCode = code;
+      }).catch(error => { console.log("ERROR=" + error.stack); process.exit(1); });
+  `;
+  const child = spawnSync(process.execPath, ["-e", mock], { cwd: tmp, encoding: "utf8", timeout: 40000,
+    env: { ...process.env, PATH: tmp, MAESTRO_HOME: path.join(tmp, "maestro"), HOME: tmp } });
+  assert.match(child.stdout, /CODE=130;MISSION=cancelled/, child.stdout.slice(-1500) + child.stderr.slice(-500));
+  assert.equal(child.status, 130);
+  assert.doesNotMatch(child.stdout, /Execução concluída/);
+});

@@ -353,6 +353,59 @@ function inspectAllHarnesses(options = {}) {
   });
 }
 
+/**
+ * Read-only capability/homologation report for one host. Built from the same
+ * inspection and specs as `inspectHarness`; it never changes the compatibility
+ * level and never allows promotion from configuration evidence.
+ */
+function capabilityReport(harnessId, {
+  home = os.homedir(),
+  packageRoot = path.resolve(__dirname, "..", "..", ".."),
+  probeCommand = defaultProbeCommand,
+  surface = null,
+  checkedAt = new Date().toISOString()
+} = {}) {
+  const { buildCapabilityReport } = require("./capabilities");
+  const catalogAdapters = loadCatalogAdapters(packageRoot);
+  const spec = typeof harnessId === "string" && Object.hasOwn(HARNESS_SPECS, harnessId) ? HARNESS_SPECS[harnessId] : null;
+  const catalogAdapter = typeof harnessId === "string" && Object.hasOwn(catalogAdapters, harnessId) ? catalogAdapters[harnessId] : null;
+  if (!spec && !catalogAdapter) throw new TypeError(`Unknown harness id: ${harnessId}`);
+  const inspected = inspectHarness(harnessId, { home, packageRoot, probeCommand });
+  return buildCapabilityReport({
+    harnessId,
+    spec,
+    catalogAdapter,
+    inspected,
+    surfaces: spec?.surfaces || catalogAdapter?.surfaces || ["cli"],
+    surface,
+    checkedAt
+  });
+}
+
+function capabilityReports(options = {}) {
+  const packageRoot = options.packageRoot || path.resolve(__dirname, "..", "..", "..");
+  const catalog = loadCatalogAdapters(packageRoot);
+  const catalogIds = Object.keys(catalog).filter((id) => !["ollama", "lm-studio"].includes(id));
+  const ids = options.ids || [...new Set([...PRIORITIZED_HARNESSES, ...catalogIds])];
+  const checkedAt = new Date().toISOString();
+  const reports = {};
+  for (const id of ids) {
+    reports[id] = capabilityReport(id, { ...options, checkedAt });
+  }
+  return Object.freeze({
+    schemaVersion: 1,
+    checkedAt,
+    claimPolicy: "descriptive-only",
+    promotionAllowed: false,
+    summary: Object.freeze({
+      total: ids.length,
+      supported: Object.values(reports).filter((r) => r.capabilities.some((c) => c.status === "supported")).length,
+      promoted: 0
+    }),
+    reports: Object.freeze(reports)
+  });
+}
+
 module.exports = {
   PRIORITIZED_HARNESSES,
   HARNESS_SPECS,
@@ -361,5 +414,7 @@ module.exports = {
   inspectExecutableAdapterState,
   defaultProbeCommand,
   probeExecutable,
-  supportsOpenCodeV2
+  supportsOpenCodeV2,
+  capabilityReport,
+  capabilityReports
 };

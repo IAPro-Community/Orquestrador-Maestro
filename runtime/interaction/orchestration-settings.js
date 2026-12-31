@@ -15,10 +15,11 @@ function settingsFile(key, root) {
 }
 
 function normalizeSettings(raw) {
-  if (!raw || !["economy", "balanced", "deep"].includes(raw.preference)) throw new Error("Preferência inválida.");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !["economy", "balanced", "deep"].includes(raw.preference)) throw new Error("Preferência inválida.");
   const settings = { preference: raw.preference };
   for (const role of ["planner", "executor", "reviewer"]) {
     if (raw[role] === undefined) continue;
+    if (!raw[role] || typeof raw[role] !== "object" || Array.isArray(raw[role])) throw new Error("Perfil de papel inválido.");
     const { provider, model } = raw[role];
     require("./orchestrator-discovery").assertRole(role, { provider, model });
     settings[role] = { provider, model };
@@ -28,8 +29,10 @@ function normalizeSettings(raw) {
     settings.review = raw.review;
   }
   if (raw.accounts) {
+    if (typeof raw.accounts !== "object" || Array.isArray(raw.accounts)) throw new Error("Contas inválidas para a conversa.");
     settings.accounts = {};
     for (const [provider, ref] of Object.entries(raw.accounts)) {
+      if (typeof ref !== "string") throw new Error("Conta inválida para a conversa.");
       const parsed = require("../accounts/nexus").parseAccountRef(ref);
       if (parsed.provider !== provider || parsed.balanced || ref !== ref.trim()) throw new Error("Conta inválida para a conversa.");
       settings.accounts[provider] = ref;
@@ -38,8 +41,14 @@ function normalizeSettings(raw) {
   return settings;
 }
 
+const MAX_SETTINGS_BYTES = 64 * 1024;
 function readSettings(key, root = resolveMaestroRoot()) {
-  try { return normalizeSettings(JSON.parse(fs.readFileSync(settingsFile(key, root), "utf8"))); }
+  try {
+    const file = settingsFile(key, root);
+    const info = fs.lstatSync(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_SETTINGS_BYTES) throw new Error("unsafe settings file");
+    return normalizeSettings(JSON.parse(fs.readFileSync(file, "utf8")));
+  }
   catch (error) {
     if (error.code === "ENOENT") return null;
     throw new Error("Configuração da conversa inválida. Abra /orquestrar e refaça a escolha.");
@@ -54,6 +63,12 @@ function saveSettings(key, raw, root = resolveMaestroRoot()) {
   const tmp = file + "." + randomUUID();
   try {
     fs.writeFileSync(tmp, JSON.stringify(settings), { mode: 0o600, flag: "wx" });
+    try {
+      const existing = fs.lstatSync(file);
+      if (!existing.isFile() || existing.isSymbolicLink()) throw new Error("unsafe settings target");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     fs.renameSync(tmp, file);
   } finally { fs.rmSync(tmp, { force: true }); }
   return settings;

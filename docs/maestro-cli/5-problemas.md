@@ -1,6 +1,6 @@
 # 5. Problemas
 
-A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico completo: `maestro-cli doctor`, ou `/maestro` → *Detalhes e diagnóstico*.
+A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico completo: `maestro-cli doctor`, ou `/maestro` → *Diagnóstico*.
 
 | Situação | O que fazer |
 | --- | --- |
@@ -9,7 +9,7 @@ A mensagem na tela diz o que aconteceu e o que fazer. Para um diagnóstico compl
 | A tela completa não abre | `maestro-cli install` |
 | O texto que digitei voltou para a caixa | Uma tarefa está rodando. Espere ou tecle Esc |
 
-Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado apenas em Linux.
+Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Com `--dry-run`, o comando só mostra o que faria. Homologado apenas em Linux.
 
 ## Códigos
 
@@ -22,6 +22,7 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado a
 | `PROJECT_ROOT_REQUIRED` | O Maestro precisa ser aberto na pasta principal do projeto Git. | Saia, entre na raiz do repositório (onde fica a pasta .git) e rode `maestro-cli` de novo. |
 | `PROVIDER_NOT_INSTALLED` | O programa &lt;harness&gt; usado pelo perfil não está instalado. | Instale o &lt;harness&gt; ou escolha outro perfil com /maestro → Modelos. |
 | `PROFILE_NOT_FOUND` | O perfil escolhido não existe mais. | Escolha outro com /maestro → Modelos. |
+| `PROFILE_CHANGED` | Os modelos do perfil mudaram depois da sua confirmação; nada foi executado. | Envie o pedido de novo e confirme os modelos atuais. |
 | `PROFILE_INVALID` | O arquivo do perfil tem um erro. | Escolha outro com /maestro → Modelos ou corrija o arquivo em ~/.orquestrador/profiles. |
 | `PROFILE_INCOMPATIBLE` | Este perfil não é aceito nesta versão. | Escolha outro com /maestro → Modelos. |
 | `PROFILE_EXISTS` | Já existe um perfil com esse nome. | Use outro nome. |
@@ -40,12 +41,14 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado a
 | `NEXUS_NOT_INSTALLED` | O perfil usa uma conta do Nexus, mas o Nexus não foi encontrado. | Instale o Nexus ou use um perfil sem conta. |
 | `PROVIDER_AUTH_REQUIRED` | O login do &lt;harness&gt; expirou ou não foi feito. | Rode `&lt;harness&gt;` num terminal e faça login, ou escolha um perfil com conta do Nexus (/maestro → Modelos). |
 | `PROVIDER_QUOTA_OR_RATE_LIMIT` | O &lt;harness&gt; recusou por limite de uso ou cota. | Aguarde alguns minutos ou escolha outro perfil com /maestro → Modelos. |
+| `PROVIDER_MAX_TURNS` | O &lt;harness&gt; atingiu o limite máximo de turnos desta etapa. | Aumente limits.planMaxTurns ou limits.implementMaxTurns no perfil, ou divida o pedido em partes menores. |
 | `PROVIDER_MODEL_UNAVAILABLE` | O modelo do perfil não está disponível no &lt;harness&gt;. | Veja os modelos com /maestro → Modelos e ajuste o perfil. |
 | `PROVIDER_EXECUTION_FAILED` | O &lt;harness&gt; terminou com erro. | Tente de novo; se repetir, rode `maestro-cli doctor`. |
 | `PROVIDER_REPORTED_ERROR` | O &lt;harness&gt; informou um erro durante a tarefa. | Tente de novo; se repetir, rode `maestro-cli doctor`. |
-| `MODEL_LOCK_MISMATCH` | O &lt;harness&gt; usou um modelo diferente do pedido, então o resultado foi descartado. | Confira o modelo do perfil com /maestro → Detalhes. |
+| `MODEL_LOCK_MISMATCH` | O &lt;harness&gt; usou um modelo diferente do pedido, então o resultado foi descartado. | Confira o modelo do perfil com /maestro → Diagnóstico. |
 | `MODEL_LOCK_UNVERIFIED` | Não foi possível confirmar qual modelo o &lt;harness&gt; usou, então o resultado foi descartado. | Tente de novo; se repetir, escolha outro perfil. |
 | `MODEL_LOCK_DISPATCH_UNSUPPORTED` | Este harness não permite confirmar o modelo usado. | Escolha outro perfil com /maestro → Modelos. |
+| `PROVIDER_ROLE_UNSUPPORTED` | O OpenCode só pode ser o executor, e o perfil o usa para planejar ou revisar. | Escolha outro programa para esse papel em /maestro → Modelos. |
 | `OPENCODE_PERMISSION_VERSION_UNSUPPORTED` | Esta versão do OpenCode não é suportada. | Atualize o OpenCode ou escolha outro perfil. |
 | `OPENCODE_POLICY_CHANGED` | O OpenCode alterou as próprias permissões durante a tarefa; o resultado foi descartado. | Tente de novo. |
 | `OPENCODE_POLICY_CONFLICT` | O projeto já tem uma configuração do OpenCode que conflita com a do Maestro. | Remova o .opencode/opencode.json do projeto ou use outro perfil. |
@@ -74,11 +77,14 @@ Remover só a tela instalada pelo Maestro: `maestro-cli uninstall`. Homologado a
 | `APPLY_STALE` | A proposta, a branch ou o commit mudou desde o início da tarefa. A aplicação foi bloqueada. | Volte à branch e ao commit de origem ou descarte a proposta e refaça o pedido. |
 | `APPLY_INCOMPLETE_DIFF` | Não foi possível exibir o diff completo como texto UTF-8. | Descarte o resultado ou peça um ajuste menor, apenas com arquivos de texto. |
 | `APPLY_VERIFICATION_FAILED` | A verificação falhou. A aplicação foi bloqueada. | Corrija a alteração ou descarte a proposta. |
+| `APPLY_REVIEW_REQUIRED` | Este projeto passou a exigir revisão independente e o resultado não foi revisado. A aplicação foi bloqueada. | Escolha um perfil com revisor em /maestro → Modelos e peça um ajuste, ou descarte o resultado. |
 | `APPLY_LOCAL_CHANGES` | Você alterou os mesmos arquivos enquanto a tarefa rodava, então o resultado não foi aplicado. | O resultado ficou guardado: /maestro → Resultado pendente. Para usar a sua versão, descarte-o e peça de novo. |
 | `APPLY_CONFLICT` | O projeto mudou desde o início da tarefa e a alteração não se encaixa mais. | Abra /maestro → Resultado pendente, descarte e peça de novo. |
 | `APPLY_DECLINED` | Resultado descartado; nada mudou no seu projeto. | Peça de novo quando quiser. |
 | `APPLY_NOTHING` | Não havia alteração para aplicar. | Nada a fazer. |
-| `APPLY_FAILED` | Não foi possível aplicar a alteração no projeto. | O resultado ficou guardado em /maestro → Resultado pendente. |
+| `APPLY_FAILED` | Não foi possível aplicar a alteração. O projeto voltou ao estado anterior. | Confira se as pastas permitem escrita e se nenhum programa está usando os arquivos. O resultado ficou guardado em /maestro → Resultado pendente. |
+| `UNDO_FAILED` | Não foi possível desfazer. O projeto voltou ao estado anterior. | Confira se as pastas permitem escrita e se nenhum programa está usando os arquivos. Depois tente de novo. |
+| `RESTORE_FAILED` | Parte da alteração ficou no projeto e não foi possível voltar atrás sozinho. | Os arquivos originais estão em .orquestrador/runtime/recovery-*. Copie-os de volta antes de continuar ou descartar. |
 | `SESSION_BUSY` | Há outra sessão do Maestro trabalhando neste projeto. | Termine ou feche a outra sessão e tente de novo. |
 | `APPLY_PENDING` | O resultado ficou guardado, ainda sem aplicar. | Escreva o ajuste, ou abra /maestro → Resultado pendente. |
 | `PENDING_NOTHING` | Não há resultado esperando decisão. | Escreva uma nova tarefa. |

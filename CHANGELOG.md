@@ -1,14 +1,25 @@
 # Changelog
 
-## 1.5.0 (não publicado)
+## 1.5.0-rc.0
 
-> Release minor proposta: adiciona o Maestro CLI e a orquestração por conversa sem substituir nem alterar os comandos existentes. O candidato continua sujeito aos gates de release; esta mudança não publica o pacote.
+> **Versão de teste (`1.5.0-rc.0`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.
+
+**A IA trabalha, você decide.** Com o novo `maestro-cli`, a IA edita uma cópia do projeto, o Maestro roda os testes e mostra o resultado. Seus arquivos só mudam quando você escolhe **Aplicar**.
+
+- **Cada modelo no seu papel:** um modelo forte planeja e um mais leve edita. A revisão é opcional.
+- **Correção com limite:** se os testes falharem, são até 3 tentativas e 6 chamadas.
+- **Seu assistente continua o mesmo:** o piloto `maestro-cli chat` abre Codex, Claude Code ou OpenCode em uma cópia.
+- **Para quem não usa a nova tela:** instalação e desinstalação mais cuidadosas, credenciais ocultas em memória e briefing, e avisos no lugar de falhas de configuração.
+
+O `maestro-cli` é experimental e foi validado no Linux. Antes de atualizar automações, leia "O que muda nos comandos existentes". [Notas e guia de atualização](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/releases/v1.5.0.md).
 
 ### Maestro CLI (OMP como host opcional)
 
-- Novo executável `maestro-cli` (o `orquestrador-maestro` e seus comandos seguem iguais): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
+- Novo executável `maestro-cli` (o `orquestrador-maestro` continua sendo o comando principal; as mudanças nele estão em "O que muda nos comandos existentes"): abre a TUI do Oh My Pi com a extensão Maestro, ou a sessão interativa clássica quando não há OMP compatível. `maestro-cli doctor`, `install`, `update` e `uninstall` (instalação isolada de OMP 19.8.x + Bun ≥ 1.4.4; nunca toca nas instalações globais).
 - Modos `native`, `maestro` e `plan`. *Tentar corrigir* reutiliza a política do Goal Loop do Maestro com limites de tentativas, chamadas e falha repetida.
 - Perfil v2 com planejador, implementador e revisor independentes (harness, modelo real e conta), limites e orçamento; seletores e assistente na TUI; catálogo de modelos descobertos/configurados.
+- Papéis por força do modelo: um modelo forte (Opus, GPT Astra, Gemini Neon High/XHigh) planeja, e um leve (Haiku, Luna, DeepSeek Flash) edita. Pedidos simples e a prioridade Econômico usam um planejador mediano (Sonnet, GPT Sol). Haiku e Luna não são mais sugeridos para planejar, nem pelo histórico de execuções; fixá-los manualmente continua possível. O primeiro uso passa a configurar Opus e Haiku ou Astra e Luna, o que gasta mais cota por plano. Um perfil `auto` já salvo não muda: escolha **Recomendado** em `/maestro` → **Modelos** para trocar.
+- Modelos Claude sugeridos passam a ser Opus 5.6 e Sonnet 5.6; o Haiku 5.5 continua. Opus e Sonnet 5.5 seguem disponíveis para quem já os escolheu, e perfis salvos não mudam. O roteador do planejador deixa de sugerir Sonnet 4, Opus 4 e Haiku 4.
 - Contas do Nexus por papel (`provider:perfil`, `:balance`), sem leitura de credenciais, sem troca automática e sem identidade no RunStore.
 - Model lock verificável para Claude (stream) e Codex (registro de sessão do próprio run); sessões com Claude e Codex como planejador/implementador/revisor.
 - OpenCode 2.x como executor: reconhece `opencode v2.4.6`, prova o modelo pelo export sanitizado 2.x e roda com `--standalone` (o serviço de fundo do usuário ocupa a porta fixa fora do HOME real). No Linux, cancelamento e timeout também encerram descendentes que saem do grupo de processos (o servidor privado do OpenCode usa `setsid`), o que antes deixava servidores órfãos travando execuções seguintes.
@@ -36,6 +47,26 @@
 - A sessão clássica usa o perfil ativo (`--profile`) e não fala mais em "Neon"/"DeepSeek" fixos.
 - Agent Hub do OMP via `ctx.startAgent()` sem inferência extra no modelo do host; tokens exibidos apenas quando o harness os reporta.
 - Correções da revisão do candidato:
+  - se aplicar ou desfazer falhar no meio (pasta sem permissão, arquivo em uso), o projeto volta ao estado anterior; só o que o Git gravou é desfeito: um arquivo que você criou ou editou nesse meio-tempo fica como está. Se algum original não puder voltar, ele fica em `.orquestrador/runtime/recovery-*` e o Maestro avisa;
+  - Ctrl+C digitado no terminal durante o `go` também encerra o agente, que antes podia continuar trabalhando no projeto;
+  - memória, briefing e diagnósticos ocultam a credencial inteira em cabeçalhos `Authorization`, valores entre aspas e campos JSON; o contexto do projeto não é mais copiado para `runs.json`;
+  - a política recusa `git push` e `git commit` também com caminho completo, aspas, `git.exe` e opções como `git -C pasta push`, e deixa de recusar `git commit-graph`;
+  - o hook de edição mantém o projeto declarado como limite quando a sessão muda para uma pasta fora dele;
+  - `uninstall` preserva `AGENTS.md` editado e, sem uma instalação do Maestro, não remove `AGENTS.md` nem skills; agentes e prompts do Codex editados também são preservados; `rollback` devolve as skills removidas pelo `uninstall` e guarda uma cópia do `AGENTS.md` atual;
+  - instalações iniciadas no mesmo segundo no Linux e no macOS não compartilham mais a pasta temporária;
+  - o custo informado pelos assistentes também limita novas tarefas do Goal Loop, não só as correções;
+  - testes Python `test_*.py` fora de `tests/` ficam protegidos contra alteração pelo agente;
+  - o instalador de uma linha instala sempre uma versão estável publicada, também enquanto um candidato está em teste;
+  - `benchmark` lê e grava caminhos a partir da pasta atual, `benchmark suite` volta a executar, `compare-arms` aceita comparar a ferramenta sozinha com o Maestro, a comparação com o histórico usa só cenários presentes nos dois lados, e só execuções com o mesmo `pairId` e o mesmo modelo formam um par;
+  - `--benchmark-evidence` lê snapshots de histórico sem tratar execuções aprovadas como falhas; o histórico de roteamento passa a guardar tokens e duração;
+  - `maestro-cli doctor` exige Node 20.19, e não só Node 20;
+  - `color.ui=always` e `diff.context=0` no Git não impedem mais copiar ou aplicar uma alteração;
+  - interromper o `go` durante a execução (Ctrl+C) termina como cancelado, com código 130, em vez de "Execução concluída" com a missão em falha; dependência inexistente aparece como bloqueio, não como cancelamento;
+  - aprovar o plano de reserva não falha mais com `ROUTING_CONTAMINATION` quando uma skill foi detectada;
+  - `runs worker` em pasta ainda não registrada fica ocioso em vez de falhar, e começa a consumir quando o projeto é registrado;
+  - no Windows, um `PLAN.md` que seja link simbólico é recusado, como nos outros sistemas;
+  - mensagem JSON inválida (`null`, lista ou valor solto) não derruba mais os servidores MCP;
+  - execução cancelada antes do envio é gravada como `cancelled`, e o histórico de troca de provider inclui todas as tentativas;
   - as verificações do `chat` não alcançam mais sockets do sistema (`/run`) nem o terminal do usuário;
   - no Linux com bubblewrap, as verificações usam o `node_modules` do projeto sem alterá-lo; programa ausente aparece como `VERIFICATION_DEPENDENCIES_MISSING`, separado de teste que falhou;
   - sessões longas não são mais descartadas por excesso de saída, nem execuções do Codex que se reconectaram e terminaram;
@@ -44,11 +75,64 @@
   - atualizar a partir de `~/.orquestrador-maestro` preserva resultados pendentes e cópias do `chat`;
   - pedidos como "corrija sem quebrar a API e adicione testes" autorizam os testes; proibir a edição de testes continua valendo;
   - com `independentReview` ativo, sessões interativas usam o próprio revisor em mudanças de alto risco, em vez de bloquear sempre;
-  - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta;
+  - o login renovado dentro do `chat` volta para o cliente, somente os tokens e sem trocar de conta; quando o cliente não informa a conta, o Maestro pergunta antes de guardar;
+  - aplicar ou descartar um resultado não apaga mais edições feitas depois na cópia da tarefa; o caminho dela é informado;
+  - `maestro-cli uninstall --dry-run` só mostra o que faria;
+  - um teste citado pelo script de teste do `package.json` é protegido mesmo com nome sem separador, como `src/integrationtest.js`;
   - um registro pendente cuja cópia foi removida pode ser retirado em `/maestro` ou com `orchestrate --review`, sem apagar arquivos;
-  - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark;
+  - ocultar tokens JWT e e-mails em textos longos e repetitivos não trava mais a memória, o briefing nem as evidências do benchmark; o mesmo vale para credenciais nos diagnósticos;
   - `maestro-cli install` e `update` executam o npm por `cmd.exe` no Windows e informam o motivo da falha.
-- Limites conhecidos: homologado somente em Linux; ver `docs/architecture/OMP_CLI_GO_NO_GO.md`.
+- Mais correções de revisão:
+  - o ponto de retomada de uma tarefa que trocou de provider não é mais recusado (`CHECKPOINT_STALE_WORKTREE`) por causa dos registros do próprio Maestro, em projetos que não ignoram `.orquestrador/`;
+  - o histórico de auditoria continua legível quando vários processos gravam ao mesmo tempo, e uma trava abandonada não o apaga;
+  - formas abreviadas das opções do Git que executam outro programa voltam a ser bloqueadas; `NotebookEdit` com dois caminhos tem os dois verificados;
+  - pasta de configuração sem permissão de leitura gera um aviso em vez de interromper o roteamento;
+  - desfazer reverte só a alteração mostrada na confirmação, mesmo com outra janela aberta no projeto;
+  - o modo automático executa os modelos e as contas confirmados na tela; se o perfil mudar no meio, nada roda (`PROFILE_CHANGED`), e a conta escolhida vale também no perfil integrado;
+  - o diff da tela mostra linhas que começam com `++ ` ou `-- `;
+  - no `chat`, os testes não podem reescrever os arquivos da proposta: o que passa é o que é aplicado;
+  - Goal Loop: os limites de chamadas e tempo valem desde a primeira execução, o custo já informado conta mesmo quando falta o de outra chamada, e cada tarefa repete as verificações das anteriores na mesma worktree;
+  - uma verificação com espaço no caminho do script também protege esse script;
+  - falhas do Claude por limite de turnos aparecem como `PROVIDER_MAX_TURNS` com hint próprio, em vez de quota/rate limit causada pelo evento benigno `rate_limit_event`; o prompt do planejador permite leitura de arquivos sem autorizar escrita ou comandos mutantes.
+- Últimos achados da revisão:
+  - um resultado pendente não é aplicado sem revisão se o projeto passou a exigir revisão independente (`APPLY_REVIEW_REQUIRED`);
+  - sem isolamento (Windows, macOS ou Linux sem bubblewrap), o plano é sempre confirmado antes de rodar scripts do projeto; com bubblewrap, os scripts não veem as pastas de credenciais;
+  - o OpenCode é recusado como planejador ou revisor antes de qualquer chamada (`PROVIDER_ROLE_UNSUPPORTED`);
+  - se o perfil ativo foi apagado, o menu abre e permite escolher outro;
+  - Esc durante a consulta de contas encerra a tarefa na hora;
+  - links versionados que apontam para arquivos versionados do próprio projeto continuam na cópia da tarefa;
+  - no Windows, programas instalados pelo npm (`.cmd`) são iniciados sem shell; ainda não validado em uma máquina Windows real.
+- Correções da segunda revisão:
+  - no `chat`, os testes do projeto também não veem mais as pastas de credenciais, como `.ssh`;
+  - ajustar um resultado pendente de alto risco volta a acionar o revisor quando o projeto exige revisão independente;
+  - continuam protegidos os testes citados pelo `package.json` com espaço no caminho, e passam a ser protegidos os verificadores executados por `lint` e `build`;
+  - Goal Loop: as verificações e o revisor também respeitam o tempo aprovado, e o revisor só roda se ainda houver chamada disponível;
+  - desfazer no modo automático registra "desfeito" no histórico da conversa.
+
+### Limites conhecidos
+
+- **Plataformas:** a suíte completa passa no Linux, no Windows e no macOS. O uso real do `maestro-cli`, com assistentes e contas, foi exercitado só no Linux.
+- **Não testado:** benchmark A/B/C/D pareado com tokens informados pelo provider (`compare-arms` é descritivo e offline) e retomada de uma tarefa interrompida em um provider real. Os testes automatizados usam providers simulados.
+- **Capacidades e autonomia:** nenhum programa está certificado como *governed* ou *goal-integrated*. `goalLifecycle` e o `blockTool` do Claude continuam `unverified`, e `mcp` continua `unverified` ou `unsupported`. `resolution enforce` e a autonomia do Goal Loop ficam desligados por padrão. A deny-policy é uma barreira por padrões, não um sandbox.
+
+### O que muda nos comandos existentes
+
+- `go --auto` termina com código 1 quando falta uma decisão humana; cancelar a entrevista encerra o comando.
+- No Windows, `update` mostra o comando para atualizar a CLI em vez de substituí-la em execução.
+- O terminal gerenciado recusa comandos da deny-policy. Consultas do Git, como `git log --grep`, continuam permitidas.
+- A revisão independente não recebe `.npmrc`, que pode conter credenciais, e para com `REVIEW_CONTEXT_INCOMPLETE`; arquivos só com opções comuns, como `engine-strict=true`, continuam revisáveis.
+- `memory import` descarta campos fora do schema e preserva `consolidatedFrom`.
+- No Antigravity, um `settings.json` da 1.3.1 nunca editado deixa de manter a confiança do workspace desligada; arquivos editados não mudam.
+- As notificações usam as ferramentas do sistema e não aparecem em CI ou SSH.
+- O OpenCode 2 roda com `--standalone`.
+- Ao planejar `go`, o OpenCode só pode ler o projeto; uma versão não reconhecida é recusada. O novo comando `orchestrate` não aceita o OpenCode como planejador.
+- `uninstall` mantém skills editadas, personalizadas ou que o Maestro não instalou. Antes, eram movidas para o backup.
+- `install` acrescenta os caminhos de skills ao Grok e ao Kimi mesmo quando o arquivo só cita `skills` em um comentário.
+- Atualizar a partir de `~/.orquestrador-maestro` mantém as integrações ativadas.
+- O instalador de uma linha confirma que a versão existe no npm antes de alterar qualquer coisa.
+- `memory import` e o briefing ocultam credenciais.
+- Um arquivo de roteamento de skills inválido não derruba mais `go` e `route explain`: ele é ignorado com um aviso na saída de erro.
+- O pacote npm continua trazendo os testes do Benchmark Harness, porque o script `bench:test` publicado depende deles.
 
 ### Correções e execução durável já preparadas para a linha 1.5.0
 
@@ -57,11 +141,30 @@
 - Instalação (#107): link em quarentena não trava mais `install`/`update`; o sync não move links para a quarentena.
 - `verify` (#105): o limite de 64 diretórios conta apenas skills gerenciadas pelo Maestro.
 - Dependências (#89): `@types/node` alinhado ao Node 20; Dependabot ignora majors que quebram esse piso.
+- Roteamento e evidência: o ledger de feedback e os arquivos de evidência do projeto rejeitam symlinks em arquivo e em componentes de diretório (`.orquestrador`, `routing`, `projectId`) com `lstat` + `O_NOFOLLOW`; replay de linha agregada preserva apenas tokens derivados sem inventar saída; o model lock verificado rejeita observação de modelo não-string e o histórico do Benchmark Harness só calcula delta de tokens entre amostras trusted; `providerSummary` só valida evidência de benchmark aprovada e Run com Resolution validada; a descoberta de reuso reconhece exports de serviços Python, Go e Rust e raízes `lib`, `internal`, `pkg` e `cmd` apenas como candidato não verificado; estatísticas observadas malformadas são normalizadas sem `NaN` e campos desconhecidos não são ecoados.
+- Contexto e verificação: o Context Engine limita o ledger a 4096 entradas e reporta `actualContextIds` quando o fallback do brief reintroduz itens `devstate`; o Context Ledger limita `key`, `kind` e `source`; a extração de sinais limita tokenização e serialização; authority coverage e preflight ignoram marcadores simbólicos/fora da raiz; a revisão de qualidade limita fontes a 200 arquivos/8 níveis; quando não há scripts Node, as execuções fora da conversa inferem testes para Maven, Gradle, Python/pytest, Go e Cargo, desde que a ferramenta esteja instalada (e, em Python, que existam testes e pytest). Na conversa, as verificações rodam sem rede e sem os caches dessas ferramentas: esses projetos seguem como “não verificado”, com revisão do diff.
+- Persistência local e resiliência: `last-apply.json` exige objeto validado, `patch` string, `files` string[], limite de 32 MiB e `nlink === 1` (malformado falha com `UNDO_NOTHING`); histórico de conversa usa limite de 2 MiB, `O_NOFOLLOW` e `nlink === 1`; workflow state e manifesto de skills rejeitam symlinks e são bounded; `JsonFileRunStore` remove o lock recém-criado se a escrita de metadados falhar; `submission-status` falha fechado para registros/coleções malformadas; `run report` tolera coleções e `checks` malformados; a descoberta de skills limita a varredura a 4096 entradas/8 níveis e o snapshot de histórico do benchmark aplica allowlist a `validation`, `resolution`, `toolUsage` e nomes de ambiente.
+- Testes de recuperação de lock usam um PID verificado como morto em vez de `999999`, evitando flakiness em hosts com `pid_max` alto.
+- Privacidade (INIT-07/FND-E07): o envio de telemetria exige consentimento booleano explícito (`enabled: true`) e `consentVersion` atual; configuração parcial, tipo inválido, consentimento vencido ou desativação por ambiente não transportam eventos.
+- Aplicação (INIT-02/FND-E04): `applyChange`/`settleResult` informam `undoAvailable`; a CLI OMP e o chat nativo distinguem reversão disponível de reversão indisponível e pedem inspeção manual quando o registro de desfazer não pôde ser gravado. Verificação com sinal já abortado não cria processo: retorna check falho com `failureCode: VERIFICATION_CANCELLED` sem efeitos externos. Se o cancelamento ocorrer durante a execução, ele prevalece sobre um timeout posterior e mantém o check como `VERIFICATION_CANCELLED`, sem rearmar timers de terminação.
+- DAG: `LaneExecutor` serializa tarefas independentes que compartilham o mesmo workspace (incluindo o workspace padrão da missão) e só permite paralelismo entre workspaces distintos; caminhos são normalizados e o lock de workspace é liberado em `finally`.
+- Processos de provider: cancelamento anterior prevalece sobre timeout posterior, sem rearmar timers de terminação; timeout anterior não é sobrescrito por cancelamento tardio.
+- Execução durável: o supervisor despacha tarefas independentes em worktrees distintos em paralelo (até cinco lanes), mantendo dependências e mesmo worktree serializados; com `goalPolicy`, as lanes são serializadas para que o orçamento de chamadas/tempo seja conferido sem corrida entre tarefas; falha bloqueia só descendentes, cancelamento sinaliza todas as lanes ativas e nunca fabrica terminal com trabalho não despachado. O worker resolve o projeto pelo root físico e filtra submissões e decisões de Goal ao `projectId` correspondente, impedindo que um store compartilhado processe trabalho de outro projeto. A política bounded trata erro de falha não-string como não corrigível em vez de lançar exceção. Decisões Goal persistidas validam listas de tarefas únicas e bounded (≤32), interseção afetadas/preservadas vazia e, em `CORRECTIVE_REVIEW`, `failedTaskIds ⊆ affectedTaskIds`. O verificador confiável de aprovação confere os digests de tarefa do recibo contra as `executableTasks` do manifesto antes da admissão e de cada dispatch. Bindings de correção (`preserved`/`feedbackRuns`) rejeitam arrays e mapas acima de 32 tarefas.
+- Observabilidade durável: as projeções de submissão agregam `usage` de todos os Runs vinculados (`runId` e `taskRuns`) em DAGs multi-tarefa somente quando todos têm telemetria medida; se algum Run não tiver medição, `usage` é omitido em vez de expor um total parcial. Quando há bindings por tarefa (`taskRuns`/`correction.preserved`), as mesmas projeções incluem `tasks` bounded (32 entradas, ordenado por `taskId`) com `runId`, `preserved` e status persistido (`missing` quando o Run não é legível, `unknown` quando o status não é reconhecido), sem expor caminhos, comandos, prompts ou saídas brutas.
+- Observabilidade CLI: `maestro run report` passa a projetar o DAG multipartes da submissão (status por tarefa, Run preservado, verificação e provas determinísticas), bounded e sanitizado, com blockers por tarefa incompleta, verificação, Resolution e prova ausente; tarefa única mantém o formato legado.
+- Meta-harness (evidência): o Benchmark Harness passou a registrar as quatro condições explícitas A/B/C/D (`vanilla`, `maestro`, `maestro-focus`, `maestro-adaptive`), falhar fechado em condições desconhecidas e oferecer `compare-arms` descritivo offline, sem promoção. A CLI de harness ganhou `harness capabilities` com schema explícito por host/versão/superfície, `claimPolicy: descriptive-only` e `promotionAllowed: false`; doctor/shim/configuração não homologam, o estado real permanece 0 governed e 0 goal-integrated.
+- Meta-harness (UI OMP e preparação multi-harness): o menu da extensão OMP passou a ser orientado à missão (Começar/Harnesses/Configuração, Nova missão, Continuar de onde parei, Resultado pendente, Tarefas anteriores, Integração e Diagnóstico secundário), com telas compatíveis com 80×24/120×30, foco visível, feedback de opção oculta e respeito a `NO_COLOR`; a Integração mostra níveis honestos e oferece apenas status/rollback e dry-run. Foi adicionado o PoC Claude Code read-only isolado (`runtime/integrations/harness/claude-code-poc.js`), com argv de isolamento fail-closed, orçamento/limite de chamadas e preservação de `MODEL_LOCK_DISPATCH_UNSUPPORTED`; preparação de homologação macOS/Windows ficou pendente de execução em host alvo. ADR 0070 registra o posicionamento meta-harness e os três eixos (host/superfície, runtime provider, model provider); nenhum host é promovido por shim, doctor ou configuração.
+- Governança OMP e checkpoint durável: a extensão OMP registra um hook `tool_call` que, somente com Maestro ativo, bloqueia comandos negados pela política determinística e escritas/edições fora do workspace (incluindo escape por symlink), sem tocar no OMP nativo, e grava decisões em ledger de auditoria bounded/sanitizado, que ao encher guarda um arquivo anterior e continua registrando. O guardião opcional do Claude Code aceita edições em todo o projeto quando a sessão está em uma subpasta. O checkpoint de handoff entre providers agora registra `git` HEAD e `worktreeHash` bounded (sem paths/conteúdo); o plano de retomada detecta HEAD/worktree stale ou estado não verificável fail-closed quando recebe o git atual, mantendo o contrato advisory. O estado do registry permanece 0 governed e 0 goal-integrated: são evidências de extensão/contrato, não homologação de host.
+- MCP state read-only: novo servidor MCP stdio `runtime/integrations/harness/mcp-state-server.js` expõe `maestro_status`, `maestro_plan`, `maestro_checkpoint` (stale detection via git atual) e `maestro_audit`, bounded/sanitizados e sem escrita; o checkpoint usa `JsonFileRunStore` em modo read-only (sem lock/criação de arquivo) e o plano passa por sanitização de credenciais/paths preservando o layout.
+- PreToolUse opt-in do Claude: o renderer de hooks ganhou `--include-pre-tool-use` (default inalterado) e o hook CLI trata `PreToolUse` com o mesmo guard determinístico, negando comandos/paths proibidos e preservando permissões nativas; `--remove` retira também o grupo gerado. Nenhum host é promovido: `blockTool` do Claude permanece `unverified` e `mcp` permanece `unverified`/`unsupported` até registro/evento real; registry 0 governed / 0 goal-integrated.
 
 ### Goal Loop e execução durável
 
 - Cada critério de aceite pode declarar um comando de verificação aprovado; só ele prova o critério (#67).
 - Correção automática limitada por `goalPolicy`, opt-in via `MAESTRO_GOAL_LOOP=bounded` (#67).
+- Um worker sem o opt-in não executa correções deixadas na fila por outro que o tinha. A pausa fica gravada no RunStore e vale também para workers de versões anteriores.
+- O prazo aprovado do Goal é conferido imediatamente antes de lançar o provider; vencido, nada é chamado e o motivo fica registrado.
+- Se o worker morre, processos do provider que saíram do grupo também são encerrados no Linux.
 - Corrigidos: id curto de tarefa corrompia o ledger; OpenCode 2.x travava headless; processos descendentes sobreviviam ao cancelamento (#48).
 
 ## 1.3.1 - 2026-12-16

@@ -82,10 +82,10 @@ describe("OMP extension contract", { concurrency: 5 }, () => {
     const agents = withHub(s);
     await s.say("ORIGINAL_TASK_MARKER corrigir", "Sim", "Descartar");
     assert.deepEqual(agents.map(a => a.spec.agent), ["maestro:plan", "maestro:implement"]);
-    assert.deepEqual(agents.map(a => a.spec.model), ["agy/gemini-4-neon-medium", "opencode/deepseek-v4.1-flash"]);
+    assert.deepEqual(agents.map(a => a.spec.model), ["agy/gemini-4-neon-high", "opencode/deepseek-v4.1-flash"]);
     assert.ok(agents.every(a => a.closed === 1 && /sessão session-/.test(a.spec.description)));
     assert.doesNotMatch(JSON.stringify(agents.map(a => a.spec)), /ORIGINAL_TASK_MARKER|form\.js/);
-    assert.ok(agents[0].activities.some(text => /plan completed · modelo confirmado: gemini-4-neon-medium/.test(text)));
+    assert.ok(agents[0].activities.some(text => /plan completed · modelo confirmado: gemini-4-neon-high/.test(text)));
     assert.ok(agents[1].activities.some(text => /testes do projeto/.test(text)));
   });
   test("cancelling from the Hub cancels the run", O, async t => {

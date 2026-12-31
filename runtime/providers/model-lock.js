@@ -87,7 +87,7 @@ function checkModelLock(providerId, expected, stdout, truncated = false) {
         }
       } else if (event.type === "error") error = true;
     }
-    complete = initCount === 1 && resultCount === 1 && initialized && billed && sessions.size <= 1 && succeeded && assistants > 0 && assistants === attributed;
+    complete = initCount === 1 && resultCount === 1 && initialized && billed && sessions.size === 1 && succeeded && assistants > 0 && assistants === attributed;
   } else if (providerId === "opencode") {
     let finishes = 0;
     let attributed = 0;

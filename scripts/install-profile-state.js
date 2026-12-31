@@ -76,6 +76,24 @@ function retireMirror(root, backup, prefix) {
   } catch { return "error"; }
 }
 
+// Which of these skills must stay in place on uninstall: the ones the user customized or edited, and the ones Maestro
+// has no record of installing, unless Maestro is installed here and they are identical to a copy this package ships.
+function mirrorsToKeep(root, packageRoot, names) {
+  const sync = require("../orquestrador/bin/sync-managed-skill");
+  let skills = {};
+  try { skills = sync.readState(root).skills; } catch { /* unreadable index: only identical copies are removable */ }
+  const hashOf = directory => { try { return sync.treeHash(directory); } catch { return null; } };
+  const shipped = ["orquestrador/skills", "codex/skills", "skill-library/community-skills", "skill-library/codex-skills"];
+  return names.filter(name => {
+    const current = hashOf(path.join(root, name));
+    if (!current) return true;
+    const entry = skills[name];
+    if (entry) return entry.customized || entry.installedTreeSha256 !== current;
+    if (process.env.MAESTRO_CORE_PRESENT === "0") return true;
+    return !shipped.some(dir => hashOf(path.join(packageRoot, dir, name)) === current);
+  });
+}
+
 if (require.main === module) {
   try {
     const [command, root, ...profiles] = process.argv.slice(2);
@@ -85,6 +103,9 @@ if (require.main === module) {
       const status = retireMirror(root, ...profiles);
       if (status === "error" || status === false) throw new Error("Mirror could not be retired without risking user data");
     }
+    else if (command === "keep-mirrors" && profiles.length > 1) {
+      process.stdout.write(mirrorsToKeep(root, profiles[0], profiles.slice(1)).map(name => name + "\n").join(""));
+    }
     else throw new Error("Expected write or roots command");
   } catch (error) {
     console.error(`Install profiles: ${error.message}`);
@@ -92,4 +113,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { PROFILE_ROOTS, STATE_FILE, validateState, writeState, readRoots, retireMirror };
+module.exports = { PROFILE_ROOTS, STATE_FILE, validateState, writeState, readRoots, retireMirror, mirrorsToKeep };

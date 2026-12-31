@@ -21,10 +21,30 @@ class ClaudeAdapter extends ProviderAdapter {
     return capabilities({ headless: true, structuredEvents: true, streaming: true, sessionResume: true, toolApproval: true, modelSelection: true, mcp: true });
   }
 
+  async sessionCapabilities() {
+    const caps = await this.capabilities();
+    return Object.freeze({
+      explicitModelSelection: Boolean(caps.modelSelection && typeof this.supportsExplicitModelLock === "function" && typeof this.observeModelLock === "function"),
+      sessionManagement: false,
+      streamingEvents: caps.streaming && caps.structuredEvents,
+      toolExecution: caps.toolApproval,
+      permissionControl: typeof this.supportsReadOnlyReview === "function" && this.supportsReadOnlyReview() === true,
+      interruption: true,
+      contextInjection: true,
+      usageMetrics: true,
+      accountManagement: false,
+      nonInteractiveExecution: caps.headless
+    });
+  }
   supportsExplicitModelLock(model) { return typeof model === "string" && CLAUDE_MODEL.test(model); }
   observeModelLock(model, result) { return checkModelLock(this.id, model, result.stdout, result.stdoutTruncated); }
 
   async execute(request) {
+    if ((request.sessionId && request.freshSession !== true) || request.continue === true) {
+      const error = new Error("SESSION_RESUME_UNSUPPORTED: this adapter cannot resume a provider session");
+      error.code = "SESSION_RESUME_UNSUPPORTED";
+      throw error;
+    }
     const args = [...this.commandPrefixArgs, "--print", "--output-format", "stream-json",
       // Sessions read whole messages only; token deltas would just multiply the output that has to be kept.
       ...(request.sessionStage ? [] : ["--include-partial-messages"]), "--verbose"];

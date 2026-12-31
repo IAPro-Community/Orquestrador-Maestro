@@ -45,7 +45,8 @@ function Get-RelativePath {
 function Test-ExcludedScanPath {
   param([string]$RelativePath)
   $rel = $RelativePath.Replace("\", "/")
-  if ($rel -match "(^|/)(\.git|\.local|\.omx|DEV|node_modules|dist|build|\.homologation)(/|$)") { return $true }
+  if ($rel -match "(^|/)(\.git|\.local|\.omx|\.superpowers|DEV|node_modules|dist|build|\.homologation)(/|$)") { return $true }
+  if ($rel -match "^docs/superpowers(/|$)") { return $true }
   if ($rel -match "^orquestrador/runtime(/|$)") { return $true }
   if ($rel -match "^\.orquestrador(/|$)") { return $true }
   return $false
@@ -142,7 +143,7 @@ foreach ($file in $forbiddenFiles) {
 }
 
 if ($git) {
-  foreach ($privateRoot in @(".omx", ".local", "DEV")) {
+  foreach ($privateRoot in @(".omx", ".local", ".superpowers", "docs/superpowers", "DEV")) {
     $tracked = @(& git -C $repoRootFull ls-files -- $privateRoot 2>$null)
     if ($LASTEXITCODE -eq 0 -and $tracked.Count -gt 0) {
       foreach ($trackedPath in $tracked) {

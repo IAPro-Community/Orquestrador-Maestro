@@ -4,7 +4,7 @@ Se você nunca usou o Orquestrador Maestro, siga esta página na ordem. Ela diz 
 
 Reserve cerca de dez minutos para os passos 1 a 3. Os dois últimos descrevem o uso diário.
 
-**Para testar a interface de terminal em desenvolvimento no Linux**, abra [Começar com o Maestro CLI](maestro-cli/1-comecar.md). Você pode experimentar a [seleção de modelos por conversa](maestro-cli/6-orquestrar.md) ou [usar seu cliente em uma cópia revisável](maestro-cli/7-chat.md). A instalação do núcleo abaixo continua disponível para o uso habitual com o Codex.
+**Para pedir mudanças pelo terminal e aprovar antes de aplicar**, siga os passos 1 e 2 e depois abra [Começar com o Maestro CLI](maestro-cli/1-comecar.md). O `maestro-cli` é experimental e foi validado no Linux. Você pode experimentar a [seleção de modelos por conversa](maestro-cli/6-orquestrar.md) ou [usar seu cliente em uma cópia revisável](maestro-cli/7-chat.md).
 
 ## Passo 1 — Entenda a ideia (2 min)
 

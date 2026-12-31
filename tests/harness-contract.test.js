@@ -7,7 +7,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { observeHarnessEvent, evaluateContinuationAuthority, hookResponse, createOpenCodeHooks } = require("../runtime/integrations/harness/contract");
-const { PRIORITIZED_HARNESSES, inspectHarness, inspectAllHarnesses } = require("../runtime/integrations/harness/registry");
+const { PRIORITIZED_HARNESSES, inspectHarness, inspectAllHarnesses, capabilityReport, capabilityReports } = require("../runtime/integrations/harness/registry");
+const { buildCapabilityReport } = require("../runtime/integrations/harness/capabilities");
 const { renderHookConfig, editHookConfig } = require("../scripts/harness-hook");
 const script = path.join(__dirname, "..", "scripts", "harness-hook.js");
 
@@ -193,6 +194,110 @@ test("harness registry covers all prioritized harnesses and classifies levels ho
   assert.ok(claude.unavailabilityReasons.includes("NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"));
 });
 
+test("capability report is explicit, fail-closed and never promotes", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-harness-cap-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const noProbe = () => ({ installed: false, version: null });
+
+  // Unknown host is not a capability claim; it fails closed as a type error.
+  assert.throws(() => capabilityReport("__proto__", { home, probeCommand: noProbe }), TypeError);
+
+  // A host with no executable, adapter or event contract: nothing is supported.
+  const bare = capabilityReport("cursor", { home, probeCommand: noProbe });
+  assert.equal(bare.schemaVersion, 1);
+  assert.equal(bare.harnessId, "cursor");
+  assert.equal(bare.compatibilityLevel, "portable");
+  assert.equal(bare.claimPolicy, "descriptive-only");
+  assert.equal(bare.promotionAllowed, false);
+  assert.ok(bare.checkedAt);
+  assert.ok(bare.unavailabilityReasons.includes("BINARY_NOT_FOUND"));
+  assert.ok(bare.unavailabilityReasons.includes("NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"));
+  assert.equal(bare.capabilities.some((c) => c.status === "supported"), false);
+  for (const cap of bare.capabilities) {
+    assert.ok(["supported", "advisory", "unsupported", "unverified"].includes(cap.status));
+    assert.equal(cap.failClosed, cap.status !== "supported");
+    assert.ok(Array.isArray(cap.evidence) && cap.evidence.length > 0);
+    assert.ok(cap.reason);
+  }
+  assert.deepEqual(bare.capabilities.map((c) => c.id), [
+    "observeEvents", "blockTool", "injectContext", "setModel", "rotateAccount",
+    "readUsage", "resumeSession", "goalLifecycle", "mcp", "hooks", "plugin"
+  ]);
+
+  // Host installed (binary present) but with no configured hook is not a
+  // supported capability, regardless of binary detection.
+  const installed = capabilityReport("claude", { home, probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  assert.equal(installed.compatibilityLevel, "portable");
+  assert.equal(installed.capabilities.find((c) => c.id === "observeEvents").status, "unverified");
+  assert.equal(installed.capabilities.find((c) => c.id === "hooks").status, "unverified");
+  assert.equal(installed.capabilities.find((c) => c.id === "blockTool").status, "unverified");
+  assert.equal(installed.capabilities.find((c) => c.id === "blockTool").reason, "PRETOOLUSE_CONTRACT_NOT_HOST_HOMOLOGATED");
+
+  // Configuring the hook supports hooks/observeEvents and advertises context,
+  // but blockTool stays unverified and Goal lifecycle stays unverified.
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  const merged = editHookConfig("claude", {}, { script: path.resolve(__dirname, "..", "scripts", "harness-hook.js") });
+  fs.writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify(merged));
+  const configured = capabilityReport("claude", { home, probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  assert.equal(configured.compatibilityLevel, "governed");
+  assert.equal(configured.capabilities.find((c) => c.id === "hooks").status, "supported");
+  assert.equal(configured.capabilities.find((c) => c.id === "observeEvents").status, "supported");
+  assert.equal(configured.capabilities.find((c) => c.id === "injectContext").status, "advisory");
+  assert.equal(configured.capabilities.find((c) => c.id === "blockTool").status, "unverified");
+  assert.equal(configured.capabilities.find((c) => c.id === "blockTool").reason, "PRETOOLUSE_CONTRACT_NOT_HOST_HOMOLOGATED");
+  assert.equal(configured.capabilities.find((c) => c.id === "goalLifecycle").status, "unverified");
+  assert.equal(configured.promotionAllowed, false);
+  assert.ok(configured.unavailabilityReasons.includes("NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"));
+  // Report never changes the registry's real summary.
+  const matrix = inspectAllHarnesses({ home, probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  assert.equal(matrix.summary.goalIntegrated, 0);
+
+  // A declared surface restricts claims; an undeclared surface stays unverified.
+  const ide = capabilityReport("claude", { home, surface: "cli", probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  assert.equal(ide.surface, "cli");
+  const sneaky = capabilityReport("claude", { home, surface: "bogus", probeCommand: () => ({ installed: true, version: "2.1.325" }) });
+  assert.equal(sneaky.capabilities.every((c) => c.status === "unverified"), true);
+
+  // Version drift/unavailability: an unhealthy adapter with an unverified
+  // version degrades event/hook capabilities and reports the reason.
+  const drift = buildCapabilityReport({
+    harnessId: "claude",
+    spec: { displayName: "Claude Code", adapterMode: "settings-command-hooks", nativeGoalSurface: "tui/slash-commands", capabilities: { hooks: true, plugin: false } },
+    inspected: {
+      displayName: "Claude Code", version: null, installed: true, compatibilityLevel: "portable",
+      maxSupportedLevel: "governed", adapterMode: "settings-command-hooks",
+      adapterState: { supported: true, installed: false, registered: false, healthy: false, detail: "hooks-absent" },
+      unavailabilityReasons: ["VERSION_UNVERIFIED", "EXECUTABLE_ADAPTER_NOT_CONFIGURED", "NATIVE_GOAL_LIFECYCLE_NOT_CERTIFIED"],
+      surfaces: ["cli"]
+    },
+    surfaces: ["cli"]
+  });
+  assert.equal(drift.version, null);
+  assert.ok(drift.unavailabilityReasons.includes("EXECUTABLE_ADAPTER_NOT_CONFIGURED"));
+  assert.equal(drift.capabilities.find((c) => c.id === "observeEvents").status, "unverified");
+  assert.equal(drift.capabilities.find((c) => c.id === "hooks").status, "unverified");
+  assert.equal(drift.capabilities.find((c) => c.id === "goalLifecycle").status, "unverified");
+  assert.equal(drift.promotionAllowed, false);
+});
+
+test("capability report covers prioritized hosts and leaks no host paths", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-harness-cap-all-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const catalog = capabilityReports({ home, probeCommand: () => ({ installed: false, version: null }) });
+  assert.equal(catalog.claimPolicy, "descriptive-only");
+  assert.equal(catalog.promotionAllowed, false);
+  assert.equal(catalog.summary.promoted, 0);
+  for (const id of PRIORITIZED_HARNESSES) {
+    assert.ok(catalog.reports[id], `missing prioritized capability report ${id}`);
+    const entry = catalog.reports[id];
+    assert.equal(entry.promotionAllowed, false);
+    assert.equal(entry.capabilities.length, 11);
+    assert.equal(entry.capabilities.some((c) => c.id === "goalLifecycle" && c.status === "supported"), false);
+  }
+  const serialized = JSON.stringify(catalog);
+  assert.equal(serialized.includes(home), false, "report must not leak the home path");
+  assert.equal(serialized.includes(os.homedir()), false, "report must not leak the user home path");
+});
 
 test("native prompt routing is advisory and fail-open for Claude and Gemini", () => {
   const { classifyComplexity } = require("../runtime/planner/complexity-gate");

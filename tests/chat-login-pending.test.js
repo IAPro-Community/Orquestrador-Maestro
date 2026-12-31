@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { findLogin, mountLogin, collectLogin } = require("../runtime/interaction/chat-login");
+const { findLogin, mountLogin, collectLogin, dropLogin } = require("../runtime/interaction/chat-login");
 const conversation = require("../runtime/interaction/conversation");
 const root = path.resolve(__dirname, "..");
 const SKIP = { skip: process.platform === "win32", timeout: 60000 };
@@ -56,6 +56,35 @@ test("only token values are copied: keys, entries, other accounts and damaged fi
   fs.writeFileSync(newer.file, JSON.stringify({ ...codex, last_refresh: "3" }));
   assert.equal(collectLogin(newer.loc), "unchanged");
   assert.equal(newer.host().last_refresh, "3");
+});
+
+test("tokens whose account cannot be proven are never saved without the user's confirmation", SKIP, t => {
+  const claude = { claudeAiOauth: { accessToken: "a1", refreshToken: "r1", expiresAt: 1, subscriptionType: "max" } };
+  const other = { claudeAiOauth: { accessToken: "a2", refreshToken: "r2", expiresAt: 2, subscriptionType: "pro" } };
+  const { account_id: _id, ...anonymous } = renewed.tokens;
+  const named = { claudeAiOauth: { ...other.claudeAiOauth, accountUuid: "someone" } };
+  for (const [before, after] of [[claude, other], [codex, { ...renewed, tokens: anonymous }], [claude, named]]) {
+    const l = login(t, before);
+    l.inChat(after);
+    assert.equal(collectLogin(l.loc), "unproven");
+    assert.deepEqual(l.host(), before);
+    assert.equal(collectLogin(l.loc), "unproven", "the tokens wait for the answer");
+    dropLogin(l.loc);
+    assert.equal(collectLogin(l.loc), "unchanged");
+    assert.deepEqual(l.host(), before);
+  }
+  const confirmed = login(t, claude);
+  confirmed.inChat(other);
+  assert.equal(collectLogin(confirmed.loc, { accept: true }), "saved");
+  assert.equal(confirmed.host().claudeAiOauth.refreshToken, "r2");
+  // An unchanged refresh token proves the account; a different identifier is refused even with confirmation.
+  const same = login(t, claude);
+  same.inChat({ claudeAiOauth: { ...claude.claudeAiOauth, accessToken: "a3" } });
+  assert.equal(collectLogin(same.loc), "saved");
+  const switched = login(t);
+  switched.inChat({ ...renewed, tokens: { ...renewed.tokens, account_id: "other" } });
+  assert.equal(collectLogin(switched.loc, { accept: true }), "refused");
+  assert.deepEqual(switched.host(), codex);
 });
 
 test("each client's login is found in its own folder, including a Nexus profile", SKIP, async t => {

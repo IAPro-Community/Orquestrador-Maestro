@@ -24,6 +24,8 @@ function project(row) {
     projectId: row.projectId,
     runId: row.runId || null,
     status: row.status,
+    ...(row.pause ? { pauseReason: row.pause.reason } : {}),
+    ...(row.cancelReason ? { cancelReason: row.cancelReason } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     leaseExpiresAt: row.leaseExpiresAt || null

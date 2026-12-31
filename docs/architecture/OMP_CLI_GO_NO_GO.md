@@ -4,6 +4,10 @@
 
 > **Revisão de 2026-12-23:** o modo Build foi removido (o caminho direto com `@arquivo` o cobre) e Goal deixou de ser
 > um modo selecionável: é o laço limitado de *Tentar corrigir*. As evidências abaixo são anteriores a essa revisão.
+>
+> **Nota de release (2026-12-30):** este relatório é histórico (2026-12-18/22). O candidato local 1.5.0 em
+> `fix/release-review-blockers` consolida as correções posteriores; publicação continua pendente, sem push, tag ou
+> npm publish. Limites vigentes do candidato estão no `CHANGELOG.md`.
 
 ## Veredito
 
@@ -12,7 +16,7 @@
 | Uso em **Linux** com Claude Code, Codex e Nexus (opcional), perfis por papel, modos Plan/Build/Maestro/Goal, Agent Hub, launcher e doctor | **GO** — com as limitações abaixo |
 | agy (planejador) e OpenCode/Flatt (executor) em sessões reais | **GO (experimental)**: o par agy → OpenCode `flatt/deepseek-v4.1-flash` fechou de ponta a ponta em 2026-12-21 (127 s, modelos confirmados nos dois papéis, testes `passed`), depois de corrigido o travamento do OpenCode 2.x (disputa de porta com o serviço do usuário e servidores `--stdio` órfãos). Ainda com poucas execuções reais e latência de upstream alta (até 157 s por turno). Ver `OMP_REAL_HOMOLOGATION.md` |
 | Windows e macOS | **NO-GO**: não validados (sem máquina) |
-| Publicação | **PENDENTE**: por instrução do responsável, as alterações desta entrega **não foram commitadas** (ver "Código e commits") |
+| Publicação | **PENDENTE**: candidato local 1.5.0 consolidado em commits locais; sem push, tag ou npm publish por instrução do responsável (ver "Código e commits") |
 | "Economia de tokens" como promessa geral | **NO-GO**: comprovada só para tarefa simples com arquivo citado (estratégia direta); para tarefas padrão o Maestro custa mais que o harness nativo |
 
 ## Critérios de aceitação da missão
@@ -32,7 +36,7 @@
 | Documentação | ✅ | `docs/maestro-cli/*`, `docs/architecture/OMP_*.md` |
 | Testes automatizados | ver "Resultados dos testes" | |
 | Homologação real registrada | ✅ parcial | `OMP_REAL_HOMOLOGATION.md`, `OMP_BENCHMARK.md` |
-| Tudo publicado em `feat/omp-cli` | ❌ **não** | só `aae4e6f` e `c136944` foram enviados; o restante aguarda autorização de commit |
+| Tudo publicado em `feat/omp-cli` | ❌ **não** | relatório histórico: só `aae4e6f` e `c136944` foram enviados na época; o candidato local 1.5.0 permanece não publicado |
 
 ## Funcionalidades implementadas
 
@@ -88,7 +92,7 @@ Ver `OMP_BENCHMARK.md`. Resumo (mediana de 3, Haiku real): tarefa simples com `@
 
 ```bash
 git clone https://github.com/IAPro-Community/Orquestrador-Maestro && cd Orquestrador-Maestro
-git checkout feat/omp-cli          # atenção: as mudanças desta entrega ainda estão no working tree local do autor, sem commit
+git checkout feat/omp-cli          # histórico: as mudanças daquela entrega estavam no working tree local do autor
 npm install
 node bin/maestro-cli.js doctor         # diagnóstico
 node bin/maestro-cli.js install        # OMP 19.8.2 + Bun 1.4.5 isolados (opcional)
@@ -101,4 +105,4 @@ Com a publicação do pacote, `npm i -g @iapro/orquestrador-maestro-cli` passa a
 ## Código e commits
 
 * Publicados em `origin/feat/omp-cli`: `aae4e6f` (Fase 0), `c136944` (e2e com modelo falso e plano de validação).
-* **Não commitado, por instrução do responsável** (working tree de `feat/omp-cli`): Agent Hub, contas Nexus, `MAESTRO_HOME`, model lock Claude/Codex, perfil v2, modos, revisor, launcher/doctor, extensão e catálogo, benchmark, scripts de homologação real, documentação. Nenhum push, merge ou release foi feito.
+* **Histórico (working tree de `feat/omp-cli` na época):** Agent Hub, contas Nexus, `MAESTRO_HOME`, model lock Claude/Codex, perfil v2, modos, revisor, launcher/doctor, extensão e catálogo, benchmark, scripts de homologação real, documentação. O candidato local 1.5.0 atual está consolidado em commits locais; nenhum push, merge em main, tag ou release foi feito.

@@ -1,6 +1,6 @@
 "use strict";
 // First launch without a saved choice: build a working profile from what is installed, so a newcomer never has to
-// know about harnesses, models or accounts. Only models homologated against real harnesses are picked, and an
+// know about harnesses, models or accounts. A strong model plans and a light one edits; an
 // account is pinned explicitly (never :balance, which stays an opt-in); without Nexus the harness's own login is used.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,10 +10,10 @@ const { createNexusAccounts } = require("../accounts/nexus");
 const profiles = require("./profiles");
 
 const AUTO_ID = "auto";
-// Cheapest homologated model per harness, in order of preference.
+// Strong planner + light executor per harness, in order of preference.
 const CANDIDATES = Object.freeze([
-  Object.freeze({ provider: "claude", model: "claude-haiku-5-5", label: "Claude Haiku" }),
-  Object.freeze({ provider: "codex", model: "gpt-6-luna", label: "Codex Luna" })
+  Object.freeze({ provider: "claude", planner: "claude-opus-5-6", executor: "claude-haiku-5-5", label: "Claude Opus planeja, Haiku edita" }),
+  Object.freeze({ provider: "codex", planner: "gpt-6.3-astra", executor: "gpt-6-luna", label: "Codex Astra planeja, Luna edita" })
 ]);
 
 async function nexusAccounts(nexus) {
@@ -28,10 +28,11 @@ function chooseProfile(installed, accounts) {
     const usable = own.find(a => a.authenticated && a.eligible) || own.find(a => a.authenticated && a.reason === "UNKNOWN_QUOTA");
     // Nexus knows this harness but none of its accounts can run now: try the next harness instead.
     if (own.length && !usable) continue;
-    const role = { provider: candidate.provider, model: candidate.model, ...(usable ? { account: candidate.provider + ":" + usable.profile } : {}) };
-    return { raw: { version: 2, id: AUTO_ID, planner: role, executor: role,
+    const account = usable ? candidate.provider + ":" + usable.profile : null;
+    const role = model => ({ provider: candidate.provider, model, ...(account ? { account } : {}) });
+    return { raw: { version: 2, id: AUTO_ID, planner: role(candidate.planner), executor: role(candidate.executor),
       limits: { planMaxTurns: 6, implementMaxTurns: 16, timeoutMs: 600000 } },
-      summary: candidate.label + (usable ? " · conta " + role.account : " · login do próprio " + candidate.provider) };
+      summary: candidate.label + (account ? " · conta " + account : " · login do próprio " + candidate.provider) };
   }
   return null;
 }

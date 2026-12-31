@@ -437,3 +437,85 @@ test("provider-reported cost is captured verbatim and never token-derived", () =
   assert.equal(partial.costUSD, null);
   assert.equal(partial.tokenInput, 20);
 });
+
+test("codex event model is preserved instead of being replaced by request fallback", () => {
+  const stdout = JSON.stringify({
+    type: "thread.completed",
+    model: "observed-codex-model",
+    usage: { input_tokens: 10, output_tokens: 5 }
+  }) + "\n";
+  assert.equal(parseProviderUsage({ providerId: "codex", stdout }).model, "observed-codex-model");
+  assert.equal(parseProviderUsage({ providerId: "codex", stdout, model: "default" }).model, "observed-codex-model");
+  const withoutEventModel = JSON.stringify({ type: "thread.completed", usage: { input_tokens: 1, output_tokens: 1 } }) + "\n";
+  assert.equal(parseProviderUsage({ providerId: "codex", stdout: withoutEventModel, model: "default" }).model, "unknown");
+});
+
+test("all provider parsers keep event model over default request model", () => {
+  const claude = parseProviderUsage({
+    providerId: "claude", model: "default",
+    stdout: [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "s", model: "claude-event" }),
+      JSON.stringify({ type: "result", subtype: "success", session_id: "s", usage: { input_tokens: 1, output_tokens: 1 } })
+    ].join("\n")
+  });
+  assert.equal(claude.model, "claude-event");
+  const opencode = parseProviderUsage({
+    providerId: "opencode", model: "default",
+    stdout: [
+      JSON.stringify({ type: "step_start", sessionID: "op", modelID: "opencode-event", providerID: "p" }),
+      JSON.stringify({ type: "step_finish", sessionID: "op", tokens: { input: 1, output: 1 } })
+    ].join("\n")
+  });
+  assert.equal(opencode.model, "opencode-event");
+  const agy = parseProviderUsage({
+    providerId: "agy", model: "default",
+    stdout: JSON.stringify({ event: "result", model: "agy-event", result: { conversation_id: "c", status: "SUCCESS", usage: { input_tokens: 1, output_tokens: 1 } } })
+  });
+  assert.equal(agy.model, "agy-event");
+});
+
+test("cognitive telemetry preserves provider-reported cost and keeps unknown review cost null", () => {
+  const primaryUsage = {
+    tool: "claude", provider: "unknown", model: "claude-test", sessionId: "s",
+    tokenInput: 10, tokenOutput: 5, tokenSource: "provider-reported",
+    usageScope: "self", usageComplete: true, modelCalls: 1,
+    costUSD: 0.4, costSource: "provider-reported"
+  };
+  const single = buildCognitiveTelemetry({ primaryUsage, outcome: "completed" });
+  assert.equal(single.costUSD, 0.4);
+  assert.equal(single.costSource, "provider-reported");
+  const withReview = buildCognitiveTelemetry({
+    primaryUsage, outcome: "completed", reviewCalls: 1,
+    reviewUsage: { ...primaryUsage, model: "claude-review", costUSD: 0.1 }
+  });
+  assert.equal(withReview.costUSD, 0.5);
+  assert.equal(withReview.costSource, "provider-reported");
+  const missingReviewCost = buildCognitiveTelemetry({
+    primaryUsage, outcome: "completed", reviewCalls: 1,
+    reviewUsage: { ...primaryUsage, model: "claude-review", costUSD: null, costSource: "unavailable" }
+  });
+  assert.equal(missingReviewCost.costUSD, null);
+  assert.equal(missingReviewCost.costSource, "unavailable");
+  const noCost = buildCognitiveTelemetry({
+    primaryUsage: { ...primaryUsage, costUSD: null, costSource: "unavailable" },
+    outcome: "completed"
+  });
+  assert.equal(noCost.costUSD, null);
+});
+
+test("agent topology preserves terminal outcomes after late update events and treats started as non-terminal", () => {
+  const { extractChildAgents } = require("../agent-topology");
+  const stdout = [
+    JSON.stringify({ type: "agent.started", agent_id: "x1", status: "started" }),
+    JSON.stringify({ type: "agent.completed", agent_id: "x1", status: "completed" }),
+    JSON.stringify({ type: "agent.update", agent_id: "x1", status: "running" })
+  ].join("\n");
+  const agents = extractChildAgents({ providerId: "codex", stdout });
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].outcome, "completed");
+  const failed = extractChildAgents({ providerId: "codex", stdout: [
+    JSON.stringify({ type: "agent.started", agent_id: "x2", status: "failed" }),
+    JSON.stringify({ type: "agent.completed", agent_id: "x2", status: "completed" })
+  ].join("\n") });
+  assert.equal(failed[0].outcome, "completed");
+});

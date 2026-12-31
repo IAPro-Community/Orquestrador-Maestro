@@ -41,7 +41,10 @@ function registry(caps = {}) {
   const adapters = new Map([
     ["agy", { id: "agy", capabilities: async () => ({ sandboxControl: true, ...caps }) }],
     ["codex", { id: "codex", capabilities: async () => ({ sandboxControl: true, ...caps }) }],
-    ["opencode", { id: "opencode", capabilities: async () => ({ sandboxControl: false, ...caps }) }],
+    ["opencode", { id: "opencode", capabilities: async () => ({ sandboxControl: false, ...caps }),
+      supportsExplicitModelLock: (model) => /^[A-Za-z0-9._:+-]+\/[A-Za-z0-9._:+-]+$/u.test(String(model || "")),
+      observeModelLock: async (model) => ({ requested: model, observed: [model], source: "test-provider-events", verified: true, code: null })
+    }],
     ["claude", { id: "claude", capabilities: async () => ({ sandboxControl: false, ...caps }) }]
   ]);
   return { get: (id) => adapters.get(id) || null };
@@ -107,6 +110,18 @@ test("trusted approval verifier only accepts the exact bound manifest", async (t
     projectId: manifest.projectId, approvalDigest: receipt.id
   }), true);
   assert.equal(await verify({
+    manifestId: manifest.id, manifestDigest: manifest.digest,
+    planDigest: manifest.planDigest, artifactDigest: manifest.artifactDigest,
+    projectId: manifest.projectId, approvalDigest: receipt.id,
+    executableTasks: [{ taskId: "task-001", promptDigest: "d".repeat(64), acceptanceDigest: "e".repeat(64) }]
+  }), true);
+  assert.equal(await verify({
+    manifestId: manifest.id, manifestDigest: manifest.digest,
+    planDigest: manifest.planDigest, artifactDigest: manifest.artifactDigest,
+    projectId: manifest.projectId, approvalDigest: receipt.id,
+    executableTasks: [{ taskId: "task-001", promptDigest: "0".repeat(64), acceptanceDigest: "e".repeat(64) }]
+  }), false);
+  assert.equal(await verify({
     manifestId: manifest.id, manifestDigest: "9".repeat(64),
     planDigest: manifest.planDigest, artifactDigest: manifest.artifactDigest,
     projectId: manifest.projectId, approvalDigest: receipt.id
@@ -168,6 +183,35 @@ test("durable submission admits a fenced entry bound to a persisted approval rec
   }), { code: "WORKSPACE_RESERVED" });
 });
 
+test("durable submission admits a certified explicit model but refuses uncertified adapters", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-submit-model-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, "root");
+  init(root);
+  const store = new JsonFileRunStore({ filePath: path.join(tmp, "runs.json") });
+  await store.initialize();
+  await store.createProject({ id: "project-submit-001", path: root });
+  const base = { store, providers: registry(), projectRoot: root, workspacePath: root };
+  const params = submitParams();
+  params.artifact = artifactFor(params);
+  params.assignments = [
+    { taskId: "frontend-001", providerId: "agy", sandbox: "enabled" },
+    { taskId: "integration-001", providerId: "opencode", model: "provider/model", sandbox: "none" }
+  ];
+  const accepted = await submitExecutablePlan({ ...base, params });
+  const manifest = await store.getExecutableManifest(accepted.manifestId);
+  assert.equal(manifest.tasks.find((task) => task.taskId === "integration-001").modelId, "provider/model");
+
+  const uncertified = submitParams({ clientKey: "submit-fixture-key-uncertified" });
+  uncertified.artifact = artifactFor(uncertified);
+  uncertified.assignments = [
+    { taskId: "frontend-001", providerId: "agy", model: "neon", sandbox: "enabled" },
+    { taskId: "integration-001", providerId: "opencode", sandbox: "none" }
+  ];
+  await assert.rejects(submitExecutablePlan({ ...base, params: uncertified }),
+    { code: "MODEL_LOCK_DISPATCH_UNSUPPORTED" });
+});
+
 test("submission fails closed without approval, consent, capability or workspace match", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-submit-negative-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -195,6 +239,15 @@ test("submission fails closed without approval, consent, capability or workspace
     { taskId: "integration-001", providerId: "opencode", sandbox: "none" }
   ];
   await assert.rejects(submitExecutablePlan({ ...base, params: badSandbox }), { code: "SANDBOX_NOT_SUPPORTED" });
+
+  const uncertifiedModel = submitParams();
+  uncertifiedModel.artifact = artifactFor(submitParams());
+  uncertifiedModel.assignments = [
+    { taskId: "frontend-001", providerId: "agy", model: "neon" , sandbox: "enabled" },
+    { taskId: "integration-001", providerId: "opencode", sandbox: "none" }
+  ];
+  await assert.rejects(submitExecutablePlan({ ...base, params: uncertifiedModel }),
+    { code: "MODEL_LOCK_DISPATCH_UNSUPPORTED" });
 
   const badPlan = submitParams();
   badPlan.artifact = artifactFor(submitParams());

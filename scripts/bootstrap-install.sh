@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Bootstrap oficial para macOS/Linux. Pode ser executado antes da CLI existir.
 PACKAGE="@iapro/orquestrador-maestro-cli"
-PACKAGE_VERSION="1.5.0"
+# Always a published stable version: people run this file straight from main, also while a candidate is being tested.
+PACKAGE_VERSION="1.3.1"
 BOOTSTRAP_VERSION="2026.10.12.1"
 PREFIX="${ORQUESTRADOR_NPM_PREFIX:-$HOME/.npm-global}"
 
@@ -22,6 +23,13 @@ fi
 NODE_SUPPORTED="$(node -p "const [major, minor] = process.versions.node.split('.').map(Number); major > 20 || (major === 20 && minor >= 19) ? 'yes' : 'no'" 2>/dev/null || true)"
 if [ "$NODE_SUPPORTED" != "yes" ]; then
   echo "Erro: Node.js 20.19 ou superior é necessário. Versão atual: $(node --version)." >&2
+  exit 1
+fi
+
+# Antes de alterar prefixo ou PATH: um clone pode pedir uma versão que ainda não foi publicada.
+if [ "$(npm view "$PACKAGE@$PACKAGE_VERSION" version 2>/dev/null || true)" != "$PACKAGE_VERSION" ]; then
+  echo "Erro: $PACKAGE@$PACKAGE_VERSION não está disponível no npm. Nada foi alterado." >&2
+  echo "Confira a conexão. Se esta versão ainda não foi publicada, use: npm install -g $PACKAGE@latest" >&2
   exit 1
 fi
 

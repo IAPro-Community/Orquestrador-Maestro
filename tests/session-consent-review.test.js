@@ -57,6 +57,18 @@ test("independentReview: without a reviewer the plan is refused with a clear cod
   }
 });
 
+test("independentReview: continuing a high-risk result asks for the reviewer, whatever its class", SKIP, async t => {
+  for (const changeClass of ["structural", "domain-critical", "security"]) {
+    const previous = { risk: { changeClass, highRisk: true } };
+    const refused = await attempt(t, { task: "Validar nome do cadastro", previous });
+    assert.equal(refused.error?.code, "INDEPENDENT_REVIEW_UNAVAILABLE", changeClass);
+    const { state, error } = await attempt(t, { task: "Validar nome do cadastro", previous, profile: { reviewer: claude } });
+    assert.equal(error, null, error?.stack);
+    assert.equal(state.review.verdict, "approve", changeClass);
+    assert.deepEqual(state.risk, previous.risk);
+  }
+});
+
 test("independentReview: plan mode, ordinary requests and projects without the feature are unaffected", SKIP, async t => {
   for (const options of [{ task: RISKY, stopAfterPlan: true }, { task: "Validar nome do cadastro" }, { task: RISKY, enabled: false }]) {
     const { state, error } = await attempt(t, options);

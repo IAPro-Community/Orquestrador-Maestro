@@ -1,5 +1,7 @@
 # 7. Usar o terminal do seu assistente
 
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
+
 O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenCode em uma cópia separada. Você conversa, usa os atalhos e escolhe o modelo na interface que já conhece. Ao sair, o Maestro mostra as alterações e pede uma decisão. Você pode continuar abrindo `codex` diretamente como antes. Instalar o pacote por si só não redireciona suas conversas.
 
 ## Qual entrada usar
@@ -13,7 +15,7 @@ O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenC
 
 ## Primeiro teste
 
-Use **Linux, Git, Node 20 ou superior**, um cliente já instalado e o `bubblewrap` com suporte a overlay e aos namespaces exigidos pelo sistema. O piloto testa o isolamento antes de abrir o cliente. Se o teste falhar, a abertura é interrompida. OMP e Nexus são opcionais.
+Use **Linux, Git, Node 20.19 ou superior**, um cliente já instalado e o `bubblewrap` com suporte a overlay e aos namespaces exigidos pelo sistema. O piloto testa o isolamento antes de abrir o cliente. Se o teste falhar, a abertura é interrompida. OMP e Nexus são opcionais.
 
 Na raiz Git de um projeto de confiança, verifique primeiro o que está instalado. A listagem não faz inferência e não confirma login, acesso ao modelo ou saldo.
 

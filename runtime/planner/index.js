@@ -8,7 +8,8 @@ const { classifyComplexity: classifyRoutingComplexity, COMPLEXITY_BUDGETS, COMPL
 const { gatherPreflight } = require("./context-preflight");
 const { DynamicInterviewer } = require("./dynamic-interviewer");
 const { decompose, TASK_TYPES } = require("./task-decomposer");
-const { classifyComplexity, selectModel, estimateCost, COMPLEXITY_LEVELS } = require("./model-router");
+const { classifyComplexity, selectModel, selectModelDetailed, estimateCost, COMPLEXITY_LEVELS } = require("./model-router");
+const routingStrategy = require("./routing-strategy");
 const { LaneExecutor } = require("./lane-executor");
 const { compactContext } = require("./context-compactor");
 const { SemanticPlanner } = require("./semantic-planner");
@@ -51,7 +52,9 @@ module.exports = {
   TASK_TYPES,
   classifyComplexity,
   selectModel,
+  selectModelDetailed,
   estimateCost,
+  routingStrategy,
   COMPLEXITY_LEVELS,
   LaneExecutor,
   compactContext,

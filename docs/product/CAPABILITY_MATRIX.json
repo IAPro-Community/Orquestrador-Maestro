@@ -3,7 +3,7 @@
   "product": {
     "name": "Orquestrador Maestro",
     "npmPackage": "@iapro/orquestrador-maestro-cli",
-    "packageVersion": "1.5.0",
+    "packageVersion": "1.5.0-rc.0",
     "tagline": "Você escolhe a IA. O Maestro organiza o trabalho.",
     "definition": "Control plane local-first para desenvolvimento de software com agentes de IA. Não é um LLM e não substitui Codex, Claude Code, OpenCode, Cursor ou outras ferramentas.",
     "surfaces": [
@@ -269,11 +269,15 @@
         "runtime/telemetry/provider-usage.js",
         "runtime/telemetry/cognitive-telemetry.js",
         "runtime/telemetry/agent-topology.js",
+        "cli/commands/runs.js",
+        "runtime/runs/run-report.js",
         "bin/orquestrador-maestro.js (handleUsageCommand)"
       ],
       "testEvidence": [
         "runtime/telemetry/__tests__/durable-privacy.test.js",
-        "runtime/telemetry/__tests__/failed-run-privacy.test.js"
+        "runtime/telemetry/__tests__/failed-run-privacy.test.js",
+        "runtime/runs/__tests__/run-report.test.js",
+        "tests/usage-cli-limit.test.js"
       ],
       "documentation": [
         "docs/product/PRODUCT_SPEC.md"
@@ -312,17 +316,20 @@
         "benchmark-harness/src/orchestrator/index.ts",
         "benchmark-harness/src/verifier/index.ts",
         "benchmark-harness/src/evidence/index.ts",
-        "benchmark-harness/scenarios/"
+        "benchmark-harness/scenarios/",
+        "benchmark-harness/src/conditions.ts"
       ],
       "testEvidence": [
-        "benchmark-harness/tests/"
+        "benchmark-harness/tests/",
+        "benchmark-harness/tests/arms.test.ts",
+        "benchmark-harness/tests/cli-arms.test.ts"
       ],
       "documentation": [
         "docs/benchmark.md",
         "benchmark-harness/docs/"
       ],
       "publicClaimAllowed": true,
-      "notes": "Drivers maestro e opencode. Claim público exige N>=20 pareados, execução real, tokenSource provider-reported, isolamento e reprodutibilidade. Sem números de marketing no repo."
+      "notes": "Drivers maestro e opencode. Condições A/B/C/D explícitas (vanilla/maestro/maestro-focus/maestro-adaptive) e comparação descritiva offline (`compare-arms`); condição desconhecida falha fechada. Claim público exige N>=20 pareados, execução real, tokenSource provider-reported, isolamento e reprodutibilidade; promoção nunca é inferida da comparação."
     },
     {
       "id": "bridge-api",
@@ -397,16 +404,21 @@
       "surface": "runtime",
       "implementationEvidence": [
         "runtime/resolution/checkpoint/provider-checkpoint.js",
+        "runtime/resolution/checkpoint/git-state.js",
+        "runtime/resolution/checkpoint/resume-state.js",
         "runtime/application/maestro-application.js"
       ],
       "testEvidence": [
-        "runtime/application/__tests__/resolution-lifecycle.test.js"
+        "runtime/application/__tests__/resolution-lifecycle.test.js",
+        "runtime/resolution/__tests__/git-state.test.js",
+        "runtime/resolution/__tests__/resume-state.test.js",
+        "runtime/resolution/__tests__/resolution-engine.test.js"
       ],
       "documentation": [
         "docs/maestro-resolution-engine.md"
       ],
       "publicClaimAllowed": true,
-      "notes": "Somente provider-failure pode acionar fallback; checkpoint é provider-neutral, bounded e preserva a mesma Task em Runs distintos. Fallback por ID usa o modelo default do provider salvo override explícito."
+      "notes": "Somente provider-failure pode acionar fallback; checkpoint é provider-neutral, bounded e preserva a mesma Task em Runs distintos. Checkpoint de handoff registra git HEAD e worktreeHash bounded (sem paths/conteúdo); o plano de retomada detecta stale/unverified fail-closed quando currentGit é fornecido e permanece advisory. Fallback por ID usa o modelo default do provider salvo override explícito."
     },
     {
       "id": "durable-run-admission",
@@ -423,6 +435,7 @@
         "runtime/runs/goal-loop-policy.js",
         "runtime/runs/reconciliation.js",
         "runtime/runs/workspace-authority.js",
+        "runtime/runs/run-report.js",
         "runtime/bridge/submission-status.js"
       ],
       "testEvidence": [
@@ -434,6 +447,7 @@
         "runtime/runs/__tests__/goal-loop-policy.test.js",
         "runtime/runs/__tests__/manifest-admission.test.js",
         "runtime/runs/__tests__/bridge-admission-gate.test.js",
+        "runtime/runs/__tests__/run-report.test.js",
         "tests/cli-durable-worker-e2e.test.js"
       ],
       "documentation": [
@@ -442,7 +456,7 @@
         "docs/architecture/MAESTRO_INTEGRATION_API.md"
       ],
       "publicClaimAllowed": false,
-      "notes": "runs.submit = admissão durável (manifesto imutável + recibo autoverificável + ACK PENDING_WORKER); dispatch é do worker Maestro-owned (runs worker / bridge --with-worker) com lease/fencing, DAG topológico, um Run por tarefa e reserva atômica de até 5 worktrees. Goal Loop avalia COMPLETED/FAILED/BLOCKED/TIMED_OUT; PASS exige Resolution validada e prova por critério via check aprovado; correção automática só com goalPolicy aprovada e MAESTRO_GOAL_LOOP=bounded (desligado por padrão). E2E usa provider shim: prova admissão, claim, dispatch, observação e reconciliação, não homologação. Suíte completa aprovada na CI pública para Linux, Windows e macOS; CLIs reais, macOS arm64, restart durante execução e dois clientes em hosts distintos permanecem pendentes. Limites completos em docs/architecture/DURABLE_RUN_ADMISSION.md; não habilitar autonomia por padrão."
+      "notes": "runs.submit = admissão durável (manifesto imutável + recibo autoverificável + ACK PENDING_WORKER); dispatch é do worker Maestro-owned (runs worker / bridge --with-worker) com lease/fencing, DAG topológico, execução paralela de tarefas independentes em worktrees distintos (até cinco lanes), um Run por tarefa e reserva atômica de até 5 worktrees. Modelo explícito só é admitido quando `supportsExplicitModelLock` e `observeModelLock` certificam o adaptador; divergência após execução falha o Run. Goal Loop avalia COMPLETED/FAILED/BLOCKED/TIMED_OUT; PASS exige Resolution validada e prova por critério via check aprovado; correção automática só com goalPolicy aprovada e MAESTRO_GOAL_LOOP=bounded (desligado por padrão). E2E usa provider shim: prova admissão, claim, dispatch, observação e reconciliação, não homologação. `run report` projeta o DAG bounded e sanitizado por tarefa (status, verificação e provas) e o Bridge agrega `usage` medido apenas quando todos os Runs vinculados possuem telemetria completa. O baseline histórico 1.2.x registrou a suíte completa na CI pública para Linux, Windows e macOS; para o candidato local 1.5.0, Windows e macOS permanecem NOT_TESTED, assim como CLIs reais, macOS arm64, restart durante execução e dois clientes em hosts distintos. Limites completos em docs/architecture/DURABLE_RUN_ADMISSION.md; não habilitar autonomia por padrão."
     },
     {
       "id": "resolution-enforce",
@@ -456,7 +470,10 @@
       ],
       "testEvidence": [
         "runtime/resolution/__tests__/promotion-gate.test.js",
-        "runtime/context/__tests__/resolution-context.test.js"
+        "runtime/context/__tests__/resolution-context.test.js",
+        "runtime/planner/__tests__/context-contract.test.js",
+        "runtime/planner/__tests__/lane-executor-outcome.test.js",
+        "runtime/application/__tests__/routing-observation.test.js"
       ],
       "documentation": [
         "docs/maestro-resolution-engine.md"
@@ -518,6 +535,7 @@
         "runtime/quality-profiles/index.js",
         "scripts/check-memory-contract.js",
         "scripts/homologate-linux-claude.sh",
+        "scripts/homologate-macos-claude.sh",
         "scripts/homologate-windows-claude.ps1"
       ],
       "testEvidence": [
@@ -549,20 +567,136 @@
         "runtime/integrations/harness/registry.js",
         "runtime/integrations/harness/contract.js",
         "runtime/integrations/harness/review.js",
-        "scripts/harness-hook.js"
+        "scripts/harness-hook.js",
+        "runtime/integrations/harness/capabilities.js",
+        "runtime/integrations/harness/claude-code-poc.js",
+        "runtime/integrations/harness/pre-tool-guard.js",
+        "runtime/integrations/harness/mcp-state-server.js",
+        "runtime/governance/tool-call-guard.js",
+        "runtime/governance/audit-ledger.js"
       ],
       "testEvidence": [
         "tests/harness-installer.test.js",
         "tests/harness-contract.test.js",
         "tests/harness-review.test.js",
-        "tests/goal-coexistence-scenarios.test.js"
+        "tests/goal-coexistence-scenarios.test.js",
+        "tests/harness-claude-code-poc.test.js",
+        "tests/harness-pre-tool-guard.test.js",
+        "tests/harness-mcp-state.test.js",
+        "tests/governance-tool-guard.test.js",
+        "tests/omp-tool-guard.test.js"
       ],
       "documentation": [
         "docs/architecture/UNIVERSAL_HARNESS_COEXISTENCE.md",
-        "docs/product/GOAL_PROVIDER_CAPABILITIES.json"
+        "docs/product/GOAL_PROVIDER_CAPABILITIES.json",
+        "docs/architecture/HARNESS_HOMOLOGATION_CHECKLIST.md",
+        "docs/architecture/ADR_0070_META_HARNESS_POSITIONING.md"
       ],
       "publicClaimAllowed": false,
-      "notes": "Somente a CLI opt-in é coberta: mesclagem idempotente das configurações do host, backup privado, rollback e doctor sintético, verificados em suíte e em smoke do tarball. Nenhum host é goal-integrated: no host de release candidate, 8 de 17 harnesses detectados, 0 governed e 0 goal-integrated. Trust do hook continua sendo do host e nenhum evento externo concede autoridade de execução ou conclusão."
+      "notes": "Ciclo de vida opt-in e schema explícito de capabilities por host/versão/superfície; `harness capabilities` é descritivo (claimPolicy descriptive-only, promotionAllowed=false). Doctor/shim/configuração não homologam. PoC Claude Code read-only isolado (shim/argv, fail-closed, sem model lock), guarda determinística de tool_call na extensão OMP, contrato PreToolUse opt-in do Claude e servidor MCP state standalone (status/plan/checkpoint/audit) são evidência de contrato/extensão, não homologação de host. Claude blockTool permanece unverified; mcp permanece unverified/unsupported até registro/evento real do host. Estado real permanece 0 governed e 0 goal-integrated."
+    },
+    {
+      "id": "evidence-based-model-routing",
+      "name": "Roteamento de modelos baseado em evidências observadas",
+      "category": "runtime",
+      "status": "experimental",
+      "surface": "runtime",
+      "implementationEvidence": [
+        "runtime/planner/routing-strategy.js",
+        "runtime/planner/routing-feedback.js",
+        "runtime/planner/routing-signals.js",
+        "runtime/planner/model-router.js",
+        "runtime/resolution/routing-policy.js",
+        "runtime/interaction/routing-evidence.js",
+        "cli/commands/ops.js"
+      ],
+      "testEvidence": [
+        "runtime/planner/__tests__/routing-strategy.test.js",
+        "runtime/planner/__tests__/routing-policy.test.js",
+        "runtime/planner/__tests__/routing-signals.test.js",
+        "runtime/application/__tests__/routing-observation.test.js",
+        "tests/router-v3-cli.test.js",
+        "runtime/planner/__tests__/lane-executor-outcome.test.js"
+      ],
+      "documentation": [
+        "docs/evidence-based-model-routing.md"
+      ],
+      "publicClaimAllowed": false,
+      "notes": "Contrato advisory por projeto: separa histórico observado de catálogo, registra resultado terminal e explica alternativas sem alterar automaticamente modelos, budgets, permissões ou Human Gates. Sem amostras observadas, preserva a preferência de catálogo existente."
+    },
+    {
+      "id": "bounded-context-capsule-ledger",
+      "name": "Context Capsule e Context Ledger bounded com proveniência",
+      "category": "runtime",
+      "status": "experimental",
+      "surface": "runtime",
+      "implementationEvidence": [
+        "runtime/context/context-capsule.js",
+        "runtime/context/context-ledger.js",
+        "runtime/planner/context-contract.js"
+      ],
+      "testEvidence": [
+        "runtime/context/__tests__/context-capsule.test.js",
+        "runtime/context/__tests__/context-ledger.test.js",
+        "runtime/context/__tests__/resolution-context.test.js",
+        "runtime/planner/__tests__/context-contract.test.js",
+        "runtime/planner/__tests__/lane-executor-outcome.test.js",
+        "runtime/application/__tests__/routing-observation.test.js"
+      ],
+      "documentation": [
+        "docs/maestro-resolution-engine.md"
+      ],
+      "publicClaimAllowed": false,
+      "notes": "Cápsula por orçamento determinístico e ledger deduplicado por content digest com proveniência; métrica de contexto usa totais provider-reported completos e nunca converte ausência em zero."
+    },
+    {
+      "id": "benchmark-history-comparison",
+      "name": "Histórico e comparação descritiva A/B/C/D do Benchmark Harness",
+      "category": "runtime",
+      "status": "experimental",
+      "surface": "runtime",
+      "implementationEvidence": [
+        "benchmark-harness/src/metrics/history.ts",
+        "benchmark-harness/src/metrics/comparison.ts",
+        "benchmark-harness/src/reporter/json.ts",
+        "benchmark-harness/src/reporter/markdown.ts",
+        "benchmark-harness/src/conditions.ts"
+      ],
+      "testEvidence": [
+        "benchmark-harness/tests/metrics/history.test.ts",
+        "benchmark-harness/tests/metrics/comparison.test.ts",
+        "benchmark-harness/tests/reporter.test.ts",
+        "benchmark-harness/tests/arms.test.ts"
+      ],
+      "documentation": [
+        "docs/benchmark.md"
+      ],
+      "publicClaimAllowed": false,
+      "notes": "Agrupa quatro braços descritivamente e compara execuções anteriores sem inferir promoção; snapshots removem output bruto e segredos. Não substitui evidência real N>=20, pareada e reprodutível."
+    },
+    {
+      "id": "provider-session-capabilities-resume",
+      "name": "Matriz de capabilities de sessão e plano de retomada",
+      "category": "runtime",
+      "status": "experimental",
+      "surface": "runtime",
+      "implementationEvidence": [
+        "runtime/providers/provider-adapter.js",
+        "runtime/providers/codex-adapter.js",
+        "runtime/providers/claude-adapter.js",
+        "runtime/providers/opencode-adapter.js",
+        "runtime/providers/agy-adapter.js",
+        "runtime/resolution/checkpoint/resume-state.js"
+      ],
+      "testEvidence": [
+        "runtime/providers/__tests__/session-capabilities.test.js",
+        "runtime/resolution/__tests__/resume-state.test.js"
+      ],
+      "documentation": [
+        "docs/maestro-resolution-engine.md"
+      ],
+      "publicClaimAllowed": false,
+      "notes": "Declara capabilities verificadas sem afirmar model lock; o plano de retomada é advisory, provider-aware e não autoriza efeitos por si só."
     }
   ],
   "tools": [

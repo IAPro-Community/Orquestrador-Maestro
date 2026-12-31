@@ -9,7 +9,7 @@ const { finalResponse, resultReason } = require("../interaction/task-session");
 // All classic interview and planning requests are read-only. Only these
 // adapters implement the session plan policy. Do not change execution calls.
 function planningScope(providerId, workspacePath) {
-  return ["claude", "codex", "agy"].includes(providerId)
+  return ["claude", "codex", "agy", "opencode"].includes(providerId)
     ? { workspacePath, sessionStage: "plan" }
     : { workspacePath };
 }
