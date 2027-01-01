@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado
+
+- **Prontidão para produção (experimental):** `orchestrate --skill production-readiness-loop` audita o projeto, corrige um item por vez e decide entre GO, GO condicional e NO-GO com base em gates comprovados e revisão independente. Retoma depois de interrupções, respeita orçamento e não aplica nem publica nada sozinho. Veja o [guia](docs/maestro-cli/8-prontidao-para-producao.md).
+
 ## 1.5.0-rc.1
 
 > **Versão de teste (`1.5.0-rc.1`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.

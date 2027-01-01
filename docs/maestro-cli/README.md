@@ -13,5 +13,6 @@ Abra `maestro-cli` no seu projeto, escreva o que quer e tecle Enter. O Maestro f
 | Entender uma mensagem de erro | [5. Problemas](5-problemas.md) |
 | Descobrir a dupla de modelos e aprovar cada plano e correção | [6. Orquestrar](6-orquestrar.md) |
 | Usar a interface do próprio assistente em uma cópia | [7. Chat com cliente nativo](7-chat.md) |
+| Levar o projeto inteiro até a prontidão para produção | [8. Prontidão para produção](8-prontidao-para-producao.md) |
 
 Para quem mantém o código, consulte o [guia de mantenedores](MAINTAINERS.md) e [como integrar um novo programa](ADD_A_HARNESS.md).

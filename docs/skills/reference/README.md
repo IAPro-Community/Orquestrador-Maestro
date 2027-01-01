@@ -1,7 +1,7 @@
 <!-- GENERATED FILE: scripts/skill-catalog.js; DO NOT EDIT. -->
 # Referência de skills
 
-Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../../orquestrador/SKILLS_MANIFEST.json). Total: 59.
+Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../../orquestrador/SKILLS_MANIFEST.json). Total: 60.
 
 ## Por objetivo
 
@@ -59,6 +59,7 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 - [skill-database-migrations](./skill-database-migrations.md)
 - [skill-doublecheck](./skill-doublecheck.md)
 - [skill-engineering-quality](./skill-engineering-quality.md)
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
 - [skill-repo-health](./skill-repo-health.md)
 - [skill-research-and-synthesis](./skill-research-and-synthesis.md)
 - [skill-systematic-debugging](./skill-systematic-debugging.md)
@@ -191,6 +192,7 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 
 ### quality
 
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
 - [skill-verification-before-completion](./skill-verification-before-completion.md)
 
 ### research
@@ -531,6 +533,10 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 
 - [skill-live-processing](./skill-live-processing.md)
 
+### loop
+
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
+
 ### maintenance
 
 - [skill-dependency-upgrade](./skill-dependency-upgrade.md)
@@ -649,15 +655,24 @@ Páginas geradas deterministicamente a partir de [`SKILLS_MANIFEST.json`](../../
 
 - [skill-deep-wiki](./skill-deep-wiki.md)
 
+### production
+
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
+
 ### quality
 
 - [skill-engineering-quality](./skill-engineering-quality.md)
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
 - [skill-quality-gate](./skill-quality-gate.md)
 - [skill-verification-before-completion](./skill-verification-before-completion.md)
 
 ### quick-start
 
 - [skill-deep-wiki](./skill-deep-wiki.md)
+
+### readiness
+
+- [skill-production-readiness-loop](./skill-production-readiness-loop.md)
 
 ### readme
 

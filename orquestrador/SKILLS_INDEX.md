@@ -67,6 +67,7 @@ Then open only the selected `SKILL.md` files and their directly referenced files
 | WhatsApp Meta Ads leads | `/skill:skill-whatsapp-meta-ads-leads` |
 | Quality gate for external skills/plugins/MCPs | `/skill:skill-quality-gate` |
 | Repository health and onboarding diagnosis | `/skill:skill-repo-health` |
+| Production readiness loop (audit, fix, prove, GO/NO-GO) | `/skill:skill-production-readiness-loop` |
 | Preflight before implementation | `/skill:skill-preflight` |
 | Systematic debugging | `/skill:skill-systematic-debugging` |
 | Verification before completion | `/skill:skill-verification-before-completion` |

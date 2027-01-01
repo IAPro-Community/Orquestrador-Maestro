@@ -111,8 +111,10 @@ test("cancelling the Nexus query stops its process", POSIX, async t => {
   const asked = Date.now();
   await assert.rejects(query);
   assert.ok(Date.now() - asked < 5000, "the cancellation waited for the program");
-  await new Promise(resolve => setTimeout(resolve, 200));
-  assert.throws(() => process.kill(Number(fs.readFileSync(pid, "utf8")), 0), { code: "ESRCH" });
+  // A busy machine may take a moment to end it; left alone, the program would go on for 20 seconds.
+  const alive = () => { try { return process.kill(Number(fs.readFileSync(pid, "utf8")), 0); } catch (error) { assert.equal(error.code, "ESRCH"); return false; } };
+  while (alive() && Date.now() - asked < 5000) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(alive(), false);
 });
 
 test("without isolation, project scripts run only after the plan is confirmed", POSIX, async t => {

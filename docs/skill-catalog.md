@@ -3,8 +3,8 @@
 
 Este catálogo compacto é gerado a partir de [`orquestrador/SKILLS_MANIFEST.json`](../orquestrador/SKILLS_MANIFEST.json). Para orientação, consulte o [portal de skills](skills/README.md); para detalhes, abra a [referência individual](skills/reference/README.md).
 
-Total canônico: 59
-Catálogo público deduplicado: 82 skills ([manifesto público](../skill-library/PUBLIC_SKILLS_MANIFEST.json)).
+Total canônico: 60
+Catálogo público deduplicado: 83 skills ([manifesto público](../skill-library/PUBLIC_SKILLS_MANIFEST.json)).
 
 Atualize e valide este catálogo com `node scripts/skill-catalog.js generate`, `check` e `validate` (ou `orquestrador-maestro skill-catalog <comando>`).
 
@@ -46,6 +46,7 @@ Atualize e valide este catálogo com `node scripts/skill-catalog.js generate`, `
 | [skill-preflight](skills/reference/skill-preflight.md) | workflow | medium | Nativa | Preflight de escopo, baseline, riscos, ownership e testes. |
 | [skill-premium-web-experience](skills/reference/skill-premium-web-experience.md) | frontend | low | Sob demanda | Use for creating, redesigning, or transforming websites into premium, cinematic, conversion-focused web experiences with visual research, storytelling, scroll-driven interaction, responsive design, motion, performance, accessibility, and visual QA. |
 | [skill-product-ux-architecture](skills/reference/skill-product-ux-architecture.md) | frontend | medium | Nativa | Plan the UX architecture of an entire product across screens, navigation, journeys, states, and responsive behavior before implementation. |
+| [skill-production-readiness-loop](skills/reference/skill-production-readiness-loop.md) | quality | high | Nativa | Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO. |
 | [skill-quality-gate](skills/reference/skill-quality-gate.md) | governance | high | Nativa | Avalia skills, plugins e MCPs antes da adoção. |
 | [skill-release-engineering](skills/reference/skill-release-engineering.md) | delivery | high | Nativa | Engenharia de release, smoke tests, rollback e checklist operacional. |
 | [skill-repo-health](skills/reference/skill-repo-health.md) | engineering | medium | Nativa | Diagnóstico de saúde, stack, verificação e riscos de repositórios. |

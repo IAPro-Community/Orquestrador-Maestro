@@ -1,0 +1,12 @@
+{
+  "name": "loja-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Projeto de demonstração com defeitos conhecidos do Production Readiness Loop",
+  "scripts": {
+    "test": "node --test",
+    "test:journeys": "node scripts/check-journey.js",
+    "test:security": "node scripts/check-isolation.js",
+    "test:ui:a11y": "node scripts/check-a11y.js"
+  }
+}

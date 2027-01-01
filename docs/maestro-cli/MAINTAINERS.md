@@ -10,6 +10,7 @@
 | Transporte privado extensão ⇄ runtime | `cli/extensions/omp/worker.cjs` (NDJSON, um processo por tarefa), `catalog.cjs` (seletores) |
 | Compatibilidade OMP/Bun | `cli/extensions/omp/compat.json` |
 | [Orquestrar](6-orquestrar.md), descoberta e permissões por papel | `cli/commands/orchestrate.js`, `runtime/interaction/orchestrator-discovery.js` |
+| [Prontidão para produção](8-prontidao-para-producao.md) ([arquitetura](../architecture/PRODUCTION_READINESS_LOOP.md)) | `cli/commands/readiness.js`, `runtime/production-readiness/` |
 | Preferências por conversa e menu compartilhado | `runtime/interaction/orchestration-settings.js`, `cli/orchestration-menu.mjs` |
 | [Chat com cliente nativo](7-chat.md), cópia e diagnóstico | `cli/commands/chat.js`, `runtime/interaction/chat-host.js`, `chat-workspace.js`, `project-brief.js` |
 | Verificações do projeto na sessão | `runtime/verification/session-command.js`, `engine.js`, `runtime/interaction/session-scope.js` |

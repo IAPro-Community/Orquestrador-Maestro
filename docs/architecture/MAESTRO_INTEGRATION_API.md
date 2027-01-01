@@ -298,6 +298,12 @@ com conflito. O contrato completo, limites e exemplo de requisição estão em
 
 ### Leitura e polling
 
+Missões da skill de prontidão para produção usam os métodos `missions.list` e `missions.get` já existentes. O
+andamento, os gates e o veredito ficam em `metadata.readiness` (ver
+[contrato](PRODUCTION_READINESS_LOOP.md#contrato-para-consumidores)). A API não tem operação para iniciar
+essas missões: quem inicia e autoriza é uma pessoa, no terminal. Trate `metadata.readiness` como leitura. `missions.update`
+aceita trocar `metadata` e não protege esse campo; alterá-lo corrompe o registro da missão.
+
 O método `runs.submissions.get` recebe `{ "submissionId": "submission-..." }`
 e projeta apenas metadados operacionais sanitizados. A identidade do projeto
 vem exclusivamente do root físico vinculado ao processo Bridge: IDs pertencentes
