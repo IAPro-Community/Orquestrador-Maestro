@@ -12,7 +12,7 @@ function evaluate({ config, gates = {}, items = [], review = null, head }) {
   const unproven = required.filter(gate => !failed.includes(gate.id) && !approved(current(gate.id))).map(gate => gate.id);
   const blocking = items.filter(item => isOpen(item) && item.source !== "gate" && config.severities.blocking.includes(item.severity)).map(item => item.id);
   // A limitation somebody chose to keep does not block, but the result says so instead of a plain GO.
-  const accepted = items.filter(item => item.status === "accepted" && config.severities.blocking.includes(item.severity)).map(item => item.id);
+  const accepted = items.filter(item => item.status === "accepted").map(item => item.id);
   const reviewed = review?.head === head && review.valid === true;
   const reasons = [...failed.map(id => "GATE_FAILED:" + id), ...blocking.map(id => "FINDING_OPEN:" + id), ...(reviewed ? [] : ["INDEPENDENT_REVIEW_MISSING"]),
     ...unproven.map(id => "GATE_UNPROVEN:" + id), ...accepted.map(id => "RISK_ACCEPTED:" + id)];

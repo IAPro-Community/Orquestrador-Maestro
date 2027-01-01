@@ -14,6 +14,9 @@ const os = require("node:os");
 
 const SAFE_SCRIPT_NAMES = new Set(["lint", "typecheck", "test", "tests", "build"]);
 
+// cmd.exe gets only names made of these characters: no space, quote, %, ^, &, | or redirection can reach it.
+const PLAIN_SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,80}$/;
+
 function inferCommands(packageJson) {
   const scripts = packageJson && packageJson.scripts ? packageJson.scripts : {};
   return Object.entries(scripts)
@@ -114,11 +117,11 @@ function runCommand(command, options = {}) {
     if (process.platform === "win32") {
       const basename = path.win32.basename(spawnCommand).toLowerCase();
       if (basename === "npm" || basename === "npm.cmd") {
-        if (spawnArgs.length !== 2 || spawnArgs[0] !== "run" || !SAFE_SCRIPT_NAMES.has(spawnArgs[1])) {
+        if (spawnArgs.length !== 2 || spawnArgs[0] !== "run" || !PLAIN_SCRIPT_NAME.test(spawnArgs[1])) {
           resolve({ exitCode: 1, stdout: "", stderr: "Unsupported npm invocation on Windows", durationMs: Date.now() - startedAt, timedOut: false });
           return;
         }
-        const script = spawnArgs[1]; // allowlisted identifier; no untrusted quoting
+        const script = spawnArgs[1]; // plain identifier; nothing to quote
         spawnCommand = "cmd.exe";
         spawnArgs = ["/d", "/s", "/c", "npm.cmd run " + script];
       } else if (/\.(?:cmd|bat)$/iu.test(basename)) {

@@ -14,7 +14,7 @@ const { isTestPath } = require("../verification/input-integrity");
 const { isolationTool } = require("../verification/session-command");
 const { sanitizeDiagnostic } = require("../telemetry/diagnostic-sanitizer");
 const { assertModels } = require("./config");
-const { runGates, gateInputs, regressions } = require("./gates");
+const { runGates, gateInputs, requirementOf, regressions } = require("./gates");
 const { evaluate, improved, isOpen } = require("./verdict");
 const audit = require("./audit");
 
@@ -34,8 +34,8 @@ const SEVERITY = { critical: 0, high: 1, medium: 2, low: 3 };
 class ReadinessLoop {
   // session and mode are the existing entry points; replaceable only so the decisions can be tested without providers.
   constructor({ app, projectPath, record, profiles, signal, askPlan, onEvent = () => {}, session = executeTaskSession, mode = runMode, gates = runGates,
-    manager = new WorkspaceManager(), retryWaits = [5000, 20000, 60000], accounts }) {
-    Object.assign(this, { app, projectPath, record, signal, askPlan, onEvent, session, mode, gates, manager, retryWaits, accounts });
+    manager = new WorkspaceManager(), retryWaits = [5000, 20000, 60000], accounts, edited = false }) {
+    Object.assign(this, { app, projectPath, record, signal, askPlan, onEvent, session, mode, gates, manager, retryWaits, accounts, edited });
     this.config = record.state.config;
     this.profiles = profiles;
     this.packageJson = {};
@@ -71,7 +71,7 @@ class ReadinessLoop {
     if (budget.maxTokens !== null && usage.inputTokens + usage.outputTokens >= budget.maxTokens) throw stop("BLOCKED", "TOKEN_BUDGET_EXHAUSTED");
   }
   onStage(name, data) {
-    if (["plan", "implement", "review"].includes(name)) { this.state.usage.calls++; this.record.save().catch(() => {}); } // counted before it runs: a crash never returns the quota
+    if (["plan", "implement", "review"].includes(name)) { this.checkBudget(); this.state.usage.calls++; this.record.save().catch(() => {}); } // counted before it runs: a crash never returns the quota
     if (name === "workspace" && this.state.inFlight) { this.state.inFlight.sessions.push({ workspace: data.workspace, branch: data.branch }); this.record.save().catch(() => {}); }
     if (name === "result") {
       const used = data.callUsage, total = this.state.usage;
@@ -84,18 +84,22 @@ class ReadinessLoop {
   }
 
   // ---- models ------------------------------------------------------------------------------------------------------
-  profile() {
+  // independent: for the final review, whoever edited what is being judged does not serve, even in another profile.
+  profile({ independent = false } = {}) {
     const name = spec => spec.provider + "/" + spec.model;
-    const usable = this.profiles.find(profile => ![profile.planner, profile.executor, profile.reviewer].some(spec => spec && this.state.exhaustedModels.includes(name(spec))));
+    const editors = independent ? this.state.editors || [] : [], provider = id => id.split("/")[0];
+    const judges = spec => !editors.some(id => id === name(spec) || (this.config.review.strategy === "different-provider" && provider(id) === spec.provider));
+    const available = this.profiles.filter(profile => ![profile.planner, profile.executor, profile.reviewer].some(spec => spec && this.state.exhaustedModels.includes(name(spec)))), usable = available.find(profile => judges(profile.reviewer));
+    if (!usable && available.length) throw stop("BLOCKED", "INDEPENDENT_REVIEW_UNAVAILABLE", "Os revisores disponíveis editaram este resultado. Retome com um perfil que tenha outro revisor.");
     if (!usable) throw stop("PAUSED", "READINESS_PROVIDERS_EXHAUSTED", "Nenhum perfil disponível. Retome quando a cota voltar ou indique outro perfil.");
     assertModels(this.config, usable);
     return usable;
   }
   // Tries the call again with the next allowed profile; the mission, not the conversation, carries the context.
-  async withFallback(call) {
+  async withFallback(call, options) {
     const retried = new Map();
     for (;;) {
-      const profile = this.profile();
+      const profile = this.profile(options);
       const { failure, spec } = await call(profile);
       if (!isInfrastructure(failure)) return failure;
       const name = (spec || profile.planner).provider + "/" + (spec || profile.planner).model;
@@ -138,6 +142,7 @@ class ReadinessLoop {
     if (work && ownsSession(this.projectPath, work)) {
       if (headOf(work.workspace) !== work.head) throw stop("BLOCKED", "READINESS_WORKSPACE_CHANGED", "A cópia da missão foi alterada por fora: " + work.workspace);
       if (projectRef(this.projectPath) !== work.projectRef) throw stop("BLOCKED", "READINESS_PROJECT_CHANGED", "O projeto mudou de commit ou branch. Decida o resultado pendente antes de continuar.");
+      if (this.edited) throw stop("BLOCKED", "READINESS_WORKSPACE_CHANGED", "Alguém editou o resultado pendente em " + work.workspace + ". Aplique ou descarte em orchestrate --review antes de retomar.");
       git(work.workspace, "checkout", "-q", "--", "."); git(work.workspace, "clean", "-fdxq");
     } else {
       // First run, or the user applied or discarded the earlier result: start from the project as it is and prove it all again.
@@ -151,10 +156,11 @@ class ReadinessLoop {
     await this.applyDecisions();
     for (const gate of this.config.gates) {
       const pending = this.state.attestations[gate.id];
+      if (pending && pending.requirement !== requirementOf(gate)) { delete this.state.attestations[gate.id]; this.state.gates = {}; continue; }
       if (!pending?.attentionId || pending.head) continue;
       const request = await this.app.store.getAttention(pending.attentionId);
       if (request?.status === "resolved" && request.decision === "approve" && pending.forHead === this.state.work.head)
-        this.state.attestations[gate.id] = { attentionId: pending.attentionId, head: pending.forHead, by: request.resolvedBy || "human", note: request.note || "sem observação" };
+        this.state.attestations[gate.id] = { attentionId: pending.attentionId, requirement: pending.requirement, head: pending.forHead, by: request.resolvedBy || "human", note: request.note || "sem observação" };
       else if (request?.status === "resolved") delete this.state.attestations[gate.id];
       else continue;
       this.state.gates = {}; // measured again with what the person said
@@ -196,7 +202,7 @@ class ReadinessLoop {
   }
 
   // A read-only question. Returns the answer text or null when the agent could not give a usable one.
-  async ask(role, task, valid) {
+  async ask(role, task, valid, options) {
     let answer = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       let state;
@@ -205,18 +211,20 @@ class ReadinessLoop {
         state = {};
         const spec = role === "planner" ? profile.planner : profile.reviewer;
         this.state.inFlight = { itemId: null, sessions: [] };
+        const deadline = AbortSignal.timeout(Math.max(1, Math.ceil(this.remainingMs()))), signal = this.signal ? AbortSignal.any([this.signal, deadline]) : deadline;
         try {
           await this.session({ app: this.app, projectPath: this.projectPath, task: task + (attempt ? " Sua resposta anterior não seguiu o formato de linhas pedido." : ""), flexible: true, stopAfterPlan: true, approvedPlannerUse: true,
-            profile: { ...profile, planner: spec, budget: { maxCalls: Math.min(2, this.remainingCalls()) } }, state, signal: this.signal, accounts: this.accounts, base: "previous", previous: this.previous(),
+            profile: { ...profile, planner: spec, budget: { maxCalls: Math.min(2, this.remainingCalls()) } }, state, signal, accounts: this.accounts, base: "previous", previous: this.previous(),
             onStage: (name, data) => this.onStage(name, data) });
           return { failure: null };
-        } catch (error) { return { failure: codeOf(error), spec }; }
+        } catch (error) { return { failure: deadline.aborted && !this.signal?.aborted ? "DURATION_BUDGET_EXHAUSTED" : codeOf(error), spec }; }
         finally {
           if (state.workspace && state.workspace !== this.state.work.workspace) removeSessions(this.projectPath, [{ workspace: state.workspace, branch: state.branch }]);
           this.state.inFlight = null;
         }
-      });
+      }, options);
       if (this.signal?.aborted || failure === "SESSION_CANCELLED") throw stop("PAUSED", "SESSION_CANCELLED");
+      if (/_BUDGET_EXHAUSTED$/.test(failure)) this.checkBudget(); // the mission's own limit ends it; the limit of one call does not
       answer = failure ? null : state.answer ?? null;
       if (answer && valid(answer)) return answer;
       this.onEvent({ type: "invalid-answer", failure });
@@ -323,7 +331,7 @@ class ReadinessLoop {
       this.checkBudget(3);
       problem = null; plan = null;
       const attempt = {};
-      outcome = { attempt };
+      outcome = { attempt, editor: profile.executor.provider + "/" + profile.executor.model };
       item.status = "in_progress"; state.inFlight = { itemId: item.id, sessions: [] };
       await this.record.save();
       let spec = profile.planner;
@@ -341,15 +349,21 @@ class ReadinessLoop {
           },
           approveContinue: async () => true,
           onStage: (name, data) => { if (name === "plan" || name === "implement" || name === "review") spec = data; this.onStage(name, data); } });
-        outcome = { attempt, decision: result.decision };
+        outcome.decision = result.decision;
         if (["PASS", "UNVERIFIED"].includes(result.decision)) return { failure: null, spec };
         this.dropSessions(attempt);
         return { failure: result.reason, spec };
       } catch (error) { this.dropSessions(attempt); return { failure: codeOf(error), spec }; }
     });
     const attempt = outcome.attempt;
-    state.inFlight = null;
+    // Kept while the result is being checked: a stop there must still find the item and its copy.
+    if (failure || !attempt.last || attempt.last.answer) state.inFlight = null;
     if (this.signal?.aborted || failure === "SESSION_CANCELLED") { item.status = "open"; this.dropSessions(attempt); throw stop("PAUSED", "SESSION_CANCELLED"); }
+    if (/_BUDGET_EXHAUSTED$/.test(failure)) {
+      const status = item.status; item.status = "open";
+      this.checkBudget(); // spent by the mission: says nothing about this item
+      item.status = status;
+    }
     if (failure === "APPLY_STALE") { item.status = "open"; this.dropSessions(attempt); throw stop("BLOCKED", "READINESS_PROJECT_CHANGED", "O projeto mudou de commit ou branch durante a missão."); }
     if (problem?.code === "READINESS_HUMAN_APPROVAL" || problem?.code === "READINESS_QUESTION") return this.waitForHuman(item, problem, plan);
     const last = attempt.last;
@@ -361,7 +375,7 @@ class ReadinessLoop {
       return this.record.save();
     }
     if (failure) { this.failed(item, problem?.code || failure, plan || last?.planArtifact, last?.review?.findings); return this.record.save(); }
-    await this.adopt(item, attempt, outcome.decision);
+    await this.adopt(item, attempt, outcome);
   }
   dropSessions(attempt) { removeSessions(this.projectPath, (attempt?.sessions || (attempt?.last?.workspace ? [attempt.last] : [])).filter(session => session.workspace !== this.state.work.workspace)); }
 
@@ -397,7 +411,7 @@ class ReadinessLoop {
   }
 
   // The result joins the mission only if every gate that had a proof still has it.
-  async adopt(item, attempt, decision) {
+  async adopt(item, attempt, { decision, editor }) {
     const { state } = this, { work } = state, last = attempt.last;
     const head = commitResult(last.workspace, last.paths);
     git(last.workspace, "checkout", "-q", "--", "."); git(last.workspace, "clean", "-fdxq");
@@ -408,7 +422,7 @@ class ReadinessLoop {
     const unresolved = item.source === "gate" && after[item.gate]?.status === "failed";
     if (broken.length || unresolved) {
       await this.record.evidence("readiness-rollback", item.id + ": " + (broken.length ? "quebrou " + broken.join(", ") : "o gate continua reprovado"), { item: item.id, regressions: broken, head });
-      this.dropSessions(attempt);
+      this.dropSessions(attempt); state.inFlight = null;
       this.failed(item, broken.length ? "GATE_REGRESSION" : "GATE_STILL_FAILING", last.planArtifact, broken.length ? broken : [after[item.gate].detail]);
       return this.record.save();
     }
@@ -417,7 +431,8 @@ class ReadinessLoop {
     const old = { workspace: work.workspace, branch: work.branch };
     state.work = { ...work, workspace: last.workspace, branch: last.branch, head, paths: [...new Set([...work.paths, ...last.paths])], tests: [...(work.tests || []), ...tests],
       tasks: [...work.tasks, item.id].slice(-50), reviewed: work.reviewed && last.review?.verdict === "approve", risk: work.risk?.highRisk ? work.risk : last.risk, verified: decision === "PASS" };
-    state.gates = after;
+    state.gates = after; state.inFlight = null;
+    state.editors = [...new Set([...(state.editors || []), editor])];
     Object.assign(item, { status: "fixed", resolvedHead: head, regressionTests: tests, regressionProof: proof });
     this.record.decide("Aceitar " + item.id, "Testes e revisor da tarefa aprovaram e nenhum gate piorou" + (proof === false ? "; o teste novo também passa sem a correção, então não a prova" : ""));
     this.syncGateItems();
@@ -449,7 +464,7 @@ class ReadinessLoop {
     const parts = items.length ? Array.from({ length: Math.ceil(items.length / REVIEW_BATCH) }, (_, index) => items.slice(index * REVIEW_BATCH, (index + 1) * REVIEW_BATCH)) : [[]];
     let valid = true;
     for (const part of parts) {
-      const answer = await this.ask("reviewer", audit.reviewTask({ config: this.config, items: part, known: state.items.filter(item => !part.includes(item) && (isOpen(item) || item.humanNote)) }), text => audit.parseReview(text, part).valid);
+      const answer = await this.ask("reviewer", audit.reviewTask({ config: this.config, items: part, known: state.items.filter(item => !part.includes(item) && (isOpen(item) || item.humanNote)) }), text => audit.parseReview(text, part).valid, { independent: true });
       if (!answer) { valid = false; continue; }
       const result = audit.parseReview(answer, part);
       await this.record.evidence("readiness-review", answer, { items: part.map(item => item.id), head });
@@ -464,7 +479,8 @@ class ReadinessLoop {
       }
       for (const finding of result.findings) if (this.config.severities.blocking.includes(finding.severity)) this.addFinding(finding, "review");
     }
-    state.review = { head, valid, round: state.round, at: new Date().toISOString(), reviewer: this.profile().reviewer.provider + "/" + this.profile().reviewer.model };
+    const { reviewer } = this.profile({ independent: true });
+    state.review = { head, valid, round: state.round, at: new Date().toISOString(), reviewer: reviewer.provider + "/" + reviewer.model };
     await this.record.save();
   }
 
@@ -502,7 +518,7 @@ class ReadinessLoop {
       if (gate.command || gate.builtin || known?.forHead === this.state.work.head || known?.head === this.state.work.head) continue;
       const request = await this.app.attention.add({ id: "attention-" + crypto.randomUUID(), type: "BLOCKER", projectId: this.record.projectId, missionId: this.record.id, severity: "medium", title: "Falta prova: " + gate.title,
         message: "Confirme " + gate.id + (gate.environment ? " em " + gate.environment : "") + " ou configure um comando que o prove.", context: this.state.work.head });
-      this.state.attestations[id] = { attentionId: request.id, forHead: this.state.work.head };
+      this.state.attestations[id] = { attentionId: request.id, forHead: this.state.work.head, requirement: requirementOf(gate) };
     }
   }
   async interrupt(error) {

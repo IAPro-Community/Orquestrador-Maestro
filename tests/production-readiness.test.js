@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { normalizeConfig, assertModels, evaluate, improved, detectProfile, renderReport, PROFILES, GATES } = require("../runtime/production-readiness");
-const { runGates, gateInputs, regressions } = require("../runtime/production-readiness/gates");
+const { runGates, gateInputs, requirementOf, regressions } = require("../runtime/production-readiness/gates");
 const { ReadinessLoop } = require("../runtime/production-readiness");
 const audit = require("../runtime/production-readiness/audit");
 
@@ -35,6 +35,7 @@ test("configuration refuses what would silently weaken the mission", () => {
   refused({ gates: { "engineering.build": { command: "git push origin main" } } }, /proibido/);
   refused({ gates: { "ux.visual": { external: true, environment: "produção" } } }, /environments/);
   refused({ severities: { blocking: ["high"] } }, /critical/);
+  assert.deepEqual(config({ severities: { blocking: ["critical", " high "] } }).severities.blocking, ["critical", "high"]);
   refused({ publish: true }, /nunca publica/);
   refused({ security: { protectedPaths: ["../outro"] } }, /relativos/);
   refused({ budget: { maxProviderCalls: 0 } }, /inteiro/);
@@ -73,6 +74,7 @@ test("GO needs every gate proven on this commit, no blocking finding and an inde
   for (const status of ["open", "stuck", "waiting_human", "disputed", "fixed"]) assert.equal(verdict({ items: [{ ...item, status }] }), "NO_GO", status);
   for (const status of ["resolved", "dismissed"]) assert.equal(verdict({ items: [{ ...item, status }] }), "GO", status);
   assert.equal(verdict({ items: [{ ...item, status: "accepted" }] }), "GO_CONDITIONAL"); // somebody kept the limitation: never a plain GO
+  assert.equal(verdict({ items: [{ ...item, severity: "medium", status: "accepted" }] }), "GO_CONDITIONAL");
   assert.equal(verdict({ items: [{ ...item, severity: "low", status: "open" }] }), "GO");
   const none = config({ gates: Object.fromEntries(PROFILES.audit.required.map(id => [id, { required: false }])) });
   assert.equal(evaluate({ config: none, gates: {}, review, head: HEAD }).verdict, "NO_GO");
@@ -135,7 +137,10 @@ test("built-in gates read the files and an attestation only counts for its commi
   assert.doesNotMatch(first["security.secrets"].detail, /ghp_/);
   assert.equal(first["operations.runbook"].status, "passed");
   assert.equal(first["engineering.unit-tests"].status, "unproven");
-  assert.equal((await run({ "engineering.unit-tests": { head: HEAD, note: "conferi" } }))["engineering.unit-tests"].status, "attested");
+  const gate = value.gates.find(entry => entry.id === "engineering.unit-tests"), requirement = requirementOf(gate);
+  assert.equal((await run({ [gate.id]: { head: HEAD, requirement, note: "conferi" } }))[gate.id].status, "attested");
+  // Confirmed in staging, now asked for production: not the same proof.
+  assert.equal((await run({ [gate.id]: { head: HEAD, requirement: requirementOf({ ...gate, environment: "homologação" }), note: "conferi" } }))[gate.id].status, "unproven");
   assert.deepEqual(regressions({ a: { status: "passed" }, b: { status: "failed" }, c: { status: "attested" } }, { a: { status: "failed" }, b: { status: "failed" }, c: { status: "unproven" } }), ["a"]);
 });
 
@@ -198,4 +203,76 @@ test("accepted limitations always reach the reviewer, and no item is cut from th
   assert.match(task, /Limitações aceitas[^.]*demonstração \[sobre: Consulta sem login\]/);
   assert.match(task, /\nR4: t+ \(a+\) — d{130} \(decisão do responsável: n{80}\)\nO projeto está correto agora\?$/);
   assert.equal(audit.decisions(known).answered.split("n".repeat(160)).length, 2); // the same answer goes once
+});
+
+test("only a plain answer says that nothing was found", () => {
+  for (const answer of ["SEM ACHADOS", "sem achados.", "**SEM ACHADOS**", "Conferi os arquivos.\nSEM ACHADOS"]) assert.ok(audit.parseReview(answer, []).valid && audit.validAudit(answer), answer);
+  for (const answer of ["Não posso declarar SEM ACHADOS sem acesso ao código.", "SEM ACHADOS não se aplica: não li nada.", ""]) assert.ok(!audit.parseReview(answer, []).valid && !audit.validAudit(answer), answer);
+});
+
+const role = model => ({ provider: "claude", model });
+const people = (id, planner, executor, reviewer) => ({ id, planner: role(planner), executor: role(executor), reviewer: role(reviewer) });
+const mission = (raw, state = {}, more = {}) => new ReadinessLoop({ app: {}, projectPath: os.tmpdir(), profiles: [people("a", "p", "e", "s"), people("b", "p", "x", "e")], retryWaits: [], ...more,
+  record: { state: { config: config(raw), exhaustedModels: [], items: [], attestations: {}, gates: {}, work: { head: HEAD, workspace: "w" }, usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUSD: 0, unmeasuredCalls: 0 }, ...state },
+    elapsed: () => 0, save: async () => {}, decide() {}, phase: async () => {}, evidence: async () => {}, ...more.record } });
+
+test("who edited the result does not review it, even through a fallback profile", async () => {
+  const used = [], session = async ({ profile }) => { used.push(profile.planner.model); throw Object.assign(new Error("x"), { code: "PROVIDER_QUOTA_OR_RATE_LIMIT" }); };
+  await assert.rejects(mission({}, { editors: ["claude/e"] }, { session }).review(), { code: "INDEPENDENT_REVIEW_UNAVAILABLE" });
+  assert.deepEqual(used, ["s"]);
+  const answers = async ({ profile, state }) => { if (profile.planner.model === "s") return session({ profile }); state.answer = "SEM ACHADOS"; };
+  const other = mission({}, { editors: ["claude/x"] }, { session: answers });
+  await other.review();
+  assert.deepEqual([other.state.review.valid, other.state.review.reviewer], [true, "claude/e"]);
+});
+
+test("money and time end a mission between the stages, not after them", async () => {
+  const spent = mission({ budget: { maxCostUSD: 1 } });
+  spent.onStage("plan", {});
+  spent.onStage("result", { callUsage: { inputTokens: 1, outputTokens: 1, costUSD: 2 } });
+  assert.throws(() => spent.onStage("implement", {}), { code: "COST_BUDGET_EXHAUSTED" });
+  assert.equal(spent.state.usage.calls, 1);
+  const end = Date.now() + 60;
+  const late = mission({ budget: { maxDurationMinutes: 1 } }, {}, { record: { elapsed: () => 60000 - (end - Date.now()) },
+    session: ({ signal }) => new Promise((_, reject) => { const keep = setInterval(() => {}, 1000); signal.addEventListener("abort", () => { clearInterval(keep); reject(Object.assign(new Error("x"), { code: "SESSION_CANCELLED" })); }); }) });
+  await assert.rejects(late.ask("reviewer", "t", () => true), { code: "DURATION_BUDGET_EXHAUSTED" });
+});
+
+test("a correction stopped by the mission's money keeps its item in the queue, without a failed attempt", async () => {
+  const item = { id: "R1", title: "t", detail: "d", status: "open", attempts: [], source: "audit", severity: "high" };
+  const loop = mission({ budget: { maxCostUSD: 1 } }, { items: [item] }, { mode: async ({ onStage }) => {
+    onStage("plan", role("p")); onStage("result", { callUsage: { inputTokens: 1, outputTokens: 1, costUSD: 2 } }); onStage("implement", role("e")); } });
+  await assert.rejects(loop.resolve(item), { code: "COST_BUDGET_EXHAUSTED" });
+  assert.deepEqual([item.status, item.attempts.length], ["open", 0]);
+});
+
+test("a stop while the result is being checked still finds the item and its copy", async () => {
+  const item = { id: "R1", title: "t", detail: "d", status: "open", attempts: [], source: "audit", severity: "high" };
+  const loop = mission({}, { items: [item] }, { mode: async ({ state }) => { state.last = { workspace: "w2", paths: [], planArtifact: {} }; return { decision: "PASS" }; } });
+  loop.adopt = async () => { assert.equal(loop.state.inFlight.itemId, "R1"); throw Object.assign(new Error("x"), { code: "SESSION_CANCELLED" }); };
+  await assert.rejects(loop.resolve(item), { code: "SESSION_CANCELLED" });
+  assert.equal(loop.state.inFlight.itemId, "R1");
+  await loop.interrupt(Object.assign(new Error("x"), { code: "SESSION_CANCELLED" }));
+  assert.deepEqual([item.status, loop.state.inFlight], ["open", null]);
+});
+
+test("going on with a mission reads it again after the questions are answered", async t => {
+  const { createRuntimeApplication } = require("../cli/shared-context");
+  const { runReadiness } = require("../cli/commands/readiness");
+  const { createReadinessMission, readinessOf } = require("../runtime/production-readiness");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-readiness-reload-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root });
+  git("init", "-q"); fs.writeFileSync(path.join(root, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "a");
+  const app = await createRuntimeApplication(root), profile = people("a", "p", "e", "s");
+  const created = await createReadinessMission({ app, projectPath: root, config: config(), profile });
+  const loopOptions = { gates: async () => { throw Object.assign(new Error("x"), { code: "TEST_STOP" }); } };
+  await runReadiness({ app, projectPath: root, opt: { mission: created.id, values: [] }, route: async () => profile, loadFallback: () => null, ask: async () => "", log() {}, explain: () => 1, controller: new AbortController(), loopOptions,
+    approve: async () => { // another terminal spends calls while this one waits for the answer
+      const current = await app.getMission(created.id), readiness = structuredClone(readinessOf(current));
+      readiness.usage.calls = 7;
+      await app.updateMission(created.id, { metadata: { ...current.metadata, readiness } });
+      return true;
+    } });
+  assert.equal(readinessOf(await app.getMission(created.id)).usage.calls, 7);
 });

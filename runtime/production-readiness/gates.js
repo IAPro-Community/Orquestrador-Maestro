@@ -63,7 +63,7 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
     if (gate.builtin) { results[gate.id] = { ...base, evidence: "builtin", ...BUILTINS[gate.builtin](workspace) }; return; }
     if (!gate.command) {
       const attested = attestations[gate.id];
-      results[gate.id] = attested?.head === head
+      results[gate.id] = attested?.head === head && attested.requirement === requirementOf(gate)
         ? { ...base, evidence: "human", status: "attested", detail: "Confirmado por uma pessoa: " + attested.note }
         : { ...base, evidence: "none", status: "unproven", detail: "Sem verificação automática" + (gate.environment ? " em " + gate.environment : "") + "." };
       return;
@@ -84,8 +84,10 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
   return results;
 }
 
+// What a person confirmed: this gate, in this environment. Another requirement needs another confirmation.
+const requirementOf = gate => JSON.stringify([gate.id, gate.title, gate.environment ?? null]);
 const approved = result => result?.status === "passed" || result?.status === "attested";
 // A gate that had a proof and lost it. Losing an attestation because the code changed is not a regression.
 const regressions = (before, after) => Object.keys(after).filter(id => before[id]?.status === "passed" && after[id].status === "failed");
 
-module.exports = { runGates, gateInputs, approved, regressions };
+module.exports = { runGates, gateInputs, requirementOf, approved, regressions };

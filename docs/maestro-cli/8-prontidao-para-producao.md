@@ -79,8 +79,9 @@ As perguntas esperam o fim, e o resto do trabalho continua. Ao retomar, elas apa
 | `CALL_BUDGET_EXHAUSTED`, `ROUND_BUDGET_EXHAUSTED`, `DURATION_BUDGET_EXHAUSTED`, `COST_BUDGET_EXHAUSTED`, `TOKEN_BUDGET_EXHAUSTED` | Confira o que já foi feito e aumente o limite, se valer a pena |
 | `READINESS_PROVIDERS_EXHAUSTED` | Espere a cota voltar, retome com outro `--profile` ou configure `fallbackProfiles` |
 | `READINESS_PROJECT_CHANGED` | O projeto mudou de commit ou branch. Descarte o resultado pendente antes de retomar |
+| `READINESS_WORKSPACE_CHANGED` | Alguém editou a cópia da missão. Salve essas edições e aplique ou descarte o resultado em `orchestrate --review` antes de retomar |
 | `READINESS_ISOLATION_REQUIRED` | Instale `bubblewrap` ou aceite o risco na configuração |
-| `INDEPENDENT_REVIEW_UNAVAILABLE` | Escolha um perfil com revisor diferente do executor |
+| `INDEPENDENT_REVIEW_UNAVAILABLE` | Escolha um perfil com revisor diferente do executor e dos modelos que já editaram este resultado |
 
 ## Limitações
 

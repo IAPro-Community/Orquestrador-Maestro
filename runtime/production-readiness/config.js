@@ -93,7 +93,7 @@ function normalizeConfig(raw = {}, { project = {} } = {}) {
   integer(limits.maxCallsPerItem, 3, 20, "limits.maxCallsPerItem");
   integer(limits.parallelGates, 1, 4, "limits.parallelGates");
   const severities = { ...DEFAULTS.severities, ...keys(raw.severities ?? {}, ["blocking", "fix"], "severities") };
-  for (const key of ["blocking", "fix"]) for (const item of texts(severities[key], "severities." + key)) choice(item, SEVERITIES, "severities." + key);
+  for (const key of ["blocking", "fix"]) severities[key] = texts(severities[key], "severities." + key).map(item => choice(item, SEVERITIES, "severities." + key));
   // Without this a project could declare itself ready while ignoring its own critical findings.
   if (!severities.blocking.includes("critical")) throw invalid("severities.blocking precisa incluir critical.");
   const models = keys(raw.models ?? {}, ["allowed", "denied", "fallbackProfiles"], "models");

@@ -98,6 +98,24 @@ test("stops at the call budget with the state kept", options, t => {
   assert.equal(readiness.review.valid, true); // the last call went to the reviewer, not to one more edit
   assert.match(readiness.nextAction, /aumentar o limite/);
   assert.match(result.out, /orchestrate --review/); // what was already accepted is not lost
+  // Somebody wrote in the copy meanwhile: going on stops instead of cleaning it, and the result goes on being offered.
+  const { missionId } = status(f), again = () => run(f, { args: ["--profile-file", f.profile, "--mission", missionId] }), spent = calls(f).length;
+  const name = result.out.match(/--review --conversation (readiness-[\w-]+)/)[1], offered = () => run(f, { skill: ["orchestrate"], args: ["--review", "--conversation", name], input: "\n" }).out;
+  const shown = offered(), notes = path.join(readiness.work.workspace, "notas.txt");
+  assert.match(shown, /src\/|public\/|README/);
+  fs.writeFileSync(notes, "minhas notas\n");
+  const edited = again();
+  assert.equal(edited.code, 1, edited.out);
+  assert.equal(status(f).readiness.reason, "READINESS_WORKSPACE_CHANGED");
+  assert.equal(fs.readFileSync(notes, "utf8"), "minhas notas\n");
+  fs.rmSync(notes);
+  assert.equal(offered(), shown);
+  // The project moved on: same thing.
+  f.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "outro trabalho");
+  assert.equal(again().code, 1);
+  assert.equal(status(f).readiness.reason, "READINESS_PROJECT_CHANGED");
+  assert.match(offered(), /src\/|public\/|README/);
+  assert.equal(calls(f).length, spent);
 });
 
 test("gives up on an approach that keeps failing instead of spending forever", options, t => {

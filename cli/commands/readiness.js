@@ -5,11 +5,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { inspectProject } = require("../../runtime/interaction/project-brief");
 const { git } = require("../../runtime/interaction/session-scope");
-const { commitResult, projectRef } = require("../../runtime/interaction/session-base");
+const { commitResult, editedSince, ownsSession } = require("../../runtime/interaction/session-base");
 const { lockProject, recordPending } = require("../../runtime/interaction/result-lifecycle");
 const { forConversation } = require("../../runtime/interaction/conversation");
 const { conversationKey } = require("../../runtime/interaction/orchestration-settings");
 const { sessionFile } = require("../../runtime/interaction/session-files");
+const { requirementOf } = require("../../runtime/production-readiness/gates");
 const { loadConfig, assertModels, readinessOf, conversationName, createReadinessMission, MissionRecord, ReadinessLoop, renderReport, VERDICT, STATUS } = require("../../runtime/production-readiness");
 
 const LABEL = { passed: "aprovado", failed: "reprovado", unproven: "sem prova", attested: "confirmado" };
@@ -24,14 +25,14 @@ function projectFacts(projectPath) {
 }
 
 // A person answers everything that waited, together.
-async function answerPending(app, mission, ask, log) {
+async function answerPending(app, mission, config, ask, log) {
   const { attestations, work, items } = readinessOf(mission);
   const pending = [];
   for (const entry of await app.store.listAttention({ projectId: mission.projectId, status: "pending" })) {
     if (entry.missionId !== mission.id) continue;
-    const gate = Object.values(attestations).find(value => value.attentionId === entry.id);
-    // The code moved on since this proof was asked for; the loop asks again for the commit that matters.
-    if (entry.type === "BLOCKER" && gate?.forHead !== work?.head) await app.attention.resolve(entry.id, { decision: "reject", resolvedBy: "maestro", note: "O código mudou depois do pedido." });
+    const [id, asked] = Object.entries(attestations).find(([, value]) => value.attentionId === entry.id) || [], gate = config.gates.find(value => value.id === id);
+    // The code or the requirement moved on since this proof was asked for; the loop asks again for what matters now.
+    if (entry.type === "BLOCKER" && (asked?.forHead !== work?.head || !gate || asked.requirement !== requirementOf(gate))) await app.attention.resolve(entry.id, { decision: "reject", resolvedBy: "maestro", note: "O código ou a exigência mudou depois do pedido." });
     else pending.push(entry);
   }
   if (!pending.length) return;
@@ -98,8 +99,14 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
   if (!await approve("Autoriza a missão inteira dentro destes limites, com uso de cota?")) return explain("MODEL_USE_NOT_APPROVED");
 
   const release = lockProject(projectPath);
+  let restore = () => {};
   try {
-    if (mission) await answerPending(app, mission, ask, log);
+    if (mission) {
+      // Another terminal may have moved it on while this one waited for the answers above.
+      mission = await app.getMission(mission.id);
+      if (!readinessOf(mission)) { log("Missão não encontrada neste projeto."); return 1; }
+      await answerPending(app, mission, config, ask, log);
+    }
     else mission = await createReadinessMission({ app, projectPath, config, profile });
     const record = new MissionRecord(app, mission), { state } = record;
     if (state.config.digest !== config.digest) Object.assign(state, { config, gates: {}, review: null, best: null });
@@ -107,8 +114,14 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
     log("Missão " + mission.id);
     const name = conversationName(mission.id), history = forConversation(conversationKey(projectPath, "terminal", name));
     // While the mission runs its copy is not a finished result. It is offered again at the end, whatever the end is.
-    if (history.getPending(projectPath)) history.setPending(projectPath, null);
-    const loop = new ReadinessLoop({ app, projectPath, record, profiles, signal: controller.signal, ...loopOptions,
+    const before = history.getPending(projectPath);
+    const edited = Boolean(before) && before.workspace === state.work?.workspace && (before.sessions || []).some(session => ownsSession(projectPath, session) && editedSince(session));
+    if (before) {
+      history.setPending(projectPath, null);
+      // Ended without a new result: the earlier one, if its copy is still there, goes on being offered.
+      restore = () => { if (!history.getPending(projectPath) && ownsSession(projectPath, before)) history.setPending(projectPath, before); };
+    }
+    const loop = new ReadinessLoop({ app, projectPath, record, profiles, signal: controller.signal, edited, ...loopOptions,
       askPlan: async plan => { log("Plano • " + plan.objective + "\nArquivos: " + plan.files.join(", ") + "\nAceite: " + plan.acceptanceCriteria.join(" | ")); return approve("Aprova este plano?"); },
       onEvent: event => {
         if (event.type === "stage" && ["plan", "implement", "review"].includes(event.name)) log("  " + { plan: "Lendo", implement: "Editando", review: "Revisando a edição" }[event.name] + " → " + event.data.provider + "/" + event.data.model);
@@ -123,7 +136,8 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
     fs.writeFileSync(report, renderReport(mission.id, state), { mode: 0o600 });
     log(VERDICT[result.verdict] + "\n" + state.phase + (result.reason ? " • " + result.reason : "") + "\nPróxima ação: " + state.nextAction + "\nRelatório: " + path.relative(projectPath, report));
     const { work } = state;
-    if (work?.paths.length && projectRef(projectPath) === work.projectRef) {
+    // A project that moved on keeps the offer: the review says it is stale and lets the person discard it.
+    if (work?.paths.length && !edited && result.reason !== "READINESS_WORKSPACE_CHANGED") {
       commitResult(work.workspace, []);
       recordPending(projectPath, { history, last: { ...work, implement: true, planArtifact: { tests: work.tests || [] }, review: { verdict: work.reviewed && state.review?.valid && state.review.head === work.head ? "approve" : "changes" } },
         state: { sessions: [{ workspace: work.workspace, branch: work.branch }] }, task: mission.objective, extra: { verified: work.verified === true } });
@@ -131,7 +145,7 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
     }
     if (result.verdict !== "GO" && state.reason) log("Para continuar: orchestrate --skill production-readiness-loop --mission " + mission.id);
     return result.verdict === "GO" ? 0 : result.verdict === "GO_CONDITIONAL" ? 2 : 1;
-  } finally { release(); }
+  } finally { try { restore(); } finally { release(); } }
 }
 
 module.exports = { runReadiness, showStatus };

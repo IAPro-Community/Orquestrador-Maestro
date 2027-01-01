@@ -44,6 +44,14 @@ DISCOVERING → VERIFYING → AUDITING ─┐
 - **Rodada interrompida** por pausa continua com o mesmo número. Só rodadas encerradas gastam `maxRounds`.
 - **Conta indisponível por um momento** é tentada de novo após 5, 20 e 60 segundos. Falta de cota, de login ou de modelo
   passa direto para o próximo perfil.
+- **Revisor independente de quem editou.** Os modelos que editaram o resultado ficam registrados e não fazem a revisão
+  final, nem quando um perfil reserva os traz como revisores. Sem outro revisor, a missão para com
+  `INDEPENDENT_REVIEW_UNAVAILABLE`.
+- **Atestado** vale para o commit e para a exigência (gate, título e ambiente) que a pessoa confirmou. Se um dos dois
+  mudar, a missão pede de novo.
+- **Custo, tokens e tempo** são conferidos antes de cada chamada, também no meio de uma correção. O custo só é conhecido
+  depois que a chamada termina, então a última pode passar do limite.
+- **Cópia editada por uma pessoa** não é limpa. A retomada para e o resultado continua em `orchestrate --review`.
 - **Recusar um plano não aceita o defeito**: o item continua bloqueando. Aceitar a limitação exige resposta explícita com
   motivo (`DECISION` resolvida com `reject` e nota), não vale para gates e limita o veredito a `GO_CONDITIONAL`, com
   `RISK_ACCEPTED:<item>` entre os motivos.

@@ -44,16 +44,16 @@ function reviewTask({ config, items, known = [] }) {
   const decided = item => item.humanNote ? " (decisão do responsável: " + item.humanNote.slice(0, 80) + ")" : "";
   const others = known.filter(item => !item.humanNote).map(item => item.title.slice(0, 100)).join("; ").slice(0, 200), person = decisions(known);
   const list = items.map(item => item.id + ": " + item.title.slice(0, 110) + (item.files?.length ? " (" + item.files.slice(0, 2).join(", ").slice(0, 90) + ")" : "") + " — " + item.detail.slice(0, 130) + decided(item));
-  return ("Revisão independente, somente leitura, feita por quem não escreveu o código. Não planeje alterações. " + RULES +
-    (config.businessRules.length ? "Regras de negócio: " + config.businessRules.join("; ").slice(0, 400) + ". " : "") +
-    (config.journeys.length ? "Jornadas críticas: " + config.journeys.join("; ").slice(0, 200) + ". " : "") +
+  const head = "Revisão independente, somente leitura, feita por quem não escreveu o código. Não planeje alterações. " + RULES +
     "Em answer, escreva uma linha por item abaixo: ITEM | id | VERIFICADO, REABERTO ou DESCARTADO | motivo. " +
     "VERIFICADO: o código atual resolve. REABERTO: não resolve ou quebra outra coisa. DESCARTADO: o problema nunca existiu. " +
-    "Depois, só para problema novo critical ou high: " + FINDING + "." + (others ? " Já registrados, não repita mesmo com outras palavras: " + others + "." : "") +
-    (person.accepted ? " Limitações aceitas pelo responsável, não são problema novo, e um item abaixo sobre o mesmo assunto é DESCARTADO: " + person.accepted + "." : "") +
-    (person.answered ? " Já decidido pelo responsável: " + person.answered + "." : "") +
-    " Sem itens e sem problema novo, answer deve ser SEM ACHADOS.\nItens:\n" +
-    (list.join("\n") || "nenhum") ).slice(0, 3800) + "\nO projeto está correto agora?";
+    "Depois, só para problema novo critical ou high: " + FINDING + ". Sem itens e sem problema novo, answer deve ser SEM ACHADOS.";
+  const tail = "\nItens:\n" + (list.join("\n") || "nenhum") + "\nO projeto está correto agora?";
+  // The items always go whole; what gives way to a long list is the context, from the least to the most important.
+  const context = [person.accepted && "Limitações aceitas pelo responsável, não são problema novo, e um item abaixo sobre o mesmo assunto é DESCARTADO: " + person.accepted,
+    config.businessRules.length && "Regras de negócio: " + config.businessRules.join("; ").slice(0, 400), person.answered && "Já decidido pelo responsável: " + person.answered,
+    others && "Já registrados, não repita mesmo com outras palavras: " + others, config.journeys.length && "Jornadas críticas: " + config.journeys.join("; ").slice(0, 200)];
+  return head + context.filter(Boolean).map(text => " " + text + ".").join("").slice(0, Math.max(0, 3900 - head.length - tail.length)) + tail;
 }
 
 function researchTask({ config, item }) {
@@ -74,6 +74,9 @@ function parseFindings(answer, { limit = 10 } = {}) {
     title: clean(parts[4], 160), detail: clean(parts.slice(5).join("|"), 700) })).filter(item => item.title && item.detail);
 }
 
+// A line of its own. "Não posso declarar SEM ACHADOS" is a refusal, not an approval.
+const nothingFound = answer => String(answer).split(/\r?\n/).some(line => /^[\s*_`>#-]*SEM ACHADOS[\s*_`.!]*$/i.test(line));
+
 // Valid only when the whole answer can be used: a reviewer that skipped an item or answered in prose approved nothing.
 function parseReview(answer, items) {
   const verdicts = {};
@@ -84,9 +87,9 @@ function parseReview(answer, items) {
   const findings = parseFindings(answer);
   const missing = items.filter(item => !verdicts[item.id]).map(item => item.id);
   const claimed = rows(answer, "ACHADO").length;
-  return { valid: !missing.length && claimed === findings.length && (items.length > 0 || claimed > 0 || /SEM ACHADOS/i.test(String(answer))), verdicts, findings, missing };
+  return { valid: !missing.length && claimed === findings.length && (items.length > 0 || claimed > 0 || nothingFound(answer)), verdicts, findings, missing };
 }
-const validAudit = answer => /SEM ACHADOS/i.test(String(answer)) || parseFindings(answer).length > 0;
+const validAudit = answer => nothingFound(answer) || parseFindings(answer).length > 0;
 const parseAlternatives = answer => rows(answer, "ALTERNATIVA").filter(parts => parts.length >= 3).slice(0, 5)
   .map(parts => ({ name: clean(parts[1], 120), why: clean(parts[2], 300), risk: clean(parts[3] ?? "", 200) }));
 
