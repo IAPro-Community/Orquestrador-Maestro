@@ -1456,6 +1456,20 @@
       "cost": "medium",
       "safety": "task-specific-guardrails",
       "priority": 0
+    },
+    "skill-production-readiness-loop": {
+      "description": "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO.",
+      "triggers": [
+        "production readiness loop",
+        "deixar pronto para produção",
+        "levar até produção",
+        "prontidão para produção"
+      ],
+      "canonicalPath": "{{USER_HOME}}/.orquestrador/skills/skill-production-readiness-loop/SKILL.md",
+      "codexPath": "{{USER_HOME}}/.codex/skills/skill-production-readiness-loop/SKILL.md",
+      "cost": "high",
+      "safety": "task-specific-guardrails",
+      "priority": 0
     }
   },
   "riskClasses": {

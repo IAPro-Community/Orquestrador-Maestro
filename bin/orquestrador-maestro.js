@@ -131,6 +131,7 @@ Uso:
   orquestrador-maestro benchmark <pair|adaptive-pair|report|preflight|inspect|compare|compare-arms|history|suite> [opcoes]
   orquestrador-maestro session [--project-path PATH] [--profile-file JSON]
   orquestrador-maestro orchestrate [--discover [--json] | --review | --configure] [--conversation NOME] [--project-path PATH]
+  orquestrador-maestro orchestrate --skill production-readiness-loop [--mission ID] [--status [--json]] [--project-path PATH]
       [--profile ID | --profile-file JSON | --preference economy|balanced|deep] ["tarefa"]
   orquestrador-maestro run [--provider ID] [--profile ID] [--policy ID] [--workspace PATH] "tarefa"
   orquestrador-maestro go [--auto] [--plan] [--router-version 2|3] [--complexity LEVEL] [--provider ID] [--model MODEL] [--interviewer ID] [--project-path PATH] "tarefa"

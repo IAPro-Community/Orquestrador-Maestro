@@ -227,8 +227,11 @@ async function discoverOrchestration({ task = "", root, routingRoot = root, sett
   const plannerOptions = { task, observed: effectiveObserved, level, risk: evidence.some((entry) => entry.kind === "risk-escalation") };
   const planner = pick(providers, "planner", tier, settings.planner, plannerOptions);
   const executor = pick(providers, "executor", "economy", settings.executor, plannerOptions);
-  const reviewer = settings.reviewer && pick(providers, "reviewer", "balanced", settings.reviewer, plannerOptions);
-  const missing = Object.entries({ planner, executor, ...(settings.reviewer ? { reviewer } : {}) })
+  // requireReviewer: a caller that cannot work without an independent reviewer gets one, never the executor's own model.
+  const wantsReviewer = Boolean(settings.reviewer || settings.requireReviewer);
+  const independent = settings.reviewer ? providers : providers.map(p => p.provider === executor?.provider ? { ...p, models: p.models.filter(model => model.id !== executor.id) } : p);
+  const reviewer = wantsReviewer && pick(independent, "reviewer", "balanced", settings.reviewer, plannerOptions);
+  const missing = Object.entries({ planner, executor, ...(wantsReviewer ? { reviewer } : {}) })
     .filter(([, candidate]) => !candidate).map(([role]) => labels[role] + (settings[role] ? " fixado" : ""));
   if (missing.length) {
     const details = providers.filter(p => p.installed && p.reason).map(p => p.provider + ": " + p.reason);

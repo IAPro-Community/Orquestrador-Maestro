@@ -5607,6 +5607,88 @@
         "license": "repository-license",
         "notes": "Skill escrita para o Orquestrador Maestro. Geração de imagem com chave real, Safari e Windows não testados."
       }
+    },
+    "skill-production-readiness-loop": {
+      "description": "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO.",
+      "category": "quality",
+      "risk": "high",
+      "source": "orquestrador-native",
+      "mirrorEverywhere": true,
+      "aliases": [
+        "production-readiness-loop"
+      ],
+      "schemaVersion": 2,
+      "contractVersion": "1.0.0",
+      "origin": "maestro-core",
+      "maturity": "stable",
+      "capabilities": [
+        "quality",
+        "verification"
+      ],
+      "routing": {
+        "useWhen": [
+          "production readiness loop",
+          "deixar pronto para produção",
+          "levar até produção",
+          "prontidão para produção"
+        ],
+        "doNotUseWhen": [
+          "Pedidos fora do domínio quality; use uma skill mais específica."
+        ]
+      },
+      "context": {
+        "required": [],
+        "useful": [],
+        "avoid": [
+          "unrelated-domains"
+        ]
+      },
+      "outputs": [
+        "readiness-verdict",
+        "verification-evidence",
+        "handoff"
+      ],
+      "verification": {
+        "level": "standard",
+        "requirements": [
+          "Resultado solicitado demonstrado por teste, inspeção ou artefato verificável."
+        ]
+      },
+      "costProfile": {
+        "context": "high"
+      },
+      "tags": [
+        "quality",
+        "production",
+        "readiness",
+        "loop"
+      ],
+      "routerSummary": "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO.",
+      "documentation": {
+        "bestFor": [
+          "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO."
+        ],
+        "examples": [
+          "Use para production readiness loop.",
+          "Use para deixar pronto para produção.",
+          "Use para levar até produção.",
+          "Use para prontidão para produção."
+        ],
+        "prerequisites": [
+          "Contexto do projeto e autorização compatíveis com o risco high."
+        ]
+      },
+      "provenance": {
+        "evidence": [
+          "orquestrador/skills/skill-production-readiness-loop/SKILL.md"
+        ],
+        "steward": "orquestrador-maintainers",
+        "reviewedAt": "2027-01-01",
+        "upstream": "orquestrador-native",
+        "version": "bundled",
+        "license": "repository-license",
+        "notes": "Metadados do Skill Contract V2 gerados pelo catálogo canônico."
+      }
     }
   }
 }

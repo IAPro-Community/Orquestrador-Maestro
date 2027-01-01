@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "profile": "web",
+  "objective": "Loja simples com carrinho, cupom e consulta de pedidos",
+  "journeys": ["Montar o carrinho, aplicar um cupom e consultar o próprio pedido"],
+  "businessRules": [
+    "Frete grátis só quando o valor depois do desconto for de R$ 200,00 ou mais",
+    "Um cliente só enxerga os próprios pedidos",
+    "Carrinho vazio mostra uma mensagem clara"
+  ],
+  "environments": ["homologação"],
+  "gates": {
+    "engineering.build": { "required": false },
+    "ux.responsive": { "required": false },
+    "ux.visual": { "required": false },
+    "operations.rollback": { "external": true, "environment": "homologação" }
+  },
+  "budget": { "maxProviderCalls": 60, "maxRounds": 5, "maxDurationMinutes": 30 }
+}

@@ -1,0 +1,91 @@
+"use strict";
+// Runs the gates of one commit. A result is what a command answered or a file shows; no model takes part.
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { VerificationEngine } = require("../verification/engine");
+const { git } = require("../interaction/session-scope");
+const { failureTail } = require("../interaction/session-modes");
+const { checkInputNames } = require("../verification/input-integrity");
+
+// High-precision formats only: a guess here would block a healthy project. It does not replace a dedicated scanner.
+const SECRET = /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|glpat-[A-Za-z0-9_-]{20}|sk-ant-[A-Za-z0-9_-]{40,}|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|sk_live_[A-Za-z0-9]{20,})\b/;
+const RUNBOOK = /(?:^|\/)(?:readme|runbook|operations?|deploy(?:ment)?|operacao|implantacao)[^/]*\.(?:md|rst|txt|adoc)$/i;
+
+function tracked(workspace) { return git(workspace, "ls-files", "-z").split("\0").filter(Boolean); }
+function readText(workspace, file) {
+  const full = path.join(workspace, file), info = fs.lstatSync(full, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.size > 2 * 1024 * 1024) return "";
+  const data = fs.readFileSync(full);
+  return data.includes(0) ? "" : data.toString("utf8");
+}
+
+const BUILTINS = {
+  secrets(workspace) {
+    const files = tracked(workspace).filter(file => SECRET.test(readText(workspace, file)));
+    return files.length ? { status: "failed", detail: "Possível segredo em: " + files.slice(0, 10).join(", "), files: files.slice(0, 10) }
+      : { status: "passed", detail: "Nenhum formato conhecido de segredo nos arquivos versionados." };
+  },
+  runbook(workspace) {
+    const files = tracked(workspace).filter(file => RUNBOOK.test(file));
+    const text = files.map(file => readText(workspace, file)).join("\n");
+    const missing = [[/(?:instal|executar|iniciar|rodar|\brun\b|\bstart\b|usage|\buso\b)/i, "como executar"],
+      [/(?:rollback|revert|voltar|reverter|recupera|recover|restaur|restore|downgrade)/i, "como voltar atrás ou recuperar"]].filter(([pattern]) => !pattern.test(text)).map(([, name]) => name);
+    return missing.length ? { status: "failed", detail: "A documentação não explica " + missing.join(" nem ") + ".", files: files.slice(0, 3) }
+      : { status: "passed", detail: "Documentado em " + files.slice(0, 3).join(", ") + "." };
+  }
+};
+
+// Files a gate command names, and those its npm script names: the proof must not be edited by the work it judges.
+function gateInputs(config, packageJson = {}) {
+  const names = new Set();
+  const read = (command, depth = 0) => {
+    for (const part of String(command).split(/&&|\|\||;/)) {
+      let inputs = [];
+      try { inputs = checkInputNames(part.trim()); } catch { /* an unreadable command names nothing */ }
+      for (const file of inputs) names.add(path.posix.normalize(file.replaceAll("\\", "/")));
+      const script = part.trim().match(/^npm (?:run (?:-s |--silent )?)?([\w:.-]+)/)?.[1];
+      if (script && depth < 4 && typeof packageJson.scripts?.[script] === "string") read(packageJson.scripts[script], depth + 1);
+    }
+  };
+  for (const gate of config.gates) if (gate.command) read(gate.command);
+  return [...names];
+}
+
+// attestations: { gateId: { head, by, note } } given by a person. Valid only for the commit they looked at.
+async function runGates({ config, workspace, dependencyRoot, head, round, attestations = {}, signal, only, verifier = new VerificationEngine(), onGate = () => {}, deadline = Infinity }) {
+  const selected = config.gates.filter(gate => (gate.required || gate.command || gate.builtin) && (!only || only.includes(gate.id)));
+  const results = {};
+  const evaluate = async gate => {
+    if (signal?.aborted) return;
+    onGate(gate);
+    const base = { id: gate.id, required: gate.required, head, round, at: new Date().toISOString() };
+    if (gate.builtin) { results[gate.id] = { ...base, evidence: "builtin", ...BUILTINS[gate.builtin](workspace) }; return; }
+    if (!gate.command) {
+      const attested = attestations[gate.id];
+      results[gate.id] = attested?.head === head
+        ? { ...base, evidence: "human", status: "attested", detail: "Confirmado por uma pessoa: " + attested.note }
+        : { ...base, evidence: "none", status: "unproven", detail: "Sem verificação automática" + (gate.environment ? " em " + gate.environment : "") + "." };
+      return;
+    }
+    const verification = await verifier.verify({ id: "gate-" + crypto.randomUUID(), runId: "readiness-" + round, cwd: workspace, dependencyRoot, interactive: true, signal, deadline,
+      commands: [{ name: gate.id, command: gate.command, timeoutMs: gate.timeoutMs }], timeoutMs: gate.timeoutMs });
+    const check = verification.checks[0];
+    results[gate.id] = { ...base, evidence: "command", command: gate.command, exitCode: check?.exitCode ?? 1, durationMs: check?.durationMs ?? null,
+      status: verification.status === "passed" ? "passed" : "failed", failureCode: check?.failureCode ?? null,
+      detail: verification.status === "passed" ? "Comando terminou com código 0." : failureTail({ implement: { verification } }, 1500) };
+  };
+  const queue = [...selected];
+  await Promise.all(Array.from({ length: config.limits.parallelGates }, async () => { while (queue.length) await evaluate(queue.shift()); }));
+  if (signal?.aborted) throw Object.assign(new Error("SESSION_CANCELLED"), { code: "SESSION_CANCELLED" });
+  // Coverage, caches and build output must not be taken for the work of the next item.
+  git(workspace, "checkout", "-q", "--", ".");
+  git(workspace, "clean", "-fdxq");
+  return results;
+}
+
+const approved = result => result?.status === "passed" || result?.status === "attested";
+// A gate that had a proof and lost it. Losing an attestation because the code changed is not a regression.
+const regressions = (before, after) => Object.keys(after).filter(id => before[id]?.status === "passed" && after[id].status === "failed");
+
+module.exports = { runGates, gateInputs, approved, regressions };

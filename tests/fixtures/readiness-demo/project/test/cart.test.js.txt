@@ -1,0 +1,11 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { total } = require("../src/cart");
+const { findOrder } = require("../src/orders");
+const { describeCart } = require("../public/app");
+
+test("soma itens e frete", () => assert.equal(total([{ price: 1000, quantity: 2 }]), 4000));
+test("frete grátis a partir de 200 reais", () => assert.equal(total([{ price: 20000, quantity: 1 }]), 20000));
+test("encontra o pedido", () => assert.equal(findOrder("p1", "ana").total, 5000));
+test("descreve o carrinho", () => assert.equal(describeCart([{ name: "Café", quantity: 2 }]), "2x Café"));

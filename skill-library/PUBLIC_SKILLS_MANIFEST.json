@@ -8,9 +8,9 @@
     "community"
   ],
   "counts": {
-    "sourceSkillFiles": 188,
-    "uniqueSkills": 82,
-    "shadowedDuplicates": 106,
+    "sourceSkillFiles": 190,
+    "uniqueSkills": 83,
+    "shadowedDuplicates": 107,
     "conflictingIds": 0
   },
   "skills": [
@@ -453,6 +453,14 @@
       "source": "maestro",
       "relativePath": "orquestrador/skills/skill-product-ux-architecture",
       "contentHash": "1669f924df8081dfa18c5ed0182d8ad92cb4debb9487dee9b212e19ff0a30528"
+    },
+    {
+      "id": "skill-production-readiness-loop",
+      "name": "skill-production-readiness-loop",
+      "description": "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO.",
+      "source": "maestro",
+      "relativePath": "orquestrador/skills/skill-production-readiness-loop",
+      "contentHash": "5e87871f2a8068bcff031d24e65fd2a3e47aebead62e6739114d1a77fd6f95c4"
     },
     {
       "id": "skill-quality-gate",
