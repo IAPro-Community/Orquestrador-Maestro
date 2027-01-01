@@ -24,7 +24,7 @@ maestro-cli
 - **Correção com limite.** Se os testes falharem, o Maestro tenta corrigir até 3 vezes.
 - **Seu assistente continua o mesmo.** O Codex, o Claude Code e os outros programas funcionam como antes.
 
-O `maestro-cli` faz parte da versão de teste `1.5.0-rc.0`, é experimental e foi validado no Linux. Veja [o que muda e como atualizar](docs/releases/v1.5.0.md) ou [faça a primeira tarefa](docs/maestro-cli/1-comecar.md).
+O `maestro-cli` faz parte da versão de teste `1.5.0-rc.1`, é experimental e foi validado no Linux. Veja [o que muda e como atualizar](docs/releases/v1.5.0.md) ou [faça a primeira tarefa](docs/maestro-cli/1-comecar.md).
 
 Para aprovar cada plano, abra [`/orquestrar`](docs/maestro-cli/6-orquestrar.md). A opção vale só para a conversa atual. Para ver a sugestão de modelos sem gastar cota, rode `maestro-cli orchestrate --discover "Migrar autenticação"`.
 
@@ -85,7 +85,7 @@ orquestrador-maestro verify
 
 Prefere instalar pelo repositório? Use o [guia de instalação](docs/installation.md), que inclui Windows, Linux, macOS, bootstrap, dry-run e rollback.
 
-A versão estável é a **1.3.1**, no canal npm `latest`. A **1.5.0-rc.0** é uma versão de teste, no canal `next`; para experimentar, rode `npm install -g @iapro/orquestrador-maestro-cli@next`. As versões `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
+A versão estável é a **1.3.1**, no canal npm `latest`. A **1.5.0-rc.1** é uma versão de teste, no canal `next`; para experimentar, rode `npm install -g @iapro/orquestrador-maestro-cli@next`. As versões `1.2.1`, `1.2.0` e **1.2.0-rc.4** seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x. Para atualizar uma instalação existente, rode `orquestrador-maestro update`, seguido de `orquestrador-maestro verify` e `orquestrador-maestro version --check`. O update faz backup e consolida o núcleo em `.orquestrador`, preservando memória/configuração ao migrar de `.orquestrador-maestro`. Veja a [migração para V1](docs/migration-v1.md).
 
 **Próximo passo:** [verifique a instalação](docs/installation.md#verificação) e [configure o primeiro projeto](docs/project-dev-hierarchy.md).
 

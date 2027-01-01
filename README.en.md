@@ -16,7 +16,7 @@ Ask for a change in the terminal with `maestro-cli`. The AI edits a copy of your
 
 A strong model plans and a lighter one edits. You can change either. If the tests fail, Maestro can retry up to 3 times.
 
-`maestro-cli` is part of the `1.5.0-rc.0` test release (`npm install -g @iapro/orquestrador-maestro-cli@next`). It is experimental and has been validated on Linux. Its interface and guides are in Portuguese: [what changed and how to update](docs/releases/v1.5.0.md) · [first task](docs/maestro-cli/1-comecar.md).
+`maestro-cli` is part of the `1.5.0-rc.1` test release (`npm install -g @iapro/orquestrador-maestro-cli@next`). It is experimental and has been validated on Linux. Its interface and guides are in Portuguese: [what changed and how to update](docs/releases/v1.5.0.md) · [first task](docs/maestro-cli/1-comecar.md).
 
 ### Choose your next step
 

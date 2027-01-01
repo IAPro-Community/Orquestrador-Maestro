@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0-rc.1
+
+> **Versão de teste (`1.5.0-rc.1`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.
+
+Corrige um problema do Windows encontrado depois da `1.5.0-rc.0`. Todas as novidades da 1.5.0 estão na seção `1.5.0-rc.0`, abaixo, e nas [notas e guia de atualização](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/releases/v1.5.0.md).
+
+- Windows: `doctor` e a sincronização de skills não dependem mais do comando `Get-FileHash`, que o Windows PowerShell 5.1 pode não encontrar quando é aberto a partir do PowerShell 7. O problema já existia na 1.3.1.
+
 ## 1.5.0-rc.0
 
 > **Versão de teste (`1.5.0-rc.0`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.

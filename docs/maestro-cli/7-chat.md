@@ -1,6 +1,6 @@
 # 7. Usar o terminal do seu assistente
 
-> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.1`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
 
 O comando experimental `maestro-cli chat` abre o Codex, o Claude Code ou o OpenCode em uma cópia separada. Você conversa, usa os atalhos e escolhe o modelo na interface que já conhece. Ao sair, o Maestro mostra as alterações e pede uma decisão. Você pode continuar abrindo `codex` diretamente como antes. Instalar o pacote por si só não redireciona suas conversas.
 

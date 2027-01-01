@@ -139,7 +139,7 @@ export default function WhatsNew(){
         <div className="shell v2-start-grid">
           <div>
             <h2>Atualize e faça um pedido.</h2>
-            <p>Requer Node.js 20.19 ou superior, Git e um assistente já autenticado. Esta é a versão de teste <code>1.5.0-rc.0</code>, no canal <code>next</code>. A estável continua sendo a 1.3.1. A atualização cria um backup, e <code>orquestrador-maestro rollback</code> desfaz.</p>
+            <p>Requer Node.js 20.19 ou superior, Git e um assistente já autenticado. Esta é a versão de teste <code>1.5.0-rc.1</code>, no canal <code>next</code>. A estável continua sendo a 1.3.1. A atualização cria um backup, e <code>orquestrador-maestro rollback</code> desfaz.</p>
             <div className="v2-actions">
               <Link className="v2-button v2-button-primary" to="/docs/releases/v1.5.0/">Notas e guia de atualização</Link>
               <Link className="v2-button v2-button-quiet" to="/docs/installation/">Instalar do zero</Link>
