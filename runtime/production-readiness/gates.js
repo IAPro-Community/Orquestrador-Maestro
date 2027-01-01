@@ -5,6 +5,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { VerificationEngine } = require("../verification/engine");
 const { git } = require("../interaction/session-scope");
+const { headOf } = require("../interaction/session-base");
 const { failureTail } = require("../interaction/session-modes");
 const { isSensitivePath } = require("../git/monitor");
 const { parseShellCommand } = require("../verification/command-line");
@@ -62,7 +63,8 @@ function gateInputs(config, packageJson = {}) {
       try { inputs = [...checkInputNames(part.trim()), ...runnerScript(part.trim())]; } catch { /* an unreadable command names nothing */ }
       for (const file of inputs) names.add(path.posix.normalize(file.replaceAll("\\", "/")));
       const script = part.trim().match(/^npm (?:run (?:-s |--silent )?)?([\w:.-]+)/)?.[1];
-      if (script && depth < 4 && typeof packageJson.scripts?.[script] === "string") read(packageJson.scripts[script], depth + 1);
+      // npm runs pre and post by itself, and a failure there fails the gate.
+      if (script && depth < 4) for (const name of ["pre" + script, script, "post" + script]) if (typeof packageJson.scripts?.[name] === "string") read(packageJson.scripts[name], depth + 1);
     }
   };
   for (const gate of config.gates) if (gate.command) read(gate.command);
@@ -72,7 +74,7 @@ function gateInputs(config, packageJson = {}) {
 // attestations: { gateId: { head, by, note } } given by a person. Valid only for the commit they looked at.
 async function runGates({ config, workspace, dependencyRoot, head, round, attestations = {}, signal, only, verifier = new VerificationEngine(), onGate = () => {}, deadline = Infinity }) {
   const selected = config.gates.filter(gate => (gate.required || gate.command || gate.builtin) && (!only || only.includes(gate.id)));
-  const results = {};
+  const results = {}, start = headOf(workspace);
   const evaluate = async gate => {
     if (signal?.aborted) return;
     onGate(gate);
@@ -98,7 +100,8 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
   for (const gate of selected.filter(entry => !entry.builtin)) {
     await evaluate(gate);
     // Coverage, caches and build output serve neither the next gate nor the work of the next item.
-    if (gate.command) { git(workspace, "checkout", "-q", "--", "."); git(workspace, "clean", "-fdxq"); }
+    // Also what it staged or committed.
+    if (gate.command) { git(workspace, "reset", "-q", "--hard", start); git(workspace, "clean", "-fdxq"); }
   }
   if (signal?.aborted) throw Object.assign(new Error("SESSION_CANCELLED"), { code: "SESSION_CANCELLED" });
   return results;

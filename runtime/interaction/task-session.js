@@ -322,7 +322,7 @@ function untilCancelled(promise, signal) {
 // OpenCode has no read-only sandbox to request and its answer format is not read back, so it only implements.
 const EXECUTOR_ONLY = new Set(["opencode"]);
 
-async function preflight(app, profile, { accounts, signal, roles = ["plan", "implement"] } = {}) {
+async function preflight(app, profile, { accounts, signal, roles = ["plan", "implement"], onFailure = () => {} } = {}) {
   const tools = { accounts: {} };
   const specs = Object.fromEntries(Object.entries({ plan: profile.planner, implement: profile.executor, review: profile.reviewer }).filter(([stage, spec]) => roles.includes(stage) && spec));
   // Every role is checked first: a reviewer that can never run must not be discovered after paying for the edit.
@@ -330,7 +330,7 @@ async function preflight(app, profile, { accounts, signal, roles = ["plan", "imp
     if (stage !== "implement" && EXECUTOR_ONLY.has(spec.provider)) throw blocked("PROVIDER_ROLE_UNSUPPORTED",
       spec.provider + " só pode ser o executor. Escolha outro programa para " + (stage === "plan" ? "planejar." : "revisar."));
   }
-  for (const [stage, spec] of Object.entries(specs)) {
+  for (const [stage, spec] of Object.entries(specs)) try {
     const adapter = app.providers.get(spec.provider);
     if (!supportsModelLock(adapter, spec.model)) throw blocked("MODEL_LOCK_DISPATCH_UNSUPPORTED", spec.provider + ": modelo não verificável por este harness.");
     const detected = await untilCancelled(adapter.detect(), signal);
@@ -345,7 +345,7 @@ async function preflight(app, profile, { accounts, signal, roles = ["plan", "imp
       try { tools.accounts[stage] = await untilCancelled((accounts || createNexusAccounts()).resolve(spec.account, { expectedProvider: spec.provider, signal }), signal); }
       catch (error) { error.provider = spec.provider; throw error; }
     }
-  }
+  } catch (error) { onFailure({ stage, provider: spec.provider, model: spec.model }); throw error; }
   return tools;
 }
 
@@ -364,13 +364,13 @@ const removeGenerated = workspacePath => git(workspacePath, "clean", "-fdxq");
 // A thin interactive flow over two ordinary Maestro Runs, not a scheduler.
 // The caller controls approval and presentation; the RunStore remains the
 // only persistent execution registry. Raw plan/diff stay in the live session.
-async function executeTaskSession({ app, projectPath, profile, task, approvePlan, onStage = () => {},
+async function executeTaskSession({ app, projectPath, profile, task, approvePlan, onStage = () => {}, onPreflightFailure,
   manager = new WorkspaceManager(), signal, state = {}, approvedPlannerUse = false, accounts, stopAfterPlan = false, presetPlan = null, riskLevel = null,
   flexible = false, base = "head", previous = null, context = "", repair = "", orchestration = null, taskContext = null }) {
   assertLocalGit();
   if (approvedPlannerUse !== true) throw blocked("MODEL_USE_NOT_APPROVED");
   if (typeof task !== "string" || !task.trim() || task.length > 4000) throw blocked("INVALID_TASK");
-  const tools = await preflight(app, profile, { accounts, signal, roles: [...(presetPlan ? [] : ["plan"]), ...(stopAfterPlan ? [] : ["implement"]), ...(!stopAfterPlan && profile.reviewer && profile.review !== "never" ? ["review"] : [])] });
+  const tools = await preflight(app, profile, { accounts, signal, onFailure: onPreflightFailure, roles: [...(presetPlan ? [] : ["plan"]), ...(stopAfterPlan ? [] : ["implement"]), ...(!stopAfterPlan && profile.reviewer && profile.review !== "never" ? ["review"] : [])] });
   const repo = git(projectPath, "rev-parse", "--show-toplevel").trim();
   if (!sameRealPath(repo, projectPath)) throw blocked("PROJECT_ROOT_REQUIRED", "Abra a raiz Git do projeto.");
   excludeMaestroState(repo);

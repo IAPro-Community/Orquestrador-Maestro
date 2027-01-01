@@ -78,11 +78,43 @@ function dependencyMounts(projectPath, treePath, { writable = overlaySupported()
 
 // Without a sandbox there is nothing to mount. The copy gets its own node_modules while one command runs: real folders
 // whose entries link to the installed packages, so what a tool creates beside them stays in the copy. A package of the
-// project itself links to the copy, or the check would prove the user's code instead of the new one. Returns the cleanup.
+// project itself links to the copy, or the check would prove the user's code instead of the new one. Node looks for what
+// an installed package imports beside its real folder, though: if one of them depends on a package of the project, it
+// would load the user's code, so the check is refused instead. Returns the cleanup.
+function assertNoWayBack(folders, project) {
+  const own = new Set(), users = [];
+  const list = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+  const visit = (dir, scope = "") => {
+    for (const entry of list(dir)) {
+      const full = path.join(dir, entry.name), name = scope + entry.name;
+      if (entry.isSymbolicLink()) { if (ownPath(project, full)) own.add(name); continue; }
+      if (!entry.isDirectory()) continue;
+      if (!scope && entry.name.startsWith("@")) visit(full, entry.name + "/");
+      else if (entry.name === ".pnpm") for (const item of list(full)) visit(path.join(full, item.name, "node_modules"));
+      else if (!entry.name.startsWith(".")) { users.push(full); visit(path.join(full, "node_modules")); }
+    }
+  };
+  for (const [source] of folders) visit(source);
+  if (!own.size) return;
+  for (const dir of users) {
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")); } catch { continue; }
+    const used = Object.keys({ ...manifest?.dependencies, ...manifest?.peerDependencies, ...manifest?.optionalDependencies }).find(name => own.has(name));
+    if (used) throw new Error("O pacote instalado " + path.basename(dir) + " usa " + used + ", que é deste projeto. Sem bubblewrap a verificação leria o código original, não a cópia.");
+  }
+}
+// Where a link leads inside the project, outside its installed packages; null for anything else.
+function ownPath(project, link) {
+  let real;
+  try { real = fs.realpathSync(link); } catch { return null; }
+  const inside = path.relative(project, real);
+  return inside && !path.isAbsolute(inside) && !inside.split(path.sep).some(part => part === ".." || part === "node_modules") ? inside : null;
+}
 function linkDependencies(projectPath, treePath) {
   const folders = dependencyFolders(projectPath, treePath);
   if (!folders.length) return () => {};
   const project = fs.realpathSync(projectPath), tree = fs.realpathSync(treePath);
+  assertNoWayBack(folders, project);
   const remove = () => { for (const [, target] of folders) fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); };
   const fill = (source, target) => {
     fs.mkdirSync(target, { recursive: true });
@@ -92,8 +124,8 @@ function linkDependencies(projectPath, treePath) {
       if (entry.isDirectory() && (entry.name === ".bin" || entry.name.startsWith("@"))) { fill(path.join(source, entry.name), to); continue; }
       let from;
       try { from = fs.realpathSync(path.join(source, entry.name)); } catch { continue; } // a broken link is no dependency
-      const inside = path.relative(project, from);
-      if (inside && !path.isAbsolute(inside) && !inside.split(path.sep).some(part => part === ".." || part === "node_modules")) from = path.join(tree, inside);
+      const inside = ownPath(project, from);
+      if (inside) from = path.join(tree, inside);
       if (!fs.existsSync(from)) continue;
       if (fs.statSync(from).isDirectory()) fs.symlinkSync(from, to, "junction");
       else if (process.platform === "win32") fs.copyFileSync(from, to); // file links need a privilege there

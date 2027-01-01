@@ -151,6 +151,8 @@ test("files behind a gate command are protected, also through npm scripts", () =
   const scripts = { test: "node --test", "test:security": "npm run check", check: "node tools/isolation.js && node ./checks/extra.js" };
   const names = gateInputs(config({ profile: "api" }, scripts), { scripts });
   assert.ok(names.includes("tools/isolation.js") && names.includes("checks/extra.js"), names.join());
+  const around = gateInputs(config({}, { test: "node main.js" }), { scripts: { pretest: "node preflight.js", test: "node main.js", posttest: "node after.js" } });
+  assert.ok(["preflight.js", "main.js", "after.js"].every(name => around.includes(name)), around.join());
   const of = command => gateInputs(config({ gates: { "produto.regra": { command } } })).filter(name => /verif|dados/.test(name));
   assert.deepEqual(of("node verify"), ["verify", "verify.js"]);
   assert.ok(of("bash -x verify").includes("verify") && of("node --require ./verifica.js verify dados").includes("verify"));
@@ -401,10 +403,11 @@ test("no gate finds what another command left", async t => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
   git("init", "-q"); fs.writeFileSync(path.join(root, "a.js"), "1\n"); git("add", "."); git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "x");
-  const seen = [], left = path.join(root, "dist.txt");
-  const verifier = { verify: async () => { seen.push(fs.existsSync(left)); fs.writeFileSync(left, "x"); return { status: "passed", checks: [{ exitCode: 0 }] }; } };
+  const seen = [], left = path.join(root, "dist.txt"), before = git("rev-parse", "HEAD");
+  const verifier = { verify: async () => { seen.push(fs.existsSync(left)); fs.writeFileSync(left, "x"); git("add", "."); if (seen.length === 1) git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "gate"); return { status: "passed", checks: [{ exitCode: 0 }] }; } };
   await runGates({ config: config({ gates: { "engineering.unit-tests": { command: "node a.js" }, "produto.regra": { command: "node a.js" } } }), workspace: root, head: HEAD, round: 1, verifier });
   assert.deepEqual(seen, [false, false]);
+  assert.deepEqual([git("rev-parse", "HEAD"), git("status", "--porcelain")], [before, ""]);
   assert.throws(() => config({ limits: { parallelGates: 2 } }), /desconhecido/);
 });
 
@@ -439,13 +442,15 @@ test("a project that moved before the first correction is examined again; with c
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, encoding: "utf8", stdio: "pipe" });
   git("init", "-q"); fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "a");
   const manager = new WorkspaceManager({ sessionRootDirectory: path.join(root, "w") });
-  const make = work => Object.assign(mission({}, { work, audited: "x" }, { manager, record: { projectId: "p" } }), { projectPath: repo });
+  const stuck = [{ id: "R1", source: "audit", status: "stuck", attempts: [{}, {}] }, { id: "R2", source: "gate", status: "stuck", attempts: [] }];
+  const make = work => Object.assign(mission({}, { work, audited: "x", items: structuredClone(stuck) }, { manager, record: { projectId: "p" } }), { projectPath: repo });
   const first = make(null); await first.recover();
   fs.writeFileSync(path.join(repo, "b.txt"), "b\n"); git("add", "."); git("commit", "-qm", "b");
   await assert.rejects(make({ ...first.state.work, paths: ["a.txt"] }).recover(), { code: "READINESS_PROJECT_CHANGED" });
   const next = make(first.state.work); await next.recover();
   assert.ok(fs.existsSync(path.join(next.state.work.workspace, "b.txt")));
   assert.deepEqual([fs.existsSync(first.state.work.workspace), next.state.audited], [false, null]);
+  assert.deepEqual(next.state.items.map(item => item.status), ["disputed", "stuck"]); // the reviewer looks at it again
 });
 
 test("without a sandbox a check finds the installed packages, and the project's own ones come from the copy", t => {
@@ -467,6 +472,10 @@ test("without a sandbox a check finds the installed packages, and the project's 
   assert.deepEqual(fs.readdirSync(path.join(project, "node_modules")).sort(), [".bin", "@x", "dep", "own"]);
   assert.ok(fs.existsSync(path.join(project, "node_modules/dep/index.js")) && fs.existsSync(path.join(copy, "packages/own/index.js")));
   linkDependencies(undefined, copy)();
+  // Its import would leave the copy, also from inside another package.
+  write(project, "node_modules/dep/node_modules/helper/package.json", JSON.stringify({ name: "helper", peerDependencies: { own: "*" } }));
+  assert.throws(() => linkDependencies(project, copy), /helper usa own/);
+  assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
 });
 
 test("the mission can be read even when the conversation's choices are damaged", t => {
@@ -480,4 +489,22 @@ test("the mission can be read even when the conversation's choices are damaged",
   const run = (...args) => require("node:child_process").spawnSync(process.execPath, [path.join(__dirname, "../bin/orquestrador-maestro.js"), "orchestrate", ...args], { cwd: project, encoding: "utf8", input: "", env: { ...process.env, MAESTRO_HOME: home, HOME: home, USERPROFILE: home } });
   assert.match(run("ola").stdout, /Escolhas inválidas/); // the damage is real
   assert.match(run("--skill", "production-readiness-loop", "--status").stdout, /Nenhuma missão de prontidão/);
+});
+
+test("an executor without an account does not rule out the planner it shares with another profile", async () => {
+  const { runMode } = require("../runtime/interaction/session-modes");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-seat-")));
+  try {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root });
+    git("init", "-q"); fs.writeFileSync(path.join(root, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "a");
+    const asked = [], accounts = { resolve: async ref => { asked.push(ref); if (ref !== "claude:p") throw Object.assign(new Error("x"), { code: "ACCOUNT_NOT_FOUND" }); return { provider: "claude", profile: "p" }; } };
+    const profiles = ["um", "dois"].map(name => ({ id: name, review: "always", planner: { ...role("claude-opus-5-6"), account: "claude:p" }, executor: { ...role("claude-haiku-5-5"), account: "claude:" + name }, reviewer: role("claude-sonnet-5-6") }));
+    const { ClaudeAdapter } = require("../runtime/providers/claude-adapter");
+    const adapter = new ClaudeAdapter(); adapter.detect = async () => ({ installed: true, version: "2.1.0" });
+    const item = { id: "R1", title: "t", detail: "d", status: "open", attempts: [], source: "audit", severity: "high" };
+    const loop = Object.assign(mission({}, { items: [item] }, { mode: runMode, accounts, app: { providers: new Map([["claude", adapter]]) } }), { profiles, projectPath: root });
+    await assert.rejects(loop.resolve(item), { code: "READINESS_PROVIDERS_EXHAUSTED" });
+    assert.deepEqual(asked.filter(ref => ref !== "claude:p"), ["claude:um", "claude:dois"]);
+    assert.deepEqual(loop.state.exhaustedModels, ["claude/claude-haiku-5-5 @claude:um", "claude/claude-haiku-5-5 @claude:dois"]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

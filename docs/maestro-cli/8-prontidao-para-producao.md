@@ -12,7 +12,8 @@ pronto. Você autoriza uma vez e confere o resultado no fim. Nada é aplicado, e
   sem internet. Sem esse isolamento a missão não começa, a menos que você defina
   `"security": { "allowUnsandboxedChecks": true }`.
 - As dependências precisam estar instaladas no projeto. Sem `bubblewrap`, os comandos usam a mesma instalação, e uma
-  ferramenta que escreva dentro de um pacote altera o original.
+  ferramenta que escreva dentro de um pacote altera o original. Um pacote instalado que dependa de um pacote do próprio repositório
+  faz o gate reprovar, porque leria o código original.
 - É preciso ter um modelo para revisar que seja diferente do que edita.
 
 ## Iniciar

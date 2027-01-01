@@ -58,6 +58,8 @@ DISCOVERING → VERIFYING → AUDITING ─┐
   rodam um por vez, e a cópia volta ao commit entre eles: um gate que dependa do build precisa fazer o build.
 - **Segredo em arquivo de credencial versionado**, como `.env`, também reprova. Esses arquivos não chegam à cópia nem aos
   agentes, então a conferência os lê no projeto, e só uma pessoa pode resolver.
+- **Item sem solução** volta ao revisor quando a missão recomeça de outra versão do projeto, porque uma pessoa pode tê-lo
+  corrigido por fora.
 - **Projeto que mudou antes da primeira correção** é examinado de novo na retomada. Com correções prontas, a missão para
   até alguém decidir sobre elas.
 - **Auditoria refeita** na retomada quando mudam perfil, objetivo, jornadas, regras de negócio ou severidades.

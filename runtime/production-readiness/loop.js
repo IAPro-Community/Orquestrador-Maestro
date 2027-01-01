@@ -29,6 +29,9 @@ const under = (file, prefixes) => prefixes.some(prefix => prefix === "." || file
 const REVIEW_BATCH = 4; // the longest items still fit the request
 const LIMIT = "Conferir o que já foi corrigido e, se valer a pena, aumentar o limite na configuração e retomar";
 const NEXT = { SESSION_CANCELLED: "Retomar a missão", CALL_BUDGET_EXHAUSTED: LIMIT, DURATION_BUDGET_EXHAUSTED: LIMIT, COST_BUDGET_EXHAUSTED: LIMIT, TOKEN_BUDGET_EXHAUSTED: LIMIT, ROUND_BUDGET_EXHAUSTED: LIMIT };
+const ROLE = { plan: "planner", implement: "executor", review: "reviewer" };
+// Quota and login belong to an account: the same model in another one may still answer.
+const seat = spec => spec.provider + "/" + spec.model + (spec.account ? " @" + spec.account : "");
 const SEVERITY = { critical: 0, high: 1, medium: 2, low: 3 };
 // What the audit was asked with. Other limits, models or gates do not change its answer.
 const auditKey = ({ profile, roles, objective, journeys, businessRules, severities }) => sha(JSON.stringify([profile, roles, objective, journeys, businessRules, severities]));
@@ -96,7 +99,7 @@ class ReadinessLoop {
     const name = spec => spec.provider + "/" + spec.model;
     const editors = independent ? this.state.editors || [] : [], provider = id => id.split("/")[0];
     const judges = spec => !editors.some(id => id === name(spec) || (this.config.review.strategy === "different-provider" && provider(id) === spec.provider));
-    const available = this.profiles.filter(profile => ![profile.planner, profile.executor, profile.reviewer].some(spec => spec && this.state.exhaustedModels.includes(name(spec)))), usable = available.find(profile => judges(profile.reviewer));
+    const available = this.profiles.filter(profile => ![profile.planner, profile.executor, profile.reviewer].some(spec => spec && this.state.exhaustedModels.includes(seat(spec)))), usable = available.find(profile => judges(profile.reviewer));
     if (!usable && available.length) throw stop("BLOCKED", "INDEPENDENT_REVIEW_UNAVAILABLE", "Os revisores disponíveis editaram este resultado. Retome com um perfil que tenha outro revisor.");
     if (!usable) throw stop("PAUSED", "READINESS_PROVIDERS_EXHAUSTED", "Nenhum perfil disponível. Retome quando a cota voltar ou indique outro perfil.");
     assertModels(this.config, usable);
@@ -109,7 +112,7 @@ class ReadinessLoop {
       const profile = this.profile(options);
       const { failure, spec } = await call(profile);
       if (!isInfrastructure(failure)) return failure;
-      const name = (spec || profile.planner).provider + "/" + (spec || profile.planner).model;
+      const name = seat(spec || profile.planner);
       // Nexus may answer for a moment that no account is eligible, and a client may crash once: wait and ask again.
       // Quota, login and a missing model do not pass by waiting.
       const waits = /^(?:ACCOUNT_UNAVAILABLE|NEXUS_COMMAND_FAILED|NEXUS_OUTPUT_INVALID)$/.test(failure) ? this.retryWaits : failure === "PROVIDER_EXECUTION_FAILED" ? this.retryWaits.slice(0, 1) : [];
@@ -178,6 +181,8 @@ class ReadinessLoop {
       await this.openWorkspace();
       if (work) {
         for (const item of this.state.items) if (item.source !== "gate" && ["resolved", "fixed"].includes(item.status)) item.status = "fixed";
+        // Somebody may have solved it outside the mission: the reviewer says so, or it goes on blocking.
+        for (const item of this.state.items) if (item.source !== "gate" && item.status === "stuck") item.status = "disputed";
         this.state.review = null; this.state.gates = {};
         this.record.decide("Recomeçar da versão atual do projeto", (moved ? "O projeto mudou antes da primeira correção" : "O resultado anterior foi aplicado ou descartado") + "; tudo será conferido de novo.");
       }
@@ -386,7 +391,8 @@ class ReadinessLoop {
             return this.config.autonomy === "supervised" ? await this.askPlan?.(candidate, commands) === true : true;
           },
           approveContinue: async () => true,
-          onStage: (name, data) => { if (name === "plan" || name === "implement" || name === "review") spec = data; return this.onStage(name, data); } });
+          onPreflightFailure: ({ stage }) => { spec = profile[ROLE[stage]]; },
+          onStage: (name, data) => { if (ROLE[name]) spec = profile[ROLE[name]]; return this.onStage(name, data); } });
         outcome.decision = result.decision;
         if (["PASS", "UNVERIFIED"].includes(result.decision)) return { failure: null, spec };
         this.dropSessions(attempt);

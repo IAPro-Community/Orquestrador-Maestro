@@ -1,5 +1,3 @@
 # Loja demo
 
-Instale o Node 20 e rode `npm test`.
-
-Este projeto é uma demonstração: prepare uma cópia como explica [o README acima](../README.md).
+Esta é uma demonstração: prepare primeiro uma cópia com `demo()`, de `setup.js`. Nela, instale o Node 20 e rode `npm test`.
