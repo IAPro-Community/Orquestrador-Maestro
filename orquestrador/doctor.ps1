@@ -8,6 +8,19 @@ $canonicalMaestroRoot = Join-Path $HomePath ".orquestrador"
 $legacyMaestroRoot = Join-Path $HomePath ".orquestrador-maestro"
 $script:MaestroRoot = if (Test-Path -LiteralPath $canonicalMaestroRoot) { $canonicalMaestroRoot } else { $legacyMaestroRoot }
 
+# Not Get-FileHash: Windows PowerShell started from PowerShell 7 does not find it.
+function Get-FileSha256 {
+  param([string]$Path)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try { return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "") }
+    finally { $stream.Dispose() }
+  } finally {
+    $sha256.Dispose()
+  }
+}
+
 function Test-FileMojibake {
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { return $null }
@@ -83,13 +96,13 @@ function Get-SkillMirrorDrift {
         $sourceFiles = Get-ChildItem -LiteralPath $skill.FullName -File -Recurse -Force | ForEach-Object {
           [pscustomobject]@{
             Relative = [System.IO.Path]::GetFullPath($_.FullName).Substring($sourceRoot.Length).TrimStart("\")
-            Hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            Hash = Get-FileSha256 -Path $_.FullName
           }
         }
         $targetFiles = Get-ChildItem -LiteralPath $targetDir -File -Recurse -Force | ForEach-Object {
           [pscustomobject]@{
             Relative = [System.IO.Path]::GetFullPath($_.FullName).Substring($targetRoot.Length).TrimStart("\")
-            Hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            Hash = Get-FileSha256 -Path $_.FullName
           }
         }
         $sourceMap = @{}
@@ -223,7 +236,7 @@ function Get-ManagedFilesHealth {
         $modified.Add($relative)
         continue
       }
-      $digest = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+      $digest = (Get-FileSha256 -Path $candidate).ToLowerInvariant()
       $expected = if ([int]$manifest.version -ge 3) { [string]$entry.Value.sourceSha256 } else { [string]$entry.Value.sha256 }
       if (-not $expected) { $expected = [string]$entry.Value.sha256 }
       if ($expected -notmatch "^[a-fA-F0-9]{64}$") {

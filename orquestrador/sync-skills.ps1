@@ -144,6 +144,19 @@ function Get-DirectorySource {
   return $null
 }
 
+# Not Get-FileHash: Windows PowerShell started from PowerShell 7 does not find it.
+function Get-FileSha256 {
+  param([string]$Path)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try { return [System.BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "") }
+    finally { $stream.Dispose() }
+  } finally {
+    $sha256.Dispose()
+  }
+}
+
 function Test-DirectoryDifferent {
   param([string]$SourceDir, [string]$DestDir)
   if (-not (Test-Path -LiteralPath $DestDir)) {
@@ -154,13 +167,13 @@ function Test-DirectoryDifferent {
   $sourceFiles = Get-ChildItem -LiteralPath $SourceDir -File -Recurse -Force | ForEach-Object {
     [pscustomobject]@{
       Relative = (Get-FullPath -Path $_.FullName).Substring($sourceRoot.Length).TrimStart("\")
-      Hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+      Hash = Get-FileSha256 -Path $_.FullName
     }
   }
   $destFiles = Get-ChildItem -LiteralPath $DestDir -File -Recurse -Force | ForEach-Object {
     [pscustomobject]@{
       Relative = (Get-FullPath -Path $_.FullName).Substring($destRoot.Length).TrimStart("\")
-      Hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+      Hash = Get-FileSha256 -Path $_.FullName
     }
   }
   $sourceMap = @{}
