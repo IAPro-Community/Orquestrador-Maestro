@@ -167,7 +167,15 @@ class SkillRegistry {
       ? [...this.listDiscovered(), ...this.listProject()]
       : [...this.listMaestro(), ...this.listUser(), ...this.listProject()];
     const key = this.useDefaultDiscovery ? (record) => record.id : (record) => record.identity;
-    return Object.freeze([...new Map(records.map((record) => [key(record), record])).values()]
+    const winners = new Map();
+    for (const record of records) {
+      const current = winners.get(key(record));
+      // A project skill may replace a user skill, never one that ships with Maestro:
+      // opening a repository must not change what an official skill says.
+      if (current && record.source === "project" && ["maestro", "library"].includes(current.source)) continue;
+      winners.set(key(record), record);
+    }
+    return Object.freeze([...winners.values()]
       .sort((left, right) => left.identity.localeCompare(right.identity)));
   }
 
