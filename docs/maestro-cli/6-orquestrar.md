@@ -1,6 +1,6 @@
 # 6. Orquestrar
 
-> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.0`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
+> **Experimental, validado no Linux.** Disponível na versão de teste `1.5.0-rc.1`, no canal `next`. Para instalar, siga [Começar](1-comecar.md).
 
 **Orquestrar é opcional e vale por conversa.** Quem trabalha no Codex comum continua usando o Codex como antes. A tela descrita aqui pertence ao Maestro CLI com OMP. Os modos Automático, Só planejar e OMP puro mantêm a preferência anterior. A instalação por si só não ativa o fluxo.
 
