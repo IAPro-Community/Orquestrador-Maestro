@@ -96,6 +96,28 @@ mudam com outro `schemaVersion`. `proof.mission` resume Runs e não é o veredit
 | IAPro-SDK | Não há código nem contrato dele neste repositório. Nenhuma integração foi testada |
 | Windows e macOS | Sem `bubblewrap`, exige aceitar o risco na configuração |
 
+## Homologação com modelos reais
+
+Feita em 2027-01-01 no projeto de demonstração `tests/fixtures/readiness-demo`, uma loja pequena com defeitos plantados e
+testes que passam. Claude Sonnet 5.6 planejou, auditou e revisou; Claude Haiku 5.5 editou.
+
+| Medida | Resultado |
+| --- | --- |
+| Veredito final | `GO_CONDITIONAL`: seis de sete gates com prova, rollback sem prova e dois riscos aceitos |
+| Consumo | 73 chamadas, 60 minutos, US$ 3,57 informados pelo harness, 8 rodadas |
+| Itens | 24: 20 resolvidos, 2 riscos aceitos, 1 descartado pelo revisor, 1 só registrado |
+| Defeito que os testes não mostravam | Frete grátis calculado antes do desconto, achado pela auditoria e corrigido com teste |
+
+O que esse resultado não prova:
+
+- A missão não foi contínua. Ela parou várias vezes, os limites foram ampliados durante o teste e a skill foi corrigida
+  entre as retomadas. O consumo inclui esse retrabalho e não serve como estimativa.
+- As respostas de negócio e a aceitação dos riscos foram dadas por quem conduziu o teste, com dados fictícios.
+- Foi um projeto só, pequeno e em Node.js, com um único provedor. Projetos grandes e outros provedores não foram medidos.
+
+Os cenários de interrupção, cota, orçamento, estagnação e decisão humana são cobertos por testes com provedor roteirizado,
+em `tests/production-readiness-e2e.test.js`.
+
 ## Limitações conhecidas
 
 1. A auditoria é de modelo e pode errar. Um falso positivo bloqueante custa uma correção ou um descarte pelo revisor.
