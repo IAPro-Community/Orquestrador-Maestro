@@ -47,6 +47,7 @@ test("doctor and sync-skills compare files when Get-FileHash is unavailable", { 
     assert.equal(healthy.status, 0, `${shell}: ${healthy.stderr}`);
     const clean = run(shell, "sync-skills.ps1", "-Check");
     assert.equal(clean.status, 0, `${shell}: ${clean.stderr}`);
+    assert.match(clean.stdout, /^agents\s+canonical\s+skill-adr\s+ok\b/m, `${shell}: ${clean.stdout}`);
 
     // Same length, so only the content comparison can notice it.
     const changed = Buffer.from(original);
@@ -54,7 +55,9 @@ test("doctor and sync-skills compare files when Get-FileHash is unavailable", { 
     fs.writeFileSync(mirrored, changed);
     assert.equal(run(shell, "doctor.ps1", "-Strict").status, 1, `${shell}: doctor must notice the changed file`);
     const drift = run(shell, "sync-skills.ps1", "-Check");
-    assert.notEqual(drift.stdout, clean.stdout, `${shell}: sync-skills must notice the changed file`);
+    // A crash would also change the output: require the report and its action.
+    assert.equal(drift.status, 0, `${shell}: ${drift.stderr}`);
+    assert.match(drift.stdout, /^agents\s+canonical\s+skill-adr\s+update\b/m, `${shell}: ${drift.stdout}`);
     fs.writeFileSync(mirrored, original);
   }
 });
