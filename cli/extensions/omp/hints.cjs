@@ -55,7 +55,7 @@ const HINTS = {
   SESSION_VERIFIED_EDIT_CHANGED: ["Os arquivos da proposta mudaram durante a verificação.", "Confira se o script de teste altera o código. A proposta foi bloqueada."],
   SESSION_SCOPE_VIOLATION: ["O implementador alterou arquivos fora do plano; o resultado foi descartado.", "Tente de novo; seu projeto não foi alterado."],
   VERIFICATION_FAILED: ["A alteração foi feita, mas os testes do projeto falharam.", "Escolha Tentar corrigir ou explique o que falta."],
-  VERIFICATION_DEPENDENCIES_MISSING: ["A alteração foi feita, mas um programa usado pelos testes não foi encontrado.", "Instale as dependências do projeto e tente de novo. Fora do Linux com bubblewrap, a cópia da tarefa não enxerga o node_modules do projeto."],
+  VERIFICATION_DEPENDENCIES_MISSING: ["A alteração foi feita, mas um programa usado pelos testes não foi encontrado.", "Instale as dependências do projeto e tente de novo. A cópia da tarefa usa o node_modules do projeto. Sem bubblewrap, um teste que escreva dentro de um pacote altera a instalação original, e um pacote instalado que dependa de um pacote do próprio repositório não pode ser verificado."],
   REVIEW_CHANGES_REQUESTED: ["O revisor pediu mudanças na alteração.", "Tente de novo incluindo os pontos do revisor na tarefa."],
   REVIEW_INCOMPLETE_DIFF: ["A mudança não cabe inteira na revisão por IA ou contém dados que não podem ser exibidos.", "Divida o pedido em mudanças menores com arquivos de texto."],
   INDEPENDENT_REVIEW_UNAVAILABLE: ["Este projeto exige revisão independente em mudanças de alto risco, e o perfil não tem revisor.", "Escolha um perfil com revisor em /maestro → Modelos e envie o pedido de novo."],
