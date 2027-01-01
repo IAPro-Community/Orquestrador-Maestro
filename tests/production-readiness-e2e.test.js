@@ -56,6 +56,14 @@ test("takes the demo from known defects to GO, with the last proof given by a pe
   assert.equal(calls(f).length, before); // same commit: the proof was missing, not the work
 
   const name = second.out.match(/--conversation (readiness-[\w-]+)/)[1];
+  // Ready, and then the project moved on: this run is blocked and says so, whatever the recorded verdict is.
+  f.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "outro trabalho");
+  const moved = run(f, { args: ["--profile-file", f.profile, "--mission", missionId] });
+  assert.equal(moved.code, 1, moved.out);
+  assert.match(moved.out, /parou antes de terminar\. Veredito registrado: GO —/);
+  assert.equal(status(f).readiness.verdict.verdict, "GO");
+  f.git("reset", "-q", "--soft", "HEAD~1");
+
   const applied = run(f, { skill: ["orchestrate"], args: ["--review", "--conversation", name], input: "aplicar\n" });
   assert.match(applied.out, /Aplicado ao projeto/);
   for (const script of ["test", "test:journeys", "test:security", "test:ui:a11y"]) assert.equal(spawnSync("npm", ["run", script], { cwd: f.root, env: f.env }).status, 0, script);

@@ -17,7 +17,7 @@ const conversationName = missionId => "readiness-" + missionId.replace(/^mission
 async function createReadinessMission({ app, projectPath, config, profile }) {
   const objective = config.objective || "Levar o projeto à prontidão comprovada para produção (" + config.profileTitle + ")";
   const readiness = { skill: SKILL_ID, schemaVersion: 1, phase: "DISCOVERING", reason: null, round: 0, config, roles: config.roles, profile, exhaustedModels: [],
-    usage: { calls: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, costUSD: 0, unmeasuredCalls: 0 }, items: [], nextItem: 1, gates: {}, baseline: null, rounds: [], review: null,
+    usage: { calls: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, costUSD: 0, unmeasuredCalls: 0 }, items: [], nextItem: 1, gates: {}, baseline: null, audited: null, rounds: [], review: null,
     best: null, roundsWithoutProgress: 0, attestations: {}, work: null, inFlight: null, decisions: [], verdict: null, nextAction: "Examinar o projeto" };
   const mission = await app.createMission({ workspacePath: projectPath, objective, mode: "guided", status: "planning", startedAt: new Date().toISOString(), metadata: { readiness } });
   const acceptanceCriteria = config.gates.filter(gate => gate.required).map(gate => gate.id);

@@ -53,6 +53,11 @@ O Maestro mantém `.orquestrador/` fora do Git. Para versionar só a configuraç
 { "version": 1, "profile": "audit", "autonomy": "audit", "budget": { "maxProviderCalls": 8 } }
 ```
 
+## Comandos de gate
+
+`command` roda sem shell. `&&`, `;`, `|` e redirecionamentos são recusados: ponha a sequência em um script do projeto e use
+`npm run nome`.
+
 ## Campos
 
 | Campo | Para que serve | Padrão |

@@ -14,7 +14,7 @@ function renderReport(missionId, state) {
   const { config, usage } = state, verdict = state.verdict?.verdict ?? "NO_GO";
   const gate = entry => {
     const result = state.gates[entry.id];
-    return "| " + entry.title + " (`" + entry.id + "`) | " + (entry.required ? "sim" : "não") + " | " + (STATUS[result?.status] || "não executado") + " | " + (result?.command ? "`" + text(result.command, 120) + "`" : text(result?.detail ?? "—", 160)) + " |";
+    return "| " + text(entry.title, 120) + " (`" + entry.id + "`) | " + (entry.required ? "sim" : "não") + " | " + (STATUS[result?.status] || "não executado") + " | " + (result?.command ? "`" + text(result.command, 120) + "`" : text(result?.detail ?? "—", 160)) + " |";
   };
   const item = entry => "- **" + entry.id + "** [" + entry.severity + "] " + text(entry.title, 160) + " — " + ITEM[entry.status] +
     (entry.attempts.length ? "; tentativas que falharam: " + entry.attempts.map(attempt => attempt.failure).join(", ") : "") +

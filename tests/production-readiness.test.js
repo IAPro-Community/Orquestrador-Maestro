@@ -39,6 +39,9 @@ test("configuration refuses what would silently weaken the mission", () => {
   refused({ publish: true }, /nunca publica/);
   refused({ security: { protectedPaths: ["../outro"] } }, /relativos/);
   refused({ budget: { maxProviderCalls: 0 } }, /inteiro/);
+  for (const command of ["node ok.js && node fail.js", "node a.js; node b.js", "node a.js | cat", "node a.js > out", "node a.js $(id)", "node a.js\nnode b.js"]) refused({ gates: { "produto.regra": { command } } }, /sem shell/);
+  assert.ok(config({ gates: { "produto.regra": { command: "node -e \"a && b; 'c'\" 'x|y'" } } }));
+  assert.deepEqual(config({ security: { protectedPaths: ["src//billing/", "././src/pay", "src\\old", "./"] } }).security.protectedPaths, ["src/billing/", "src/pay", "src/old", "."]);
   refused({ autonomy: "total" }, /autonomy/);
   const ready = config({ gates: { "produto.regra": { command: "node check.js" } } }, { test: "node --test", lint: "eslint ." });
   assert.equal(ready.gates.find(gate => gate.id === "engineering.unit-tests").command, "npm run test");
@@ -155,6 +158,7 @@ test("the report says what was not proven", () => {
   const text = renderReport("mission-x", { config: value, usage: { calls: 3, elapsedMs: 60000, inputTokens: 1, outputTokens: 1, costUSD: 0, unmeasuredCalls: 1 }, verdict: { verdict: "GO_CONDITIONAL", head: HEAD }, phase: "BLOCKED", reason: "READINESS_EXTERNAL_EVIDENCE",
     nextAction: "x", gates: { "engineering.unit-tests": { status: "unproven", detail: "Sem verificação automática." } }, rounds: [], decisions: [],
     items: [{ id: "R1", severity: "high", title: "a | b", status: "resolved", attempts: [], regressionProof: false }] });
+  assert.doesNotMatch(renderReport("m", { config: config({ gates: { "produto.regra": { command: "node a.js", title: "Pedidos | trocas" } } }), usage: { calls: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, costUSD: 0 }, phase: "BLOCKED", gates: {}, rounds: [], decisions: [], items: [] }), /Pedidos \| trocas/);
   assert.match(text, /GO CONDICIONAL/); assert.match(text, /sem prova/); assert.match(text, /passa mesmo sem a correção/); assert.match(text, /a \\\| b/); assert.match(text, /1 chamadas sem medição/);
 });
 
@@ -275,4 +279,93 @@ test("going on with a mission reads it again after the questions are answered", 
       return true;
     } });
   assert.equal(readinessOf(await app.getMission(created.id)).usage.calls, 7);
+});
+
+test("a finding that comes back worse blocks, unless a person accepted it", () => {
+  const found = severity => ({ area: "qa", files: [], title: "Vaza dados", detail: "visto como " + severity, severity });
+  const again = (status, first = "low", then = "high") => {
+    const loop = mission(), items = loop.state.items;
+    loop.record.addItem = item => { items.push({ id: "R1", attempts: [], ...item }); return items.at(-1); };
+    loop.addFinding(found(first), "audit");
+    if (status) items[0].status = status;
+    loop.addFinding(found(then), "review");
+    assert.equal(items.length, 1);
+    const ready = config({}, { test: "x" });
+    return [items[0].status, items[0].severity, items[0].detail, evaluate({ config: ready, gates: required(ready, "passed"), items, review, head: HEAD }).verdict];
+  };
+  assert.deepEqual(again(), ["open", "high", "visto como high", "NO_GO"]);
+  assert.deepEqual(again("dismissed"), ["open", "high", "visto como high", "NO_GO"]);
+  assert.deepEqual(again("resolved", "high"), ["open", "high", "visto como high", "NO_GO"]);
+  assert.deepEqual(again("accepted", "medium"), ["accepted", "high", "visto como high", "GO_CONDITIONAL"]);
+  assert.deepEqual(again("stuck", "high", "low").slice(0, 2), ["stuck", "high"]);
+});
+
+test("what a person decided reaches the reviewer even on the same commit", async () => {
+  const asked = [], item = { id: "R1", title: "Sem login", detail: "d", status: "waiting_human", attentionId: "a", source: "audit", severity: "high", attempts: [] };
+  const loop = mission({}, { items: [item], review }, { app: { store: { getAttention: async () => ({ status: "resolved", type: "DECISION", decision: "reject", note: "demonstração" }) } },
+    session: async ({ task, state }) => { asked.push(task); state.answer = "SEM ACHADOS"; } });
+  await loop.applyDecisions(); await loop.review(); await loop.review();
+  assert.equal(asked.length, 1); // and only once
+  assert.match(asked[0], /demonstração \[sobre: Sem login\]/);
+});
+
+test("the audit is done again when its questions change, and when it was cut in the middle", async () => {
+  const play = async (raw, state) => {
+    const loop = mission(raw, { baseline: {}, ...state }); let audits = 0;
+    Object.assign(loop, { recover: async () => {}, round: async () => ({ verdict: "GO" }), ask: async () => { audits++; return "SEM ACHADOS"; } });
+    loop.record.phase = async () => {};
+    const result = await loop.run();
+    assert.equal(result.completed, true);
+    return [audits > 0, loop.state.audited];
+  };
+  const [first, key] = await play({}, { audited: null });
+  assert.equal(first, true);
+  assert.equal((await play({ budget: { maxRounds: 9 } }, { audited: key }))[0], false);
+  assert.equal((await play({ businessRules: ["Frete depois do desconto"] }, { audited: key }))[0], true);
+});
+
+test("a provider starts only after its call is on record", async () => {
+  let saved; const loop = mission({}, {}, { record: { save: () => new Promise(resolve => { saved = resolve; }) } });
+  let ready = false; const waiting = loop.onStage("plan", role("p")).then(() => { ready = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([loop.state.usage.calls, ready], [1, false]);
+  saved(); await waiting;
+  const broken = mission({}, {}, { record: { save: async () => { throw new Error("disco cheio"); } } });
+  await assert.rejects(broken.onStage("plan", role("p")), /disco cheio/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../runtime/interaction/task-session.js"), "utf8"), /await onStage\(stage, \{ provider/);
+});
+
+test("a command that changes project files does not decide the other gates", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-gates-dirty-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q"); git("config", "core.autocrlf", "false");
+  const secret = "exports.key = '" + "ghp_" + "a".repeat(36) + "';\n";
+  fs.writeFileSync(path.join(root, "config.js"), secret);
+  git("add", "."); git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "x");
+  const value = config({ gates: { "engineering.unit-tests": { command: "node a.js" }, "produto.regra": { command: "node b.js" } } }), seen = [];
+  const verifier = { verify: async () => { seen.push(fs.readFileSync(path.join(root, "config.js"), "utf8") === secret); fs.writeFileSync(path.join(root, "config.js"), "limpo\n"); return { status: "passed", checks: [{ exitCode: 0 }] }; } };
+  const results = await runGates({ config: value, workspace: root, head: HEAD, round: 1, verifier });
+  assert.equal(results["security.secrets"].status, "failed");
+  assert.deepEqual(seen, [true, true]);
+});
+
+test("a killed mission leaves what it finds in its copy and goes on in another", async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-aside-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { WorkspaceManager } = require("../runtime/workspaces"), repo = path.join(root, "p");
+  fs.mkdirSync(repo);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q"); fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "a");
+  const manager = new WorkspaceManager({ sessionRootDirectory: path.join(root, "w") }), events = [];
+  const make = (work, offered = false) => Object.assign(mission({}, { work }, { manager, offered, onEvent: event => events.push(event.type), record: { projectId: "p" } }), { projectPath: repo });
+  const first = make(null); await first.recover();
+  const old = first.state.work, notes = path.join(old.workspace, "notas.txt");
+  const same = make(old); await same.recover();
+  assert.equal(same.state.work.workspace, old.workspace); // nothing to keep: the same copy serves
+  fs.writeFileSync(notes, "minhas\n");
+  const next = make(old); await next.recover();
+  assert.equal(fs.readFileSync(notes, "utf8"), "minhas\n");
+  assert.notEqual(next.state.work.workspace, old.workspace);
+  assert.deepEqual([next.state.work.head, events], [old.head, ["set-aside"]]);
 });

@@ -109,7 +109,8 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
     }
     else mission = await createReadinessMission({ app, projectPath, config, profile });
     const record = new MissionRecord(app, mission), { state } = record;
-    if (state.config.digest !== config.digest) Object.assign(state, { config, gates: {}, review: null, best: null });
+    // An objective typed when the mission started is not in the file; a new file without one keeps it.
+    if (state.config.digest !== config.digest) Object.assign(state, { config: config.objective ? config : Object.freeze({ ...config, objective: state.config.objective }), roles: config.roles, gates: {}, review: null, best: null });
     state.profile = profile;
     log("Missão " + mission.id);
     const name = conversationName(mission.id), history = forConversation(conversationKey(projectPath, "terminal", name));
@@ -121,12 +122,13 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
       // Ended without a new result: the earlier one, if its copy is still there, goes on being offered.
       restore = () => { if (!history.getPending(projectPath) && ownsSession(projectPath, before)) history.setPending(projectPath, before); };
     }
-    const loop = new ReadinessLoop({ app, projectPath, record, profiles, signal: controller.signal, edited, ...loopOptions,
+    const loop = new ReadinessLoop({ app, projectPath, record, profiles, signal: controller.signal, edited, offered: before?.workspace === state.work?.workspace, ...loopOptions,
       askPlan: async plan => { log("Plano • " + plan.objective + "\nArquivos: " + plan.files.join(", ") + "\nAceite: " + plan.acceptanceCriteria.join(" | ")); return approve("Aprova este plano?"); },
       onEvent: event => {
         if (event.type === "stage" && ["plan", "implement", "review"].includes(event.name)) log("  " + { plan: "Lendo", implement: "Editando", review: "Revisando a edição" }[event.name] + " → " + event.data.provider + "/" + event.data.model);
         if (event.type === "gates") log("Gates: " + Object.values(event.results).map(entry => entry.id + " " + LABEL[entry.status]).join(" · "));
         if (event.type === "item") log(event.item.id + " [" + event.item.severity + "] " + event.item.title + " → " + event.item.status + (event.item.status === "open" ? " (" + event.item.attempts.at(-1)?.failure + ")" : ""));
+        if (event.type === "set-aside") log("A execução anterior foi cortada e deixou arquivos em " + event.workspace + ". Essa cópia ficou como estava; a missão segue em outra.");
         if (event.type === "fallback") log("Modelo indisponível: " + event.model + " (" + event.failure + ").");
         if (event.type === "round") log("Rodada " + event.round + ": " + event.verdict.verdict + (event.verdict.reasons.length ? " — " + event.verdict.reasons.join(", ") : ""));
       } });
@@ -134,7 +136,7 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
     const report = sessionFile(projectPath, mission.id + "-report.md");
     fs.mkdirSync(path.dirname(report), { recursive: true });
     fs.writeFileSync(report, renderReport(mission.id, state), { mode: 0o600 });
-    log(VERDICT[result.verdict] + "\n" + state.phase + (result.reason ? " • " + result.reason : "") + "\nPróxima ação: " + state.nextAction + "\nRelatório: " + path.relative(projectPath, report));
+    log((result.completed ? "" : "Esta execução parou antes de terminar. Veredito registrado: ") + VERDICT[result.verdict] + "\n" + state.phase + (result.reason ? " • " + result.reason : "") + "\nPróxima ação: " + state.nextAction + "\nRelatório: " + path.relative(projectPath, report));
     const { work } = state;
     // A project that moved on keeps the offer: the review says it is stale and lets the person discard it.
     if (work?.paths.length && !edited && result.reason !== "READINESS_WORKSPACE_CHANGED") {
@@ -144,6 +146,7 @@ async function runReadiness({ app, projectPath, opt, route, loadFallback, ask, a
       log("Correções prontas para conferir: orchestrate --review --conversation " + name);
     }
     if (result.verdict !== "GO" && state.reason) log("Para continuar: orchestrate --skill production-readiness-loop --mission " + mission.id);
+    if (!result.completed) return 1; // the recorded verdict is not the outcome of this run
     return result.verdict === "GO" ? 0 : result.verdict === "GO_CONDITIONAL" ? 2 : 1;
   } finally { try { restore(); } finally { release(); } }
 }

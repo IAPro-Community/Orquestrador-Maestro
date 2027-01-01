@@ -42,6 +42,8 @@ A tela mostra gates, modelos e limites. Responda `sim` para autorizar a missão 
 | `GO_CONDITIONAL` | Nada reprovado, mas falta uma prova que só você pode dar, ou você aceitou um risco | 2 |
 | `NO_GO` | Há impedimento, ou a missão parou antes de terminar | 1 |
 
+Uma missão que para antes de terminar sai com 1, mesmo que o último veredito registrado seja melhor.
+
 O relatório fica em `.orquestrador/runtime/<missão>-report.md`. Para conferir e aplicar as correções, use o comando
 `orchestrate --review --conversation ...` mostrado no fim.
 

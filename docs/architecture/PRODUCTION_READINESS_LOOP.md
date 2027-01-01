@@ -51,7 +51,13 @@ DISCOVERING → VERIFYING → AUDITING ─┐
   mudar, a missão pede de novo.
 - **Custo, tokens e tempo** são conferidos antes de cada chamada, também no meio de uma correção. O custo só é conhecido
   depois que a chamada termina, então a última pode passar do limite.
-- **Cópia editada por uma pessoa** não é limpa. A retomada para e o resultado continua em `orchestrate --review`.
+- **Cópia editada por uma pessoa** não é limpa. A retomada para e o resultado continua em `orchestrate --review`. Se o
+  processo foi morto e a cópia tem arquivos não registrados, ela fica como está e a missão segue em outra cópia do mesmo
+  commit.
+- **Gates medem o commit.** As conferências do Maestro leem os arquivos antes de qualquer comando. Com `parallelGates: 1`,
+  arquivos versionados que um comando alterar são restaurados antes do próximo.
+- **Auditoria refeita** na retomada quando mudam perfil, objetivo, jornadas, regras de negócio ou severidades.
+- **Achado repetido** com severidade maior atualiza o item e volta a bloquear, exceto se uma pessoa aceitou o risco.
 - **Recusar um plano não aceita o defeito**: o item continua bloqueando. Aceitar a limitação exige resposta explícita com
   motivo (`DECISION` resolvida com `reject` e nota), não vale para gates e limita o veredito a `GO_CONDITIONAL`, com
   `RISK_ACCEPTED:<item>` entre os motivos.

@@ -75,12 +75,19 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
       status: verification.status === "passed" ? "passed" : "failed", failureCode: check?.failureCode ?? null,
       detail: verification.status === "passed" ? "Comando terminou com código 0." : failureTail({ implement: { verification } }, 1500) };
   };
-  const queue = [...selected];
-  await Promise.all(Array.from({ length: config.limits.parallelGates }, async () => { while (queue.length) await evaluate(queue.shift()); }));
-  if (signal?.aborted) throw Object.assign(new Error("SESSION_CANCELLED"), { code: "SESSION_CANCELLED" });
+  // Files are read before any command runs, and one command does not leave changed project files for the next: every
+  // result has to be about this commit.
+  for (const gate of selected.filter(entry => entry.builtin)) await evaluate(gate);
+  const queue = selected.filter(entry => !entry.builtin), serial = config.limits.parallelGates === 1;
+  await Promise.all(Array.from({ length: config.limits.parallelGates }, async () => { while (queue.length) {
+    const gate = queue.shift();
+    await evaluate(gate);
+    if (serial && gate.command) git(workspace, "checkout", "-q", "--", ".");
+  } }));
   // Coverage, caches and build output must not be taken for the work of the next item.
   git(workspace, "checkout", "-q", "--", ".");
   git(workspace, "clean", "-fdxq");
+  if (signal?.aborted) throw Object.assign(new Error("SESSION_CANCELLED"), { code: "SESSION_CANCELLED" });
   return results;
 }
 

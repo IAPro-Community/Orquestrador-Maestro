@@ -43,8 +43,10 @@ function texts(value, where, { max = 30, chars = 400 } = {}) {
 function paths(value, where) {
   const list = texts(value, where, { chars: 240 });
   if (list.some(item => path.isAbsolute(item) || item.split(/[\\/]/).includes(".."))) throw invalid(where + " aceita só caminhos relativos ao projeto.");
-  return list.map(item => item.replaceAll("\\", "/").replace(/^\.\//, ""));
+  return list.map(item => path.posix.normalize(item.replaceAll("\\", "/"))).map(item => item === "./" ? "." : item);
 }
+// Commands run without a shell, so an operator would become an argument: "a && b" would run only "a" and pass.
+const shellOperator = command => /[;&|<>`\r\n]|\$\(/.test(command.replace(/"(?:\\"|[^"])*"|'[^']*'/g, ""));
 function choice(value, allowed, where) {
   if (!allowed.includes(value)) throw invalid(where + " aceita: " + allowed.join(", ") + ".");
   return value;
@@ -72,6 +74,7 @@ function normalizeConfig(raw = {}, { project = {} } = {}) {
     if (own.command !== undefined) {
       [command] = texts([own.command], "gates." + id + ".command", { chars: 500 });
       if (isDeniedCommand(command)) throw invalid("gates." + id + ".command é proibido pela política do Maestro.");
+      if (shellOperator(command)) throw invalid("gates." + id + ".command roda sem shell: junte comandos, redirecionamentos e pipes em um script do projeto.");
     } else if (known && !own.external) {
       const script = known.scripts.find(name => typeof scripts[name] === "string");
       if (script) command = "npm run " + script;

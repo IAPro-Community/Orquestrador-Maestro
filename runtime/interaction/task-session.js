@@ -408,7 +408,7 @@ async function executeTaskSession({ app, projectPath, profile, task, approvePlan
     if (signal?.aborted) throw blocked("SESSION_CANCELLED");
     if (orchestration) orchestration.checkBudget(state.calls || 0);
     const account = tools.accounts[stage];
-    onStage(stage, { provider: spec.provider, model: spec.model, ...(account ? { account: account.provider + ":" + account.profile } : {}) });
+    await onStage(stage, { provider: spec.provider, model: spec.model, ...(account ? { account: account.provider + ":" + account.profile } : {}) });
     const timeout = orchestration ? Math.ceil(orchestration.remainingMs()) : null;
     if (orchestration && timeout < 1) throw blocked("DURATION_BUDGET_EXHAUSTED");
     const request = Object.freeze({

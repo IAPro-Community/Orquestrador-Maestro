@@ -188,7 +188,7 @@ test("Orchestrate stops before a paid call when the time budget expires during a
   const s = await setup(t);
   let clock = 0;
   const result = await runMode({ ...s.base, mode: "orchestrate", task: "Validar cadastro",
-    now: () => clock, limits: { maxDurationMs: 1000 }, approvePlan: () => { clock = 1001; return true; } });
+    now: () => clock, limits: { maxDurationMs: 60000 }, approvePlan: () => { clock = 60001; return true; } });
   assert.equal(result.reason, "DURATION_BUDGET_EXHAUSTED");
   assert.deepEqual(s.calls(), ["plan"]);
 });
