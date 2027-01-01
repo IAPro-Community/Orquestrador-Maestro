@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {
   access,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -243,7 +244,8 @@ const usableCacheDir = async (cacheDir) => {
   const resolved = path.resolve(cacheDir);
 
   try {
-    const info = await stat(resolved);
+    // lstat: a link planted in a shared temp folder is not our cache.
+    const info = await lstat(resolved);
     if (!info.isDirectory()) return null;
     if (process.getuid && info.uid !== process.getuid()) return null;
   } catch (error) {
