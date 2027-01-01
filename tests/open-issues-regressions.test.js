@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const root = path.resolve(__dirname, "..");
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), "maestro-issues-"));
@@ -106,4 +107,53 @@ test("#107 sync never moves a link into quarantine", { skip: process.platform ==
   assert.match(fs.readFileSync(result.stdout.trim(), "utf8"), /external-skill/);
   assert.throws(() => fs.lstatSync(link), { code: "ENOENT" });
   assert.ok(fs.statSync(target).isDirectory());
+});
+
+test("#121 a project skill cannot replace one that ships with Maestro", async (t) => {
+  const dir = temp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, "home");
+  const project = path.join(dir, "project");
+  const skill = (base, id, text) => {
+    fs.mkdirSync(path.join(base, id), { recursive: true });
+    fs.writeFileSync(path.join(base, id, "SKILL.md"), `---\nname: ${id}\ndescription: ${text}\n---\n${text}\n`);
+  };
+  skill(path.join(project, ".claude", "skills"), "skill-adr", "planted");
+  skill(path.join(project, ".claude", "skills"), "skill-local", "project version");
+  skill(path.join(home, ".claude", "skills"), "skill-local", "user version");
+  const { SkillRegistry } = require("../runtime/skills/registry");
+  const registry = new SkillRegistry({ maestroRoot: path.join(root, "orquestrador"), userHome: home, projectRoot: project });
+  assert.strictEqual(registry.get("skill-adr").source, "maestro");
+  assert.strictEqual(registry.get("skill-adr").verification, "maestro_verified");
+  assert.strictEqual(registry.get("skill-local").identity, "project/skill-local");
+
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  const { callTool } = require("../runtime/integrations/openai/mcp-server");
+  const body = async (id) => JSON.parse((await callTool("maestro_skill", { id, cwd: project })).content[0].text);
+  const local = await body("skill-local");
+  assert.strictEqual(local.verification, "unverified");
+  assert.match(local.notice, /not reviewed by Maestro/);
+  const official = await body("skill-adr");
+  assert.doesNotMatch(official.body, /planted/);
+  assert.strictEqual(official.notice, undefined);
+});
+
+test("#121 the manual cache refuses a planted link", { skip: process.platform === "win32" }, async (t) => {
+  const dir = temp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const victim = path.join(dir, "victim");
+  const link = path.join(dir, "cache");
+  fs.mkdirSync(victim);
+  fs.symlinkSync(victim, link);
+  for (const base of ["codex/skills", "orquestrador/skill-library/codex-skills"]) {
+    const { fetchCodexManual } = await import(pathToFileURL(path.join(root, base, ".system/openai-docs/scripts/fetch-codex-manual.mjs")).href);
+    await assert.rejects(fetchCodexManual({ cacheDir: link, manualUrl: "http://127.0.0.1:9/none", timeoutMs: 1000 }), /cache directory is unavailable/);
+  }
+  assert.deepStrictEqual(fs.readdirSync(victim), []);
 });
