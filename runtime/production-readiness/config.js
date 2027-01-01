@@ -17,7 +17,7 @@ const REVIEW_STRATEGIES = Object.freeze(["different-model", "different-provider"
 
 const DEFAULTS = Object.freeze({
   budget: { maxProviderCalls: 40, maxDurationMinutes: 240, maxRounds: 5, maxCostUSD: null, maxTokens: null },
-  limits: { maxRoundsWithoutProgress: 2, maxAttemptsPerItem: 2, maxCallsPerItem: 8, parallelGates: 1 },
+  limits: { maxRoundsWithoutProgress: 2, maxAttemptsPerItem: 2, maxCallsPerItem: 8 },
   severities: { blocking: ["critical", "high"], fix: ["critical", "high", "medium"] },
   // Paths whose change is hard to undo outside the repository: a person decides.
   security: { allowUnsandboxedChecks: false, protectedPaths: [],
@@ -94,7 +94,6 @@ function normalizeConfig(raw = {}, { project = {} } = {}) {
   integer(limits.maxRoundsWithoutProgress, 1, 5, "limits.maxRoundsWithoutProgress");
   integer(limits.maxAttemptsPerItem, 1, 5, "limits.maxAttemptsPerItem");
   integer(limits.maxCallsPerItem, 3, 20, "limits.maxCallsPerItem");
-  integer(limits.parallelGates, 1, 4, "limits.parallelGates");
   const severities = { ...DEFAULTS.severities, ...keys(raw.severities ?? {}, ["blocking", "fix"], "severities") };
   for (const key of ["blocking", "fix"]) severities[key] = texts(severities[key], "severities." + key).map(item => choice(item, SEVERITIES, "severities." + key));
   // Without this a project could declare itself ready while ignoring its own critical findings.

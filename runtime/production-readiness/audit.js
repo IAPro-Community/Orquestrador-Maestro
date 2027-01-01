@@ -47,7 +47,7 @@ function reviewTask({ config, items, known = [] }) {
   const head = "Revisão independente, somente leitura, feita por quem não escreveu o código. Não planeje alterações. " + RULES +
     "Em answer, escreva uma linha por item abaixo: ITEM | id | VERIFICADO, REABERTO ou DESCARTADO | motivo. " +
     "VERIFICADO: o código atual resolve. REABERTO: não resolve ou quebra outra coisa. DESCARTADO: o problema nunca existiu. " +
-    "Depois, só para problema novo critical ou high: " + FINDING + ". Sem itens e sem problema novo, answer deve ser SEM ACHADOS.";
+    "Depois, só para problema novo " + config.severities.blocking.join(" ou ") + ": " + FINDING + ". Sem itens e sem problema novo, answer deve ser SEM ACHADOS.";
   const tail = "\nItens:\n" + (list.join("\n") || "nenhum") + "\nO projeto está correto agora?";
   // The items always go whole; what gives way to a long list is the context, from the least to the most important.
   const context = [person.accepted && "Limitações aceitas pelo responsável, não são problema novo, e um item abaixo sobre o mesmo assunto é DESCARTADO: " + person.accepted,

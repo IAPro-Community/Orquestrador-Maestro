@@ -56,7 +56,8 @@ O Maestro mantém `.orquestrador/` fora do Git. Para versionar só a configuraç
 ## Comandos de gate
 
 `command` roda sem shell. `&&`, `;`, `|` e redirecionamentos são recusados: ponha a sequência em um script do projeto e use
-`npm run nome`.
+`npm run nome`. Cada comando começa com os arquivos do commit e as dependências instaladas. O que outro gate gerou, como a
+pasta do build, não está lá.
 
 ## Campos
 
@@ -65,7 +66,7 @@ O Maestro mantém `.orquestrador/` fora do Git. Para versionar só a configuraç
 | `profile` | `web`, `desktop`, `mobile`, `api`, `library`, `cli`, `legacy` ou `audit` | detectado |
 | `gates.<id>` | `required`, `command`, `external`, `environment`, `timeoutMinutes`, `title`, `role`. Ids novos são aceitos | do perfil |
 | `budget` | `maxProviderCalls`, `maxDurationMinutes`, `maxRounds`, `maxCostUSD`, `maxTokens` | 40, 240, 5, sem limite, sem limite |
-| `limits` | `maxRoundsWithoutProgress`, `maxAttemptsPerItem`, `maxCallsPerItem`, `parallelGates` | 2, 2, 8, 1 |
+| `limits` | `maxRoundsWithoutProgress`, `maxAttemptsPerItem`, `maxCallsPerItem` | 2, 2, 8 |
 | `severities` | `blocking` impede o `GO`; `fix` entra na fila de correção | critical e high; mais medium |
 | `models` | `allowed`, `denied` (`harness/modelo`) e `fallbackProfiles` (perfis salvos) | sem restrição |
 | `review.strategy` | `different-model` ou `different-provider` em relação a quem edita | `different-model` |

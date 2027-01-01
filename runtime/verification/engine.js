@@ -129,13 +129,15 @@ function runCommand(command, options = {}) {
         return;
       }
     }
-    let child;
+    let child, cleanup = () => {};
     try {
       const env = safeEnvironment();
       const launch = options.interactive ? sessionCommand(spawnCommand, spawnArgs, options.cwd, env, options.dependencyRoot)
         : { command: spawnCommand, args: spawnArgs, env };
+      if (launch.cleanup) cleanup = () => { try { launch.cleanup(); } catch { /* a file still in use: the copy is cleaned later */ } };
       child = spawn(launch.command, launch.args, { cwd: options.cwd, shell: false, detached: ownProcessGroup, windowsHide: true, env: launch.env });
     } catch (error) {
+      cleanup();
       resolve({ exitCode: 1, stdout: "", stderr: String((error && error.message) || error), durationMs: Date.now() - startedAt, timedOut: false, error: String((error && error.message) || error) });
       return;
     }
@@ -177,6 +179,7 @@ function runCommand(command, options = {}) {
       if (escalation) clearTimeout(escalation);
       if (deadline) clearTimeout(deadline);
       if ((timedOut || cancelled) && ownProcessGroup) signalManagedProcess(child,"SIGKILL");
+      cleanup();
       // A cancelled check never counts as passed, whatever the process answered while dying.
       resolve(cancelled ? { ...result, exitCode: 1, error: result.error || "VERIFICATION_CANCELLED" } : result);
     };

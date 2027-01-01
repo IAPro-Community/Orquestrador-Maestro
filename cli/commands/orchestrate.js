@@ -119,6 +119,7 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
   }
   const projectPath = path.resolve(opt.projectPath);
   const taskArg = opt.values.join(" ").trim();
+  if (opt.skill && opt.status) return require("./readiness").showStatus({ app: await createApp(projectPath), projectPath, missionId: opt.mission, json: opt.json, log });
   const key = conversationKey(projectPath, "terminal", opt.conversation || "");
   const history = forConversation(key);
   const resume = "orchestrate --review" + (opt.conversation ? " --conversation " + opt.conversation : "");
@@ -127,7 +128,6 @@ async function handleOrchestrateCommand(args, { input = process.stdin, output = 
   catch { if (!opt.configure && !opt.review) { log("Escolhas inválidas. Use " + resume.replace("--review", "--configure") + " para redefinir."); return 1; } }
   // A one-shot planner preference never changes the stored executor or reviewer.
   if (opt.preference) settings = { ...settings, planner: undefined, preference: opt.preference };
-  if (opt.skill && opt.status) return require("./readiness").showStatus({ app: await createApp(projectPath), projectPath, missionId: opt.mission, json: opt.json, log });
   const { loadBenchmarkEvidence } = require("../../runtime/interaction/routing-evidence");
   const benchmarkRuns = opt.benchmarkEvidence
     ? loadBenchmarkEvidence({ root: opt.benchmarkEvidence })

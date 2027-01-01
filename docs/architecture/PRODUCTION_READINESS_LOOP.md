@@ -54,8 +54,12 @@ DISCOVERING → VERIFYING → AUDITING ─┐
 - **Cópia editada por uma pessoa** não é limpa. A retomada para e o resultado continua em `orchestrate --review`. Se o
   processo foi morto e a cópia tem arquivos não registrados, ela fica como está e a missão segue em outra cópia do mesmo
   commit.
-- **Gates medem o commit.** As conferências do Maestro leem os arquivos antes de qualquer comando. Com `parallelGates: 1`,
-  arquivos versionados que um comando alterar são restaurados antes do próximo.
+- **Gates medem o commit.** As conferências do Maestro leem os arquivos antes de qualquer comando. Os comandos
+  rodam um por vez, e a cópia volta ao commit entre eles: um gate que dependa do build precisa fazer o build.
+- **Segredo em arquivo de credencial versionado**, como `.env`, também reprova. Esses arquivos não chegam à cópia nem aos
+  agentes, então a conferência os lê no projeto, e só uma pessoa pode resolver.
+- **Projeto que mudou antes da primeira correção** é examinado de novo na retomada. Com correções prontas, a missão para
+  até alguém decidir sobre elas.
 - **Auditoria refeita** na retomada quando mudam perfil, objetivo, jornadas, regras de negócio ou severidades.
 - **Achado repetido** com severidade maior atualiza o item e volta a bloquear, exceto se uma pessoa aceitou o risco.
 - **Recusar um plano não aceita o defeito**: o item continua bloqueando. Aceitar a limitação exige resposta explícita com

@@ -6,6 +6,8 @@ const crypto = require("node:crypto");
 const { VerificationEngine } = require("../verification/engine");
 const { git } = require("../interaction/session-scope");
 const { failureTail } = require("../interaction/session-modes");
+const { isSensitivePath } = require("../git/monitor");
+const { parseShellCommand } = require("../verification/command-line");
 const { checkInputNames } = require("../verification/input-integrity");
 
 // High-precision formats only: a guess here would block a healthy project. It does not replace a dedicated scanner.
@@ -21,8 +23,11 @@ function readText(workspace, file) {
 }
 
 const BUILTINS = {
-  secrets(workspace) {
+  secrets(workspace, projectPath) {
     const files = tracked(workspace).filter(file => SECRET.test(readText(workspace, file)));
+    // Credential files never reach the copy, so they are read where the user keeps them. No agent can see or fix them.
+    const hidden = projectPath ? tracked(projectPath).filter(file => isSensitivePath(file) && SECRET.test(readText(projectPath, file))) : [];
+    if (hidden.length && !files.length) return { status: "failed", person: true, files: [], detail: "Segredo versionado em: " + hidden.slice(0, 10).join(", ") + ". Tire o arquivo do Git e troque a credencial." };
     return files.length ? { status: "failed", detail: "Possível segredo em: " + files.slice(0, 10).join(", "), files: files.slice(0, 10) }
       : { status: "passed", detail: "Nenhum formato conhecido de segredo nos arquivos versionados." };
   },
@@ -36,13 +41,25 @@ const BUILTINS = {
   }
 };
 
+// `node verify` runs verify or verify.js: a script needs no extension to be the proof.
+const RUNNER = /^(?:node|tsx|bun|deno|(?:ba|z|da)?sh|python[\d.]*|ruby|perl|php)(?:\.exe)?$/i;
+function runnerScript(command) {
+  const [tool, ...rest] = parseShellCommand(command);
+  if (!RUNNER.test(path.posix.basename(String(tool || "").replaceAll("\\", "/")))) return [];
+  for (const [index, token] of rest.entries()) {
+    if (/^(?:-e|-p|-pe|-c|--eval|--print)(?:=|$)/.test(token)) return []; // the program is in the command itself
+    if (token.startsWith("-") || /^(?:-r|--require|--import|--loader|-m)$/.test(rest[index - 1] || "") || (index === 0 && ["run", "test"].includes(token))) continue;
+    return /\.[a-z]+$/i.test(token) ? [token] : [token, token + ".js"];
+  }
+  return [];
+}
 // Files a gate command names, and those its npm script names: the proof must not be edited by the work it judges.
 function gateInputs(config, packageJson = {}) {
   const names = new Set();
   const read = (command, depth = 0) => {
     for (const part of String(command).split(/&&|\|\||;/)) {
       let inputs = [];
-      try { inputs = checkInputNames(part.trim()); } catch { /* an unreadable command names nothing */ }
+      try { inputs = [...checkInputNames(part.trim()), ...runnerScript(part.trim())]; } catch { /* an unreadable command names nothing */ }
       for (const file of inputs) names.add(path.posix.normalize(file.replaceAll("\\", "/")));
       const script = part.trim().match(/^npm (?:run (?:-s |--silent )?)?([\w:.-]+)/)?.[1];
       if (script && depth < 4 && typeof packageJson.scripts?.[script] === "string") read(packageJson.scripts[script], depth + 1);
@@ -60,7 +77,7 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
     if (signal?.aborted) return;
     onGate(gate);
     const base = { id: gate.id, required: gate.required, head, round, at: new Date().toISOString() };
-    if (gate.builtin) { results[gate.id] = { ...base, evidence: "builtin", ...BUILTINS[gate.builtin](workspace) }; return; }
+    if (gate.builtin) { results[gate.id] = { ...base, evidence: "builtin", ...BUILTINS[gate.builtin](workspace, dependencyRoot) }; return; }
     if (!gate.command) {
       const attested = attestations[gate.id];
       results[gate.id] = attested?.head === head && attested.requirement === requirementOf(gate)
@@ -75,18 +92,14 @@ async function runGates({ config, workspace, dependencyRoot, head, round, attest
       status: verification.status === "passed" ? "passed" : "failed", failureCode: check?.failureCode ?? null,
       detail: verification.status === "passed" ? "Comando terminou com código 0." : failureTail({ implement: { verification } }, 1500) };
   };
-  // Files are read before any command runs, and one command does not leave changed project files for the next: every
-  // result has to be about this commit.
+  // Files are read before any command runs, and no command finds what another one left: every result has to be about
+  // this commit. That is also why they run one at a time.
   for (const gate of selected.filter(entry => entry.builtin)) await evaluate(gate);
-  const queue = selected.filter(entry => !entry.builtin), serial = config.limits.parallelGates === 1;
-  await Promise.all(Array.from({ length: config.limits.parallelGates }, async () => { while (queue.length) {
-    const gate = queue.shift();
+  for (const gate of selected.filter(entry => !entry.builtin)) {
     await evaluate(gate);
-    if (serial && gate.command) git(workspace, "checkout", "-q", "--", ".");
-  } }));
-  // Coverage, caches and build output must not be taken for the work of the next item.
-  git(workspace, "checkout", "-q", "--", ".");
-  git(workspace, "clean", "-fdxq");
+    // Coverage, caches and build output serve neither the next gate nor the work of the next item.
+    if (gate.command) { git(workspace, "checkout", "-q", "--", "."); git(workspace, "clean", "-fdxq"); }
+  }
   if (signal?.aborted) throw Object.assign(new Error("SESSION_CANCELLED"), { code: "SESSION_CANCELLED" });
   return results;
 }

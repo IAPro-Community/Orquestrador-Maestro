@@ -151,6 +151,10 @@ test("files behind a gate command are protected, also through npm scripts", () =
   const scripts = { test: "node --test", "test:security": "npm run check", check: "node tools/isolation.js && node ./checks/extra.js" };
   const names = gateInputs(config({ profile: "api" }, scripts), { scripts });
   assert.ok(names.includes("tools/isolation.js") && names.includes("checks/extra.js"), names.join());
+  const of = command => gateInputs(config({ gates: { "produto.regra": { command } } })).filter(name => /verif|dados/.test(name));
+  assert.deepEqual(of("node verify"), ["verify", "verify.js"]);
+  assert.ok(of("bash -x verify").includes("verify") && of("node --require ./verifica.js verify dados").includes("verify"));
+  assert.deepEqual([of("node -e \"1\" verify"), of("node verify dados").includes("dados")], [[], false]);
 });
 
 test("the report says what was not proven", () => {
@@ -166,7 +170,7 @@ test("a momentary lack of accounts is waited out; spent quota changes the model 
   const role = model => ({ provider: "claude", model });
   const profiles = [["a", "opus"], ["b", "sonnet"]].map(([id, model]) => ({ id, planner: role(model), executor: role("haiku"), reviewer: role("revisor") }));
   const make = () => new ReadinessLoop({ app: {}, projectPath: os.tmpdir(), profiles, retryWaits: [1, 1, 1],
-    record: { state: { config: config(), exhaustedModels: [] }, decide() {}, save: async () => {} } });
+    record: { state: { config: config(), exhaustedModels: [] }, elapsed: () => 0, decide() {}, save: async () => {} } });
   const play = async answers => { const used = [], loop = make(); await loop.withFallback(async profile => { used.push(profile.id); return { failure: answers.shift() ?? null }; }); return used.join(""); };
   assert.equal(await play(["ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE"]), "aaaa");
   assert.equal(await play(["ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE"]), "aaaab");
@@ -368,4 +372,112 @@ test("a killed mission leaves what it finds in its copy and goes on in another",
   assert.equal(fs.readFileSync(notes, "utf8"), "minhas\n");
   assert.notEqual(next.state.work.workspace, old.workspace);
   assert.deepEqual([next.state.work.head, events], [old.head, ["set-aside"]]);
+});
+
+test("a credential file versioned in the project fails the secrets gate, and waits for a person", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-env-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const make = (name, files) => {
+    const dir = path.join(root, name); fs.mkdirSync(dir);
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: "pipe" });
+    git("init", "-q"); for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text);
+    git("add", "-f", "."); git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "x");
+    return dir;
+  };
+  const copy = make("copia", { "a.js": "1\n" }), key = "KEY=ghp_" + "a".repeat(36) + "\n";
+  const gate = async project => (await runGates({ config: config(), workspace: copy, dependencyRoot: project, head: HEAD, round: 1 }))["security.secrets"];
+  const failed = await gate(make("vaza", { "a.js": "1\n", ".env": key }));
+  assert.deepEqual([failed.status, failed.person], ["failed", true]);
+  assert.match(failed.detail, /\.env/); assert.doesNotMatch(failed.detail, /ghp_/);
+  assert.equal((await gate(make("limpo", { "a.js": "1\n", ".env": "PORT=1\n" }))).status, "passed");
+  const loop = mission({}, { gates: { "security.secrets": failed } });
+  loop.record.addItem = item => { loop.state.items.push({ id: "R1", status: "open", attempts: [], ...item }); };
+  loop.syncGateItems();
+  assert.deepEqual([loop.state.items[0].status, loop.plan()], ["stuck", []]); // no call is spent on what no agent can see
+});
+
+test("no gate finds what another command left", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-gates-left-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q"); fs.writeFileSync(path.join(root, "a.js"), "1\n"); git("add", "."); git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "x");
+  const seen = [], left = path.join(root, "dist.txt");
+  const verifier = { verify: async () => { seen.push(fs.existsSync(left)); fs.writeFileSync(left, "x"); return { status: "passed", checks: [{ exitCode: 0 }] }; } };
+  await runGates({ config: config({ gates: { "engineering.unit-tests": { command: "node a.js" }, "produto.regra": { command: "node a.js" } } }), workspace: root, head: HEAD, round: 1, verifier });
+  assert.deepEqual(seen, [false, false]);
+  assert.throws(() => config({ limits: { parallelGates: 2 } }), /desconhecido/);
+});
+
+test("waiting for an account ends with the mission's time", async () => {
+  const end = Date.now() + 40, loop = mission({ budget: { maxDurationMinutes: 1 } }, {}, { retryWaits: [30000], record: { elapsed: () => 60000 - (end - Date.now()) } });
+  await assert.rejects(loop.withFallback(async () => ({ failure: "ACCOUNT_UNAVAILABLE" })), { code: "DURATION_BUDGET_EXHAUSTED" });
+  const stopped = mission({}, {}, { retryWaits: [30000], signal: AbortSignal.timeout(20) });
+  await assert.rejects(stopped.withFallback(async () => ({ failure: "ACCOUNT_UNAVAILABLE" })), { code: "SESSION_CANCELLED" });
+});
+
+test("an item whose question could not be recorded stays in the queue", async () => {
+  const item = { id: "R1", title: "t", detail: "d", status: "open", attempts: [], source: "audit", severity: "high" };
+  const loop = mission({}, { items: [item] }, { app: { attention: { add: async () => { throw new Error("disco cheio"); } } }, mode: async ({ askClarification }) => { await askClarification("Qual?"); return { decision: "STOP", reason: "CLARIFICATION_REQUIRED" }; } });
+  await assert.rejects(loop.resolve(item), /disco cheio/);
+  assert.deepEqual(loop.plan().map(entry => entry.id), ["R1"]);
+});
+
+test("a test suite that already failed does not prove the new test", async () => {
+  const unit = "engineering.unit-tests", loop = mission({ gates: { [unit]: { command: "node --test" } } }, { gates: { [unit]: { status: "failed" } } }, { gates: async () => { throw new Error("should not run"); } });
+  assert.equal(await loop.provesRegression(["test/a.test.js"], HEAD), null);
+});
+
+test("the reviewer is asked for every severity that blocks", () => {
+  assert.match(audit.reviewTask({ config: config({ severities: { blocking: ["critical", "high", "medium"] } }), items: [] }), /problema novo critical ou high ou medium:/);
+});
+
+test("a project that moved before the first correction is examined again; with corrections it stops", async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-moved-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { WorkspaceManager } = require("../runtime/workspaces"), repo = path.join(root, "p");
+  fs.mkdirSync(repo);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q"); fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "."); git("commit", "-qm", "a");
+  const manager = new WorkspaceManager({ sessionRootDirectory: path.join(root, "w") });
+  const make = work => Object.assign(mission({}, { work, audited: "x" }, { manager, record: { projectId: "p" } }), { projectPath: repo });
+  const first = make(null); await first.recover();
+  fs.writeFileSync(path.join(repo, "b.txt"), "b\n"); git("add", "."); git("commit", "-qm", "b");
+  await assert.rejects(make({ ...first.state.work, paths: ["a.txt"] }).recover(), { code: "READINESS_PROJECT_CHANGED" });
+  const next = make(first.state.work); await next.recover();
+  assert.ok(fs.existsSync(path.join(next.state.work.workspace, "b.txt")));
+  assert.deepEqual([fs.existsSync(first.state.work.workspace), next.state.audited], [false, null]);
+});
+
+test("without a sandbox a check finds the installed packages, and the project's own ones come from the copy", t => {
+  const { linkDependencies } = require("../runtime/verification/session-command");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-deps-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, "p"), copy = path.join(root, "c"), write = (base, file, text) => { fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true }); fs.writeFileSync(path.join(base, file), text); };
+  for (const [base, text] of [[project, "original"], [copy, "corrigido"]]) { write(base, "package.json", "{}"); write(base, "packages/own/index.js", "module.exports = '" + text + "';\n"); }
+  execFileSync("git", ["init", "-q"], { cwd: copy }); execFileSync("git", ["add", "."], { cwd: copy });
+  write(project, "node_modules/dep/index.js", "module.exports = 'dep';\n"); write(project, "node_modules/@x/y/index.js", "module.exports = 'y';\n"); write(project, "node_modules/.bin/tool", "x");
+  fs.symlinkSync(path.join(project, "packages/own"), path.join(project, "node_modules/own"), "junction");
+  const cleanup = linkDependencies(project, copy);
+  fs.writeFileSync(path.join(copy, "node_modules/.novo"), "x"); // what a tool creates stays in the copy
+  const out = execFileSync(process.execPath, ["-p", "[require('dep'), require('@x/y'), require('own')].join()"], { cwd: copy, encoding: "utf8" }).trim();
+  assert.equal(out, "dep,y,corrigido");
+  assert.ok(fs.existsSync(path.join(copy, "node_modules/.bin/tool")));
+  cleanup();
+  assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
+  assert.deepEqual(fs.readdirSync(path.join(project, "node_modules")).sort(), [".bin", "@x", "dep", "own"]);
+  assert.ok(fs.existsSync(path.join(project, "node_modules/dep/index.js")) && fs.existsSync(path.join(copy, "packages/own/index.js")));
+  linkDependencies(undefined, copy)();
+});
+
+test("the mission can be read even when the conversation's choices are damaged", t => {
+  const { conversationKey, saveSettings } = require("../runtime/interaction/orchestration-settings");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-status-"))), project = path.join(root, "p"), home = path.join(root, "h");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(project); fs.mkdirSync(home); execFileSync("git", ["init", "-q"], { cwd: project });
+  saveSettings(conversationKey(project, "terminal", ""), { preference: "economy" }, path.join(home, ".orquestrador"));
+  const damage = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) entry.isDirectory() ? damage(path.join(dir, entry.name)) : fs.writeFileSync(path.join(dir, entry.name), "{"); };
+  damage(home);
+  const run = (...args) => require("node:child_process").spawnSync(process.execPath, [path.join(__dirname, "../bin/orquestrador-maestro.js"), "orchestrate", ...args], { cwd: project, encoding: "utf8", input: "", env: { ...process.env, MAESTRO_HOME: home, HOME: home, USERPROFILE: home } });
+  assert.match(run("ola").stdout, /Escolhas inválidas/); // the damage is real
+  assert.match(run("--skill", "production-readiness-loop", "--status").stdout, /Nenhuma missão de prontidão/);
 });

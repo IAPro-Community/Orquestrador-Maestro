@@ -116,7 +116,9 @@ class ReadinessLoop {
       const tries = retried.get(name) || 0;
       if (tries < waits.length) {
         retried.set(name, tries + 1);
-        await setTimeout(waits[tries], undefined, { signal: this.signal }).catch(() => { throw stop("PAUSED", "SESSION_CANCELLED"); });
+        const left = Math.max(0, this.remainingMs());
+        await setTimeout(Math.min(waits[tries], left), undefined, { signal: this.signal }).catch(() => { throw stop("PAUSED", "SESSION_CANCELLED"); });
+        if (left <= waits[tries]) throw stop("BLOCKED", "DURATION_BUDGET_EXHAUSTED");
         continue;
       }
       this.state.exhaustedModels.push(name);
@@ -135,12 +137,16 @@ class ReadinessLoop {
     this.state.work = { workspace: workspace.path, branch, head, origin: head, paths: [], projectRef: projectRef(this.projectPath), tasks: [], reviewed: true };
     await this.record.save();
   }
+  dirty(work) { return Boolean(git(work.workspace, "status", "--porcelain", "--ignored").trim()); }
+  kept(work) {
+    this.record.decide("Guardar a cópia interrompida", "Havia arquivos não registrados em " + work.workspace + ". Ela ficou como estava e a missão segue em outra cópia.");
+    this.onEvent({ type: "set-aside", workspace: work.workspace });
+  }
   async setAside() {
     const { work } = this.state, id = "session-" + crypto.randomUUID(), branch = "maestro-" + id;
     const copy = await this.manager.createSessionWorktree({ repositoryPath: this.projectPath, projectId: this.record.projectId, sessionId: id, ref: work.head, includeWorkingTree: false, branch });
     this.state.work = { ...work, workspace: copy.path, branch, head: copy.filtered ? commitBase(copy.path) : work.head };
-    this.record.decide("Guardar a cópia interrompida", "Havia arquivos não registrados em " + work.workspace + ". Ela ficou como estava e a missão segue em outra cópia.");
-    this.onEvent({ type: "set-aside", workspace: work.workspace });
+    this.kept(work);
     await this.record.save();
   }
   async recover() {
@@ -154,24 +160,30 @@ class ReadinessLoop {
       this.record.decide("Retomar depois de interrupção", item ? "O item " + item.id + " volta para a fila; o último resultado aceito foi mantido." : "Chamada interrompida sem resultado.");
       this.state.inFlight = null;
     }
-    if (work && ownsSession(this.projectPath, work)) {
+    const own = Boolean(work) && ownsSession(this.projectPath, work), moved = own && projectRef(this.projectPath) !== work.projectRef;
+    if (own && (!moved || work.paths.length || headOf(work.workspace) !== work.head)) {
       if (headOf(work.workspace) !== work.head) throw stop("BLOCKED", "READINESS_WORKSPACE_CHANGED", "A cópia da missão foi alterada por fora: " + work.workspace);
-      if (projectRef(this.projectPath) !== work.projectRef) throw stop("BLOCKED", "READINESS_PROJECT_CHANGED", "O projeto mudou de commit ou branch. Decida o resultado pendente antes de continuar.");
+      if (moved) throw stop("BLOCKED", "READINESS_PROJECT_CHANGED", "O projeto mudou de commit ou branch. Decida o resultado pendente antes de continuar.");
       if (this.edited) throw stop("BLOCKED", "READINESS_WORKSPACE_CHANGED", "Alguém editou o resultado pendente em " + work.workspace + ". Aplique ou descarte em orchestrate --review antes de retomar.");
       // Only a mission that was killed leaves no offer to compare with. What is in the copy may be a gate's litter or
       // somebody's notes, so nothing is deleted: the mission goes on in another copy of the same commit.
-      if (!this.offered && git(work.workspace, "status", "--porcelain", "--ignored").trim()) await this.setAside();
+      if (!this.offered && this.dirty(work)) await this.setAside();
       else { git(work.workspace, "checkout", "-q", "--", "."); git(work.workspace, "clean", "-fdxq"); }
     } else {
       // First run, or the user applied or discarded the earlier result: start from the project as it is and prove it all again.
+      if (moved) { // nothing was corrected yet, so there is no result to decide about
+        if (this.dirty(work)) this.kept(work); else removeSessions(this.projectPath, [work]);
+        this.state.audited = null;
+      }
       await this.openWorkspace();
       if (work) {
         for (const item of this.state.items) if (item.source !== "gate" && ["resolved", "fixed"].includes(item.status)) item.status = "fixed";
         this.state.review = null; this.state.gates = {};
-        this.record.decide("Recomeçar da versão atual do projeto", "O resultado anterior foi aplicado ou descartado; as correções serão conferidas de novo.");
+        this.record.decide("Recomeçar da versão atual do projeto", (moved ? "O projeto mudou antes da primeira correção" : "O resultado anterior foi aplicado ou descartado") + "; tudo será conferido de novo.");
       }
     }
     await this.applyDecisions();
+    if (Object.values(this.state.gates).some(gate => gate.person)) this.state.gates = {}; // solved outside the copy, on the same commit
     for (const gate of this.config.gates) {
       const pending = this.state.attestations[gate.id];
       if (pending && pending.requirement !== requirementOf(gate)) { delete this.state.attestations[gate.id]; this.state.gates = {}; continue; }
@@ -214,6 +226,7 @@ class ReadinessLoop {
       if (result?.status === "failed") {
         if (!item) this.record.addItem({ source: "gate", gate: gate.id, area: gate.role, severity: gate.required ? "high" : "medium", title: "Gate reprovado: " + gate.title, detail: result.detail, files: result.files || [] });
         else { item.detail = result.detail; if (item.status === "resolved") { item.status = "open"; item.reopened = (item.reopened || 0) + 1; } }
+        if (result.person) this.state.items.find(entry => entry.gate === gate.id).status = "stuck"; // no agent can do it
       } else if (item && result?.status === "passed") { item.status = "resolved"; item.resolvedHead = result.head; }
     }
   }
@@ -419,6 +432,7 @@ class ReadinessLoop {
   }
   async waitForHuman(item, problem, plan) {
     const question = problem.code === "READINESS_QUESTION";
+    item.status = "open"; // if the request cannot be recorded, the item is still in the queue
     const request = await this.app.attention.add({ id: "attention-" + crypto.randomUUID(), type: question ? "DECISION" : "APPROVAL", projectId: this.record.projectId, missionId: this.record.id, severity: item.severity,
       title: item.id + ": " + item.title, message: question ? sanitizeDiagnostic(problem.question, { maxChars: 500 }) : "O plano altera caminhos que pedem decisão humana: " + problem.files.join(", "),
       context: plan ? sanitizeDiagnostic(plan.objective, { maxChars: 500 }) : undefined });
@@ -470,7 +484,7 @@ class ReadinessLoop {
   // A regression test is worth something only if it fails on the code from before the fix.
   async provesRegression(tests, head) {
     const gate = this.config.gates.find(entry => entry.id === "engineering.unit-tests" && entry.command);
-    if (!gate) return null;
+    if (!gate || this.state.gates[gate.id]?.status !== "passed") return null; // already failing before: another failure tells nothing
     const { workspace, head: before } = this.state.work;
     try {
       git(workspace, "checkout", "-q", head, "--", ...tests);
