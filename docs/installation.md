@@ -12,7 +12,7 @@ orquestrador-maestro install
 orquestrador-maestro verify
 ```
 
-A versão estável é a 1.3.1, no canal npm `latest`. A 1.5.0-rc.1 é uma versão de teste, no canal `next`. Veja [o que muda e como experimentar](releases/v1.5.0.md). A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. As versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
+A versão estável é a 1.3.1, no canal npm `latest`. A 1.5.0-rc.2 é uma versão de teste, no canal `next`. Veja [o que muda e como experimentar](releases/v1.5.0.md). A linha 0.x permanece no histórico; pré-releases continuam identificadas por seus canais próprios. As versões `1.2.1`, `1.2.0` e `1.2.0-rc.4` seguem publicadas e imutáveis. A branch canônica de desenvolvimento e publicação é `main`; `v1` permanece como referência de compatibilidade da linha 1.x.
 
 Precisa de Windows, Linux/macOS, clone, bootstrap, dry-run ou rollback? Continue neste guia. Depois de instalar, use o [guia operacional para IAs](ai-agent-operating-guide.md).
 
