@@ -11,11 +11,13 @@ function evaluate({ config, gates = {}, items = [], review = null, head }) {
   const failed = required.filter(gate => current(gate.id)?.status === "failed").map(gate => gate.id);
   const unproven = required.filter(gate => !failed.includes(gate.id) && !approved(current(gate.id))).map(gate => gate.id);
   const blocking = items.filter(item => isOpen(item) && item.source !== "gate" && config.severities.blocking.includes(item.severity)).map(item => item.id);
+  // A limitation somebody chose to keep does not block, but the result says so instead of a plain GO.
+  const accepted = items.filter(item => item.status === "accepted" && config.severities.blocking.includes(item.severity)).map(item => item.id);
   const reviewed = review?.head === head && review.valid === true;
   const reasons = [...failed.map(id => "GATE_FAILED:" + id), ...blocking.map(id => "FINDING_OPEN:" + id), ...(reviewed ? [] : ["INDEPENDENT_REVIEW_MISSING"]),
-    ...unproven.map(id => "GATE_UNPROVEN:" + id)];
-  const verdict = failed.length || blocking.length || !reviewed || !required.length ? "NO_GO" : unproven.length ? "GO_CONDITIONAL" : "GO";
-  return Object.freeze({ verdict, head, reasons: required.length ? reasons : [...reasons, "NO_REQUIRED_GATES"], failed, unproven, blocking, reviewed,
+    ...unproven.map(id => "GATE_UNPROVEN:" + id), ...accepted.map(id => "RISK_ACCEPTED:" + id)];
+  const verdict = failed.length || blocking.length || !reviewed || !required.length ? "NO_GO" : unproven.length || accepted.length ? "GO_CONDITIONAL" : "GO";
+  return Object.freeze({ verdict, head, reasons: required.length ? reasons : [...reasons, "NO_REQUIRED_GATES"], failed, unproven, blocking, accepted, reviewed,
     score: [failed.length, blocking.length, items.filter(isOpen).length] });
 }
 

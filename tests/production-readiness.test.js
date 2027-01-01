@@ -72,6 +72,7 @@ test("GO needs every gate proven on this commit, no blocking finding and an inde
   const item = { id: "R1", source: "audit", severity: "high" };
   for (const status of ["open", "stuck", "waiting_human", "disputed", "fixed"]) assert.equal(verdict({ items: [{ ...item, status }] }), "NO_GO", status);
   for (const status of ["resolved", "dismissed"]) assert.equal(verdict({ items: [{ ...item, status }] }), "GO", status);
+  assert.equal(verdict({ items: [{ ...item, status: "accepted" }] }), "GO_CONDITIONAL"); // somebody kept the limitation: never a plain GO
   assert.equal(verdict({ items: [{ ...item, severity: "low", status: "open" }] }), "GO");
   const none = config({ gates: Object.fromEntries(PROFILES.audit.required.map(id => [id, { required: false }])) });
   assert.equal(evaluate({ config: none, gates: {}, review, head: HEAD }).verdict, "NO_GO");
@@ -111,7 +112,7 @@ test("prompts fit the session limit and carry the business rules", () => {
   for (const text of [audit.auditTask({ config: value, roles: value.roles }), audit.reviewTask({ config: value, items: Array(8).fill(item) }), audit.researchTask({ config: value, item })])
     assert.ok(text.length <= 4000 && text.trim().endsWith("?"), text.length + text.slice(-40));
   assert.match(audit.auditTask({ config: config({ businessRules: ["Frete depois do desconto"] }), roles: ["product"] }), /Frete depois do desconto/);
-  assert.match(audit.reviewTask({ config: config(), items: [], known: [{ title: "Sem login", humanNote: "aceito na demonstração" }] }), /não repita mesmo com outras palavras: Sem login \(decisão do responsável: aceito na demonstração\)\./);
+  assert.match(audit.reviewTask({ config: config(), items: [], known: [{ title: "Sem login", humanNote: "aceito na demonstração" }] }), /Já decidido pelo responsável: aceito na demonstração \[sobre: Sem login\]\./);
   const known = Array(19).fill({ title: "t".repeat(160) });
   assert.ok(audit.auditTask({ config: value, roles: value.roles, known }).endsWith("Quais são os problemas?"));
   assert.match(audit.auditTask({ config: config(), roles: ["product"], known: [{ title: "Vaza pedidos" }] }), /não repita: Vaza pedidos\./);
@@ -169,6 +170,32 @@ test("a decision of the person reaches other findings about the same subject", (
   const item = (id, title, humanNote) => ({ id, title, detail: "d", attempts: [], humanNote });
   const items = [item("R1", "Sem login", "aceito na demonstração"), item("R2", "Qualquer nome serve")];
   const loop = new ReadinessLoop({ app: {}, projectPath: os.tmpdir(), profiles: [], record: { state: { config: config(), exhaustedModels: [], items } } });
-  assert.match(loop.itemTask(items[1]), /não pergunte de novo: Sem login: aceito na demonstração\./);
+  assert.match(loop.itemTask(items[1]), /não pergunte de novo: aceito na demonstração \[sobre: Sem login\]\./);
   assert.doesNotMatch(loop.itemTask(items[0]), /não pergunte de novo/);
+});
+
+test("refusing a plan keeps the defect blocking; only a reasoned answer accepts a limitation", async () => {
+  const decide = async (request, source = "audit") => {
+    const items = [{ id: "R1", title: "t", detail: "d", status: "waiting_human", attentionId: "a", source, severity: "critical", attempts: [] }];
+    const loop = new ReadinessLoop({ app: { store: { getAttention: async () => ({ status: "resolved", ...request }) } }, projectPath: os.tmpdir(), profiles: [], record: { state: { config: config(), exhaustedModels: [], items }, decide() {} } });
+    await loop.applyDecisions();
+    return items[0].status;
+  };
+  assert.equal(await decide({ type: "APPROVAL", decision: "approve", note: "pode" }), "open");
+  assert.equal(await decide({ type: "APPROVAL", decision: "reject", note: "não mexa aí" }), "stuck");
+  assert.equal(await decide({ type: "DECISION", decision: "reject", note: "demonstração" }), "accepted");
+  assert.equal(await decide({ type: "DECISION", decision: "reject" }), "stuck");
+  assert.equal(await decide({ type: "DECISION", decision: "reject", note: "demonstração" }, "gate"), "stuck");
+});
+
+test("accepted limitations always reach the reviewer, and no item is cut from the request", () => {
+  const note = "n".repeat(300), long = id => ({ id, title: "t".repeat(160), detail: "d".repeat(900), files: ["a".repeat(90)], humanNote: note, status: "open" });
+  const known = [...Array(9).fill().map((_, i) => ({ title: "Cupom " + i, humanNote: note, status: "resolved" })), ...Array(9).fill({ title: "x".repeat(160), status: "open" }),
+    { title: "Consulta sem login", humanNote: "demonstração", status: "accepted" }];
+  const value = config({ businessRules: Array(12).fill("r".repeat(300)), journeys: ["j".repeat(300)] });
+  const task = audit.reviewTask({ config: value, items: ["R1", "R2", "R3", "R4"].map(long), known });
+  assert.ok(task.length < 3800, String(task.length));
+  assert.match(task, /Limitações aceitas[^.]*demonstração \[sobre: Consulta sem login\]/);
+  assert.match(task, /\nR4: t+ \(a+\) — d{130} \(decisão do responsável: n{80}\)\nO projeto está correto agora\?$/);
+  assert.equal(audit.decisions(known).answered.split("n".repeat(160)).length, 2); // the same answer goes once
 });

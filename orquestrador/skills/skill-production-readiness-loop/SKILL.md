@@ -43,7 +43,7 @@ Use quando o pedido for deixar o projeto inteiro pronto. Para um defeito, uma re
 | Resultado | Significado |
 | --- | --- |
 | `GO` | Todos os gates obrigatórios têm prova no commit avaliado, sem impedimento aberto e com revisão independente |
-| `GO_CONDITIONAL` | Nada reprovado, mas falta prova externa, como um teste no ambiente de homologação |
+| `GO_CONDITIONAL` | Nada reprovado, mas falta prova externa, como um teste no ambiente de homologação, ou uma pessoa aceitou um risco |
 | `NO_GO` | Há gate reprovado, achado bloqueante ou falta a revisão independente |
 
 ## Verificação

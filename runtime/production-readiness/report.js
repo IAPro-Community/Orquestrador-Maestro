@@ -7,7 +7,7 @@ const VERDICT = { GO: "GO — todos os gates obrigatórios têm prova e a revis�
   GO_CONDITIONAL: "GO CONDICIONAL — nada reprovado, mas faltam provas que o Maestro não consegue obter sozinho", NO_GO: "NO-GO — há impedimento ou falta a revisão independente" };
 const STATUS = { passed: "aprovado", failed: "REPROVADO", unproven: "sem prova", attested: "confirmado por pessoa" };
 const ITEM = { open: "aberto", in_progress: "em andamento", fixed: "corrigido, falta revisão", resolved: "resolvido", stuck: "sem solução nas tentativas permitidas", waiting_human: "espera uma pessoa",
-  rejected: "recusado por uma pessoa", disputed: "contestado, falta revisão", dismissed: "descartado pelo revisor", recorded: "registrado, fora do escopo desta missão" };
+  accepted: "risco aceito por uma pessoa", disputed: "contestado, falta revisão", dismissed: "descartado pelo revisor", recorded: "registrado, fora do escopo desta missão" };
 const text = (value, maxChars = 300) => sanitizeDiagnostic(String(value ?? ""), { maxChars }).replaceAll("|", "\\|");
 
 function renderReport(missionId, state) {

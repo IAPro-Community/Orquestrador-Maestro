@@ -25,6 +25,8 @@ diga, com provas, se o projeto está pronto.
 5. **Falta de prova não é reprovação nem aprovação.** Gate obrigatório sem verificador fica `unproven` e leva a
    `GO_CONDITIONAL`. Uma pessoa pode atestá-lo, e o atestado vale só para aquele commit. Gate que falhou não pode
    ser atestado.
+   Uma limitação só deixa de bloquear quando uma pessoa a aceita com motivo; o veredito continua `GO_CONDITIONAL`, e
+   recusar um plano não conta como aceitar o defeito.
 6. **Resultado acumulado e revertível.** Cada item parte do último commit aceito. Se ele fizer falhar um gate que
    passava, o resultado do item é descartado e registrado como abordagem que falhou.
 7. **Autonomia autorizada por missão.** Uma confirmação mostra modelos, limites e gates. Dentro dela o Maestro aprova

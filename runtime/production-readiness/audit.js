@@ -28,17 +28,30 @@ function auditTask({ config, roles, known = [] }) {
     " Use critical ou high só se impedir o uso real em produção. Sem problemas, answer deve ser SEM ACHADOS. Quais são os problemas?").slice(0, 3900);
 }
 
-// known: what is already registered elsewhere, with what the person responsible decided about it.
+// What the person responsible decided, each answer once: accepted limitations first, so a length limit never drops them.
+function decisions(items, { accepted = 400, answered = 200 } = {}) {
+  const list = (chosen, limit) => {
+    const groups = new Map();
+    for (const item of chosen) groups.set(item.humanNote, [...(groups.get(item.humanNote) || []), item.title.slice(0, 90)]);
+    return [...groups].map(([note, titles]) => note.slice(0, 160) + " [sobre: " + titles.join("; ").slice(0, 280) + "]").join("; ").slice(0, limit);
+  };
+  const noted = items.filter(item => item.humanNote);
+  return { accepted: list(noted.filter(item => item.status === "accepted").reverse(), accepted), answered: list(noted.filter(item => item.status !== "accepted").reverse(), answered) };
+}
+
+// known: what is already registered elsewhere and what the person decided about it.
 function reviewTask({ config, items, known = [] }) {
-  const decided = item => item.humanNote ? " (decisão do responsável: " + item.humanNote.slice(0, 200) + ")" : "";
-  const others = known.map(item => item.title.slice(0, 120) + decided(item)).join("; ").slice(0, 500);
-  const list = items.map(item => item.id + ": " + item.title + (item.files?.length ? " (" + item.files.slice(0, 3).join(", ") + ")" : "") + " — " + item.detail.slice(0, 180) + decided(item));
+  const decided = item => item.humanNote ? " (decisão do responsável: " + item.humanNote.slice(0, 80) + ")" : "";
+  const others = known.filter(item => !item.humanNote).map(item => item.title.slice(0, 100)).join("; ").slice(0, 200), person = decisions(known);
+  const list = items.map(item => item.id + ": " + item.title.slice(0, 110) + (item.files?.length ? " (" + item.files.slice(0, 2).join(", ").slice(0, 90) + ")" : "") + " — " + item.detail.slice(0, 130) + decided(item));
   return ("Revisão independente, somente leitura, feita por quem não escreveu o código. Não planeje alterações. " + RULES +
-    (config.businessRules.length ? "Regras de negócio: " + config.businessRules.join("; ").slice(0, 500) + ". " : "") +
-    (config.journeys.length ? "Jornadas críticas: " + config.journeys.join("; ").slice(0, 300) + ". " : "") +
+    (config.businessRules.length ? "Regras de negócio: " + config.businessRules.join("; ").slice(0, 400) + ". " : "") +
+    (config.journeys.length ? "Jornadas críticas: " + config.journeys.join("; ").slice(0, 200) + ". " : "") +
     "Em answer, escreva uma linha por item abaixo: ITEM | id | VERIFICADO, REABERTO ou DESCARTADO | motivo. " +
     "VERIFICADO: o código atual resolve. REABERTO: não resolve ou quebra outra coisa. DESCARTADO: o problema nunca existiu. " +
     "Depois, só para problema novo critical ou high: " + FINDING + "." + (others ? " Já registrados, não repita mesmo com outras palavras: " + others + "." : "") +
+    (person.accepted ? " Limitações aceitas pelo responsável, não são problema novo, e um item abaixo sobre o mesmo assunto é DESCARTADO: " + person.accepted + "." : "") +
+    (person.answered ? " Já decidido pelo responsável: " + person.answered + "." : "") +
     " Sem itens e sem problema novo, answer deve ser SEM ACHADOS.\nItens:\n" +
     (list.join("\n") || "nenhum") ).slice(0, 3800) + "\nO projeto está correto agora?";
 }
@@ -77,4 +90,4 @@ const validAudit = answer => /SEM ACHADOS/i.test(String(answer)) || parseFinding
 const parseAlternatives = answer => rows(answer, "ALTERNATIVA").filter(parts => parts.length >= 3).slice(0, 5)
   .map(parts => ({ name: clean(parts[1], 120), why: clean(parts[2], 300), risk: clean(parts[3] ?? "", 200) }));
 
-module.exports = { groupRoles, auditTask, reviewTask, researchTask, parseFindings, parseReview, validAudit, parseAlternatives };
+module.exports = { decisions, groupRoles, auditTask, reviewTask, researchTask, parseFindings, parseReview, validAudit, parseAlternatives };

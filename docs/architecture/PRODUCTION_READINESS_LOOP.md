@@ -37,6 +37,19 @@ DISCOVERING → VERIFYING → AUDITING ─┐
   correção.
 - **Progresso** é a tupla (gates obrigatórios reprovados, achados bloqueantes, itens abertos). Sem melhora em
   `maxRoundsWithoutProgress` rodadas, a missão para.
+- **Item contestado** é aquele em que o planejador não achou o que mudar, em geral porque outra correção já o resolveu.
+  Quem decide é o revisor: confirma, reabre ou descarta. Um gate só fecha pelo próprio comando.
+- **Reserva de revisão.** Depois do primeiro item da rodada, o ciclo para de corrigir quando as chamadas restantes só
+  bastam para revisar. Correção sem revisão não vale como prova.
+- **Rodada interrompida** por pausa continua com o mesmo número. Só rodadas encerradas gastam `maxRounds`.
+- **Conta indisponível por um momento** é tentada de novo após 5, 20 e 60 segundos. Falta de cota, de login ou de modelo
+  passa direto para o próximo perfil.
+- **Recusar um plano não aceita o defeito**: o item continua bloqueando. Aceitar a limitação exige resposta explícita com
+  motivo (`DECISION` resolvida com `reject` e nota), não vale para gates e limita o veredito a `GO_CONDITIONAL`, com
+  `RISK_ACCEPTED:<item>` entre os motivos.
+- **Decisões de uma pessoa** seguem para a correção e a revisão dos outros itens, para o mesmo assunto não voltar com
+  outro título. As limitações aceitas têm espaço reservado no pedido, e respostas iguais entram uma vez só. Cada
+  pedido de revisão leva até quatro itens, para que nenhum fique cortado.
 
 ## Papéis
 
@@ -91,7 +104,10 @@ mudam com outro `schemaVersion`. `proof.mission` resume Runs e não é o veredit
 4. Mudanças em dependências, configuração de build e testes existentes ficam para uma pessoa.
 5. Não há execução paralela de correções.
 6. Validação visual depende de um comando do projeto, como Playwright. Não há modelo de visão no ciclo.
-7. O diff acumulado precisa caber no limite de aplicação. Em projetos grandes, divida por objetivo.
+7. A deduplicação de achados depende de o modelo seguir o pedido de não repetir. Dois achados com títulos diferentes sobre
+   o mesmo problema ainda podem custar uma chamada cada.
+8. Sem `journeys` e `businessRules` claros, a auditoria tende a apontar funcionalidade ausente como defeito.
+9. O diff acumulado precisa caber no limite de aplicação. Em projetos grandes, divida por objetivo.
 
 ## Evolução proposta
 

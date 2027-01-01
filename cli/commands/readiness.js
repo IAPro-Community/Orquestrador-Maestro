@@ -25,7 +25,7 @@ function projectFacts(projectPath) {
 
 // A person answers everything that waited, together.
 async function answerPending(app, mission, ask, log) {
-  const { attestations, work } = readinessOf(mission);
+  const { attestations, work, items } = readinessOf(mission);
   const pending = [];
   for (const entry of await app.store.listAttention({ projectId: mission.projectId, status: "pending" })) {
     if (entry.missionId !== mission.id) continue;
@@ -39,8 +39,13 @@ async function answerPending(app, mission, ask, log) {
   for (const entry of pending) {
     log("• " + (entry.title || entry.id) + "\n  " + entry.message + (entry.context ? "\n  " + entry.context : ""));
     if (entry.type === "DECISION") {
-      const reply = await ask("  Sua resposta [sem segredos, Enter deixa pendente]: ");
-      if (reply) await app.attention.resolve(entry.id, { decision: "approve", resolvedBy: "terminal", note: reply.slice(0, 500) });
+      const reply = await ask("  Sua resposta [sem segredos; `aceitar: motivo` mantém como está; Enter deixa pendente]: ");
+      const accept = /^aceitar\b[\s:,-]*(.*)$/is.exec(reply || "");
+      if (accept) {
+        const item = items.find(value => value.attentionId === entry.id);
+        if (!accept[1] || item?.source === "gate") { log(accept[1] ? "  Um gate não pode ser aceito assim. A pendência continua." : "  Sem o motivo a pendência continua."); continue; }
+        await app.attention.resolve(entry.id, { decision: "reject", resolvedBy: "terminal", note: accept[1].slice(0, 500) });
+      } else if (reply) await app.attention.resolve(entry.id, { decision: "approve", resolvedBy: "terminal", note: reply.slice(0, 500) });
       continue;
     }
     const answer = await ask("  [aprovar/recusar/Enter deixa pendente] ");

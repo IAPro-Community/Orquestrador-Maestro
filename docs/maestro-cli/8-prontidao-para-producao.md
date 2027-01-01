@@ -31,6 +31,7 @@ A tela mostra gates, modelos e limites. Responda `sim` para autorizar a missão 
 4. **Nova medição.** Se a correção fizer falhar um gate que passava, ela é descartada e registrada como tentativa que
    não deu certo. A tentativa seguinte compara alternativas antes.
 5. **Revisão independente.** Confirma, reabre ou descarta cada item.
+   As últimas chamadas do orçamento ficam guardadas para esta etapa.
 6. **Decisão.** Encerra ou começa outra rodada.
 
 ## Resultado
@@ -38,7 +39,7 @@ A tela mostra gates, modelos e limites. Responda `sim` para autorizar a missão 
 | Veredito | Quer dizer | Código de saída |
 | --- | --- | --- |
 | `GO` | Todos os gates obrigatórios têm prova e a revisão não deixou impedimento | 0 |
-| `GO_CONDITIONAL` | Nada reprovado, mas falta uma prova que só você pode dar | 2 |
+| `GO_CONDITIONAL` | Nada reprovado, mas falta uma prova que só você pode dar, ou você aceitou um risco | 2 |
 | `NO_GO` | Há impedimento, ou a missão parou antes de terminar | 1 |
 
 O relatório fica em `.orquestrador/runtime/<missão>-report.md`. Para conferir e aplicar as correções, use o comando
@@ -62,7 +63,9 @@ As perguntas esperam o fim, e o resto do trabalho continua. Ao retomar, elas apa
 
 - um gate sem comando, que você confirma dizendo como conferiu. A confirmação vale só para aquele commit;
 - um plano que altera migrações, infraestrutura ou outro caminho de `humanApprovalPaths`;
-- uma regra de negócio que o projeto não deixa clara.
+- uma regra de negócio que o projeto não deixa clara. Aqui você escreve a resposta, e ela vale também para os outros itens
+  sobre o mesmo assunto. Para manter uma limitação, responda `aceitar: motivo`. O risco fica no relatório e o resultado
+  passa a ser no máximo `GO_CONDITIONAL`.
 
 ## Por que parou
 
@@ -70,6 +73,7 @@ As perguntas esperam o fim, e o resto do trabalho continua. Ao retomar, elas apa
 | --- | --- |
 | `READINESS_EXTERNAL_EVIDENCE` | Retome e confirme os gates, ou configure comandos para eles |
 | `READINESS_WAITING_HUMAN` | Retome e responda às pendências |
+| `READINESS_RISK_ACCEPTED` | Não falta prova. Confira no relatório os riscos que você aceitou e aplique o resultado |
 | `READINESS_NOT_READY` | Leia as pendências do relatório; as tentativas permitidas acabaram |
 | `READINESS_STAGNATION` | Houve rodadas sem melhora. Corrija o item apontado ou mude a abordagem |
 | `CALL_BUDGET_EXHAUSTED`, `ROUND_BUDGET_EXHAUSTED`, `DURATION_BUDGET_EXHAUSTED`, `COST_BUDGET_EXHAUSTED`, `TOKEN_BUDGET_EXHAUSTED` | Confira o que já foi feito e aumente o limite, se valer a pena |
