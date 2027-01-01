@@ -7,6 +7,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { normalizeConfig, assertModels, evaluate, improved, detectProfile, renderReport, PROFILES, GATES } = require("../runtime/production-readiness");
 const { runGates, gateInputs, regressions } = require("../runtime/production-readiness/gates");
+const { ReadinessLoop } = require("../runtime/production-readiness");
 const audit = require("../runtime/production-readiness/audit");
 
 const HEAD = "a".repeat(40);
@@ -110,6 +111,7 @@ test("prompts fit the session limit and carry the business rules", () => {
   for (const text of [audit.auditTask({ config: value, roles: value.roles }), audit.reviewTask({ config: value, items: Array(8).fill(item) }), audit.researchTask({ config: value, item })])
     assert.ok(text.length <= 4000 && text.trim().endsWith("?"), text.length + text.slice(-40));
   assert.match(audit.auditTask({ config: config({ businessRules: ["Frete depois do desconto"] }), roles: ["product"] }), /Frete depois do desconto/);
+  assert.match(audit.reviewTask({ config: config(), items: [], known: [{ title: "Sem login", humanNote: "aceito na demonstração" }] }), /não repita mesmo com outras palavras: Sem login \(decisão do responsável: aceito na demonstração\)\./);
   const known = Array(19).fill({ title: "t".repeat(160) });
   assert.ok(audit.auditTask({ config: value, roles: value.roles, known }).endsWith("Quais são os problemas?"));
   assert.match(audit.auditTask({ config: config(), roles: ["product"], known: [{ title: "Vaza pedidos" }] }), /não repita: Vaza pedidos\./);
@@ -148,4 +150,25 @@ test("the report says what was not proven", () => {
     nextAction: "x", gates: { "engineering.unit-tests": { status: "unproven", detail: "Sem verificação automática." } }, rounds: [], decisions: [],
     items: [{ id: "R1", severity: "high", title: "a | b", status: "resolved", attempts: [], regressionProof: false }] });
   assert.match(text, /GO CONDICIONAL/); assert.match(text, /sem prova/); assert.match(text, /passa mesmo sem a correção/); assert.match(text, /a \\\| b/); assert.match(text, /1 chamadas sem medição/);
+});
+
+test("a momentary lack of accounts is waited out; spent quota changes the model at once", async () => {
+  const role = model => ({ provider: "claude", model });
+  const profiles = [["a", "opus"], ["b", "sonnet"]].map(([id, model]) => ({ id, planner: role(model), executor: role("haiku"), reviewer: role("revisor") }));
+  const make = () => new ReadinessLoop({ app: {}, projectPath: os.tmpdir(), profiles, retryWaits: [1, 1, 1],
+    record: { state: { config: config(), exhaustedModels: [] }, decide() {}, save: async () => {} } });
+  const play = async answers => { const used = [], loop = make(); await loop.withFallback(async profile => { used.push(profile.id); return { failure: answers.shift() ?? null }; }); return used.join(""); };
+  assert.equal(await play(["ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE"]), "aaaa");
+  assert.equal(await play(["ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE", "ACCOUNT_UNAVAILABLE"]), "aaaab");
+  assert.equal(await play(["PROVIDER_EXECUTION_FAILED", "PROVIDER_EXECUTION_FAILED"]), "aab");
+  assert.equal(await play(["PROVIDER_QUOTA_OR_RATE_LIMIT"]), "ab");
+  await assert.rejects(make().withFallback(async () => ({ failure: "PROVIDER_AUTH_REQUIRED" })), { code: "READINESS_PROVIDERS_EXHAUSTED" });
+});
+
+test("a decision of the person reaches other findings about the same subject", () => {
+  const item = (id, title, humanNote) => ({ id, title, detail: "d", attempts: [], humanNote });
+  const items = [item("R1", "Sem login", "aceito na demonstração"), item("R2", "Qualquer nome serve")];
+  const loop = new ReadinessLoop({ app: {}, projectPath: os.tmpdir(), profiles: [], record: { state: { config: config(), exhaustedModels: [], items } } });
+  assert.match(loop.itemTask(items[1]), /não pergunte de novo: Sem login: aceito na demonstração\./);
+  assert.doesNotMatch(loop.itemTask(items[0]), /não pergunte de novo/);
 });

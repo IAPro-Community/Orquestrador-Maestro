@@ -54,6 +54,7 @@ else if (ask.startsWith("Auditoria de prontidão")) {
   say("audit", answer(product && scenario !== "clean-audit" ? [
     "ACHADO | high | product | src/cart.js | Frete grátis ignora o desconto | total de 200 reais com cupom de 10 reais deveria cobrar frete, mas a função decide pelo subtotal. Os testes passam porque não usam cupom.",
     "ACHADO | high | ux | public/app.js | Carrinho vazio fica em branco | describeCart([]) devolve texto vazio e a pessoa não sabe o que fazer.",
+    "ACHADO | high | security | src/orders.js | Pedido de outro cliente visível | findOrder ignora o cliente.",
     "ACHADO | low | ux | public/index.html | Texto de ajuda do cupom | o campo só tem placeholder."
   ] : ["SEM ACHADOS"]));
 } else if (ask.startsWith("Revisão independente")) {
@@ -66,6 +67,7 @@ else {
   const plan = (objective, files, create = []) => JSON.stringify({ objective, files, ...(create.length ? { create: create.filter(file => !fs.existsSync(file)) } : {}), constraints: ["Menor mudança"], acceptanceCriteria: ["Problema resolvido"] });
   const title = ask.match(/que o resolva: (.*?)\. /)?.[1] || "";
   if (scenario === "question" && /Carrinho/.test(title) && !ask.includes("Decisão do responsável: Mostrar a mensagem")) { say("plan", JSON.stringify({ question: "Que mensagem mostrar no carrinho vazio?" })); return; }
+  if (/Pedido de outro/.test(title)) { say("plan", answer(["O pedido já é conferido pelo cliente em src/orders.js."])); return; } // solved by the gate's own item
   say("plan", /isolamento|Autenticação/.test(title) ? plan("Conferir o dono do pedido", ["src/orders.js"], ["test/isolation.test.js"])
     : /Frete/.test(title) ? plan("Decidir o frete depois do desconto", ["src/cart.js"], ["test/shipping.test.js"])
     : /Carrinho/.test(title) ? plan("Explicar o carrinho vazio", ["public/app.js"])

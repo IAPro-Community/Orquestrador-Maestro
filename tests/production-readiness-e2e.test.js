@@ -38,6 +38,8 @@ test("takes the demo from known defects to GO, with the last proof given by a pe
   // The independent reviewer sent one item back and only then accepted it.
   assert.deepEqual(empty.attempts.map(entry => entry.failure), ["REVIEW_REOPENED"]);
   assert.equal(empty.status, "resolved");
+  // Already solved by the item of the security gate: nothing to edit, and the reviewer confirmed it.
+  assert.deepEqual([item(state, "Pedido de outro").status, item(state, "Pedido de outro").attempts], ["resolved", []]);
   assert.equal(item(state, "Texto de ajuda").status, "recorded");
   assert.match(fs.readFileSync(path.join(f.home, "item-prompts.log"), "utf8"), /já falharam, não repita: GATE_REGRESSION/);
   assert.equal(state.phase, "BLOCKED"); assert.equal(state.reason, "READINESS_EXTERNAL_EVIDENCE"); assert.equal(state.verdict.verdict, "GO_CONDITIONAL");
@@ -118,6 +120,10 @@ test("moves to the fallback profile when quota ends, and pauses when there is no
   assert.equal(status(f).readiness.reason, "READINESS_PROVIDERS_EXHAUSTED");
   assert.equal(status(f).readiness.phase, "PAUSED");
   assert.equal(item(status(f).readiness, "Acessibilidade").attempts.length, 0); // no quota says nothing about the item
+  // Going on without a new profile asks the same model again: the quota may be back.
+  const spent = status(f).readiness.usage.calls;
+  assert.match(run(f, { args: ["--profile-file", f.profile, "--mission", status(f).missionId] }).out, /Modelo indisponível: claude\/claude-opus-5-6/);
+  assert.ok(status(f).readiness.usage.calls > spent);
   const profiles = path.join(f.home, ".orquestrador/profiles");
   fs.mkdirSync(profiles, { recursive: true });
   const raw = JSON.parse(fs.readFileSync(f.profile, "utf8"));

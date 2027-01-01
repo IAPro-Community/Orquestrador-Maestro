@@ -28,14 +28,18 @@ function auditTask({ config, roles, known = [] }) {
     " Use critical ou high só se impedir o uso real em produção. Sem problemas, answer deve ser SEM ACHADOS. Quais são os problemas?").slice(0, 3900);
 }
 
-function reviewTask({ config, items }) {
-  const list = items.map(item => item.id + ": " + item.title + (item.files?.length ? " (" + item.files.slice(0, 3).join(", ") + ")" : "") + " — " + item.detail.slice(0, 220));
+// known: what is already registered elsewhere, with what the person responsible decided about it.
+function reviewTask({ config, items, known = [] }) {
+  const decided = item => item.humanNote ? " (decisão do responsável: " + item.humanNote.slice(0, 200) + ")" : "";
+  const others = known.map(item => item.title.slice(0, 120) + decided(item)).join("; ").slice(0, 500);
+  const list = items.map(item => item.id + ": " + item.title + (item.files?.length ? " (" + item.files.slice(0, 3).join(", ") + ")" : "") + " — " + item.detail.slice(0, 180) + decided(item));
   return ("Revisão independente, somente leitura, feita por quem não escreveu o código. Não planeje alterações. " + RULES +
-    (config.businessRules.length ? "Regras de negócio: " + config.businessRules.join("; ").slice(0, 700) + ". " : "") +
-    (config.journeys.length ? "Jornadas críticas: " + config.journeys.join("; ").slice(0, 500) + ". " : "") +
+    (config.businessRules.length ? "Regras de negócio: " + config.businessRules.join("; ").slice(0, 500) + ". " : "") +
+    (config.journeys.length ? "Jornadas críticas: " + config.journeys.join("; ").slice(0, 300) + ". " : "") +
     "Em answer, escreva uma linha por item abaixo: ITEM | id | VERIFICADO, REABERTO ou DESCARTADO | motivo. " +
     "VERIFICADO: o código atual resolve. REABERTO: não resolve ou quebra outra coisa. DESCARTADO: o problema nunca existiu. " +
-    "Depois, só para problema novo critical ou high: " + FINDING + ". Sem itens e sem problema novo, answer deve ser SEM ACHADOS.\nItens:\n" +
+    "Depois, só para problema novo critical ou high: " + FINDING + "." + (others ? " Já registrados, não repita mesmo com outras palavras: " + others + "." : "") +
+    " Sem itens e sem problema novo, answer deve ser SEM ACHADOS.\nItens:\n" +
     (list.join("\n") || "nenhum") ).slice(0, 3800) + "\nO projeto está correto agora?";
 }
 
