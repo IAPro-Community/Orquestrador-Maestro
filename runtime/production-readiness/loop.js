@@ -178,7 +178,7 @@ class ReadinessLoop {
     this.state.gates = await this.gates({ config: this.config, workspace: work.workspace, dependencyRoot: this.projectPath, head: work.head, round: this.state.round,
       attestations: this.state.attestations, signal: this.signal, deadline, onGate: gate => this.onEvent({ type: "gate", gate }) });
     for (const result of Object.values(this.state.gates)) {
-      await this.record.evidence("readiness-gate", result.id + ": " + result.status + " — " + result.detail, { gate: result.id, status: result.status, head: result.head, evidence: result.evidence, command: result.command, exitCode: result.exitCode, durationMs: result.durationMs }, 
+      await this.record.evidence("readiness-gate", result.id + ": " + result.status + " — " + result.detail, { gate: result.id, status: result.status, head: result.head, evidence: result.evidence, command: result.command, exitCode: result.exitCode, durationMs: result.durationMs },
         ["passed", "attested"].includes(result.status) ? result.id : undefined);
     }
     this.syncGateItems();
