@@ -18,7 +18,8 @@ Use quando o pedido for deixar o projeto inteiro pronto. Para um defeito, uma re
 1. Leia `AGENTS.md`, a documentação e os scripts do projeto. Confirme que a pasta é a raiz de um repositório Git.
 2. Crie ou revise `.orquestrador/production-readiness.json` a partir de [exemplos](references/configuracao.md). Declare as
    regras de negócio e as jornadas: é com elas que a auditoria acha defeitos que os testes não mostram.
-3. Ligue cada gate obrigatório a um comando que o prove. Sem comando, ele fica "sem prova" e impede o `GO`.
+3. Ligue cada gate obrigatório a um comando que o prove. Não precisam de comando os que o Maestro confere
+   (`security.secrets` e `operations.runbook`) nem os que uma pessoa vai confirmar. Sem nenhuma prova, o gate impede o `GO`.
 4. Se você tem acesso à web, pesquise antes as dúvidas técnicas e ponha as conclusões em `references`. Os agentes da
    missão não acessam a internet.
 5. Inicie, em um terminal, e confirme os limites mostrados:

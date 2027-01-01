@@ -153,6 +153,10 @@ test("files behind a gate command are protected, also through npm scripts", () =
   assert.ok(names.includes("tools/isolation.js") && names.includes("checks/extra.js"), names.join());
   const around = gateInputs(config({}, { test: "node main.js" }), { scripts: { pretest: "node preflight.js", test: "node main.js", posttest: "node after.js" } });
   assert.ok(["preflight.js", "main.js", "after.js"].every(name => around.includes(name)), around.join());
+  for (const command of ["npm --silent run readiness", "npm run --loglevel silent readiness", "yarn readiness", "pnpm -s run readiness"])
+    assert.ok(gateInputs(config({ gates: { "produto.regra": { command } } }), { scripts: { readiness: "node guard.js" } }).includes("guard.js"), command);
+  for (const command of ["npm --prefix web run check", "npm run check -w web", "pnpm --filter web check"]) assert.throws(() => config({ gates: { "produto.regra": { command } } }), /outro pacote/, command);
+  assert.ok(config({ gates: { "produto.regra": { command: "npm run check -- -w 2" } } }));
   const of = command => gateInputs(config({ gates: { "produto.regra": { command } } })).filter(name => /verif|dados/.test(name));
   assert.deepEqual(of("node verify"), ["verify", "verify.js"]);
   assert.ok(of("bash -x verify").includes("verify") && of("node --require ./verifica.js verify dados").includes("verify"));
@@ -462,14 +466,16 @@ test("without a sandbox a check finds the installed packages, and the project's 
   execFileSync("git", ["init", "-q"], { cwd: copy }); execFileSync("git", ["add", "."], { cwd: copy });
   write(project, "node_modules/dep/index.js", "module.exports = 'dep';\n"); write(project, "node_modules/@x/y/index.js", "module.exports = 'y';\n"); write(project, "node_modules/.bin/tool", "x");
   fs.symlinkSync(path.join(project, "packages/own"), path.join(project, "node_modules/own"), "junction");
+  for (const [base, text] of [[project, "original"], [copy, "corrigido"]]) write(base, "index.js", "module.exports = '" + text + "';\n");
+  fs.symlinkSync(project, path.join(project, "node_modules/raiz"), "junction"); // a project that installs itself
   const cleanup = linkDependencies(project, copy);
   fs.writeFileSync(path.join(copy, "node_modules/.novo"), "x"); // what a tool creates stays in the copy
-  const out = execFileSync(process.execPath, ["-p", "[require('dep'), require('@x/y'), require('own')].join()"], { cwd: copy, encoding: "utf8" }).trim();
-  assert.equal(out, "dep,y,corrigido");
+  const out = execFileSync(process.execPath, ["-p", "[require('dep'), require('@x/y'), require('own'), require('raiz')].join()"], { cwd: copy, encoding: "utf8" }).trim();
+  assert.equal(out, "dep,y,corrigido,corrigido");
   assert.ok(fs.existsSync(path.join(copy, "node_modules/.bin/tool")));
   cleanup();
   assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
-  assert.deepEqual(fs.readdirSync(path.join(project, "node_modules")).sort(), [".bin", "@x", "dep", "own"]);
+  assert.deepEqual(fs.readdirSync(path.join(project, "node_modules")).sort(), [".bin", "@x", "dep", "own", "raiz"]);
   assert.ok(fs.existsSync(path.join(project, "node_modules/dep/index.js")) && fs.existsSync(path.join(copy, "packages/own/index.js")));
   linkDependencies(undefined, copy)();
   // Its import would leave the copy, also from inside another package.

@@ -460,7 +460,7 @@
       "description": "Conduz um projeto até a prontidão comprovada para produção, com auditoria, correção, revisão independente, gates com evidência e veredito GO, GO CONDICIONAL ou NO-GO.",
       "source": "maestro",
       "relativePath": "orquestrador/skills/skill-production-readiness-loop",
-      "contentHash": "8558f850c2fdad19e05aeded03cd60f08e20475f3c8abbf79e8ba1c21fdb8f9c"
+      "contentHash": "5ed0c4ec50b91809f28152e1ef6b058deec105c6220f3c905295325d45616c4d"
     },
     {
       "id": "skill-quality-gate",

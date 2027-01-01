@@ -103,12 +103,12 @@ function assertNoWayBack(folders, project) {
     if (used) throw new Error("O pacote instalado " + path.basename(dir) + " usa " + used + ", que é deste projeto. Sem bubblewrap a verificação leria o código original, não a cópia.");
   }
 }
-// Where a link leads inside the project, outside its installed packages; null for anything else.
+// Where a link leads inside the project ("." is its root), outside its installed packages; null for anything else.
 function ownPath(project, link) {
   let real;
   try { real = fs.realpathSync(link); } catch { return null; }
-  const inside = path.relative(project, real);
-  return inside && !path.isAbsolute(inside) && !inside.split(path.sep).some(part => part === ".." || part === "node_modules") ? inside : null;
+  const inside = path.relative(project, real) || ".";
+  return !path.isAbsolute(inside) && !inside.split(path.sep).some(part => part === ".." || part === "node_modules") ? inside : null;
 }
 function linkDependencies(projectPath, treePath) {
   const folders = dependencyFolders(projectPath, treePath);

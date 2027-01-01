@@ -71,15 +71,21 @@ test("takes the demo from known defects to GO, with the last proof given by a pe
 });
 
 test("survives a killed process and never gets the spent calls back", options, async t => {
-  const f = demo("hang"); t.after(f.cleanup);
+  const f = demo("hang"), marker = path.join(f.home, "editing"), pid = () => fs.existsSync(marker) ? Number(fs.readFileSync(marker, "utf8")) : 0;
+  // The scripted agent has its own process group: it is ended by its number, also when an assertion fails.
+  const end = () => { if (pid()) try { process.kill(pid(), "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; } };
+  t.after(() => { end(); f.cleanup(); });
   const child = spawn(process.execPath, [cli, ...SKILL, "--profile-file", f.profile], { cwd: f.root, env: f.env, stdio: ["pipe", "ignore", "ignore"], detached: true });
   child.stdin.write("sim\n");
   const limit = Date.now() + 600000;
-  while (!fs.existsSync(path.join(f.home, "editing"))) { assert.ok(Date.now() < limit, "the executor never started"); await new Promise(resolve => setTimeout(resolve, 200)); }
+  while (!pid()) { assert.ok(Date.now() < limit, "the executor never started"); await new Promise(resolve => setTimeout(resolve, 200)); }
   const closed = new Promise(resolve => child.on("close", resolve));
   process.kill(-child.pid, "SIGKILL");
   await closed;
-  spawnSync("pkill", ["-KILL", "-f", f.home]);
+  end();
+  const gone = () => { try { process.kill(pid(), 0); return false; } catch { return true; } }, until = Date.now() + 10000;
+  while (!gone()) { assert.ok(Date.now() < until, "the scripted agent is still running"); await new Promise(resolve => setTimeout(resolve, 50)); }
+  fs.rmSync(marker);
   const { missionId, readiness } = status(f);
   assert.equal(readiness.phase, "IMPLEMENTING");
   assert.ok(readiness.inFlight.itemId);

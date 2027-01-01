@@ -26,7 +26,7 @@ const emptyOk = () => /Seu carrinho está vazio/.test(read("public/app.js"));
 if (scenario === "quota" && model === "claude-opus-5-6") { console.error("429 quota exceeded"); process.exit(1); }
 
 if (editable.length) {
-  if (scenario === "hang") { fs.writeFileSync(path.join(home, "editing"), ""); setInterval(() => {}, 1000); return; }
+  if (scenario === "hang") { fs.writeFileSync(path.join(home, "editing"), String(process.pid)); setInterval(() => {}, 1000); return; }
   const write = (file, text) => { if (!editable.includes(file)) process.exit(41); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text);
     emit({ type: "assistant", message: { model, role: "assistant", content: [{ type: "tool_use", name: "Edit", input: { file_path: path.resolve(file) } }] } }); };
   const test = (name, body) => "\"use strict\";\nconst test = require(\"node:test\");\nconst assert = require(\"node:assert/strict\");\ntest(" + JSON.stringify(name) + ", () => { " + body + " });\n";

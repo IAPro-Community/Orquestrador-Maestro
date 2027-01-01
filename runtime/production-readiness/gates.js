@@ -54,6 +54,13 @@ function runnerScript(command) {
   }
   return [];
 }
+// The scripts a package manager is asked for, whatever options come with them: every word that is the name of a script
+// counts, because protecting one too many costs nothing.
+function packageScripts(command, scripts = {}) {
+  const [tool, ...rest] = parseShellCommand(command);
+  if (!/^(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?$/i.test(path.posix.basename(String(tool || "").replaceAll("\\", "/")))) return [];
+  return rest.map(word => word === "t" || word === "tst" ? "test" : word).filter(word => typeof scripts?.[word] === "string");
+}
 // Files a gate command names, and those its npm script names: the proof must not be edited by the work it judges.
 function gateInputs(config, packageJson = {}) {
   const names = new Set();
@@ -62,9 +69,8 @@ function gateInputs(config, packageJson = {}) {
       let inputs = [];
       try { inputs = [...checkInputNames(part.trim()), ...runnerScript(part.trim())]; } catch { /* an unreadable command names nothing */ }
       for (const file of inputs) names.add(path.posix.normalize(file.replaceAll("\\", "/")));
-      const script = part.trim().match(/^npm (?:run (?:-s |--silent )?)?([\w:.-]+)/)?.[1];
       // npm runs pre and post by itself, and a failure there fails the gate.
-      if (script && depth < 4) for (const name of ["pre" + script, script, "post" + script]) if (typeof packageJson.scripts?.[name] === "string") read(packageJson.scripts[name], depth + 1);
+      if (depth < 4) for (const script of packageScripts(part.trim(), packageJson.scripts)) for (const name of ["pre" + script, script, "post" + script]) if (typeof packageJson.scripts?.[name] === "string") read(packageJson.scripts[name], depth + 1);
     }
   };
   for (const gate of config.gates) if (gate.command) read(gate.command);

@@ -47,6 +47,8 @@ function paths(value, where) {
 }
 // Commands run without a shell, so an operator would become an argument: "a && b" would run only "a" and pass.
 const shellOperator = command => /[;&|<>`\r\n]|\$\(/.test(command.replace(/"(?:\\"|[^"])*"|'[^']*'/g, ""));
+// The scripts of another folder would run without being protected.
+const otherPackage = command => /^(?:npm|pnpm|yarn|bun)\b/i.test(command) && /\s(?:--prefix|-C|--dir|--cwd|-w|--workspaces?|-ws|--filter|-F|-r|--recursive|workspaces?)(?:[=\s]|$)/.test(command.split(/\s--\s/)[0]);
 function choice(value, allowed, where) {
   if (!allowed.includes(value)) throw invalid(where + " aceita: " + allowed.join(", ") + ".");
   return value;
@@ -75,6 +77,7 @@ function normalizeConfig(raw = {}, { project = {} } = {}) {
       [command] = texts([own.command], "gates." + id + ".command", { chars: 500 });
       if (isDeniedCommand(command)) throw invalid("gates." + id + ".command é proibido pela política do Maestro.");
       if (shellOperator(command)) throw invalid("gates." + id + ".command roda sem shell: junte comandos, redirecionamentos e pipes em um script do projeto.");
+      if (otherPackage(command)) throw invalid("gates." + id + ".command: para verificar outro pacote, crie um script no package.json da raiz.");
     } else if (known && !own.external) {
       const script = known.scripts.find(name => typeof scripts[name] === "string");
       if (script) command = "npm run " + script;
