@@ -1,8 +1,14 @@
 # Changelog
 
-## Não lançado
+## 1.5.0-rc.2
 
-- **Prontidão para produção (experimental):** `orchestrate --skill production-readiness-loop` audita o projeto, corrige um item por vez e decide entre GO, GO condicional e NO-GO com base em gates comprovados e revisão independente. Retoma depois de interrupções, respeita orçamento e não aplica nem publica nada sozinho. Veja o [guia](docs/maestro-cli/8-prontidao-para-producao.md).
+> **Versão de teste (`1.5.0-rc.2`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.
+
+Acrescenta a skill de prontidão para produção e corrige dois problemas. As demais novidades da 1.5.0 estão na seção `1.5.0-rc.0`, abaixo, e nas [notas e guia de atualização](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/releases/v1.5.0.md).
+
+- **Prontidão para produção (experimental):** `orchestrate --skill production-readiness-loop` audita o projeto, corrige um item por vez e decide entre GO, GO condicional e NO-GO com base em gates comprovados e revisão independente. Retoma depois de interrupções, respeita orçamento e não aplica nem publica nada sozinho. Veja o [guia](https://github.com/IAPro-Community/Orquestrador-Maestro/blob/main/docs/maestro-cli/8-prontidao-para-producao.md).
+- **Mudança de comportamento:** uma skill dentro do projeto não substitui mais a oficial de mesmo nome. Se você personalizava uma skill oficial assim, dê outro nome à sua.
+- **Testes sem `bubblewrap`:** no Windows, no macOS e em parte dos Linux, os testes de `orchestrate` e do `maestro-cli` passam a encontrar as dependências já instaladas no projeto.
 
 ## 1.5.0-rc.1
 
