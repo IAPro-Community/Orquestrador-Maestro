@@ -119,16 +119,13 @@ function declared(dir) {
     return Object.keys({ ...manifest?.dependencies, ...manifest?.peerDependencies, ...manifest?.optionalDependencies });
   } catch { return []; }
 }
-// Where Node may find a package imported from this folder: the nearest node_modules going up. It passes over a folder
-// with nothing to load, such as what an old installation left, so the search only ends at one with a manifest.
+// Every node_modules going up where Node may find a package imported from this folder. It passes over a folder with nothing
+// to load, such as what an old installation left; looking at all of them refuses a doubtful case instead of approving it.
 function installedFor(dir, name) {
   const places = [];
   for (let at = dir; ; at = path.dirname(at)) {
     const found = path.join(at, "node_modules", name);
-    if (path.basename(at) !== "node_modules" && fs.existsSync(found)) {
-      places.push(found);
-      if (fs.existsSync(path.join(found, "package.json"))) return places;
-    }
+    if (path.basename(at) !== "node_modules" && fs.existsSync(found)) places.push(found);
     if (at === path.dirname(at)) return places;
   }
 }
