@@ -484,6 +484,33 @@ test("without a sandbox a check finds the installed packages, and the project's 
   assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
 });
 
+test("without a sandbox, a package linked from elsewhere cannot bring back the original code", t => {
+  const { linkDependencies } = require("../runtime/verification/session-command");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-links-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (file, text) => { const full = path.join(root, file); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, text); };
+  const pack = (dir, dependencies, text) => { write(dir + "/package.json", JSON.stringify({ name: path.basename(dir), dependencies })); write(dir + "/index.js", text); };
+  const link = (to, at) => { fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true }); fs.symlinkSync(path.join(root, to), path.join(root, at), "junction"); };
+  const copy = path.join(root, "c"), node = code => execFileSync(process.execPath, ["-p", code], { cwd: copy, encoding: "utf8" }).trim();
+  const check = name => { const cleanup = linkDependencies(path.join(root, name), copy); try { return node("require('fora')"); } finally { cleanup(); } };
+  for (const [dir, text] of [["direto", "original"], ["indireto", "original"], ["livre", "original"], ["c", "corrigido"]]) pack(dir, {}, "module.exports = '" + text + "';");
+  execFileSync("git", ["init", "-q"], { cwd: copy }); execFileSync("git", ["add", "."], { cwd: copy });
+
+  // npm link in both directions: the project uses "fora", and "fora" uses the project.
+  pack("x/fora", { direto: "*" }, "module.exports = require('direto');");
+  link("x/fora", "direto/node_modules/fora"); link("direto", "x/fora/node_modules/direto");
+  assert.throws(() => check("direto"), /fora usa direto/);
+  assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
+  // The same through another linked package, in a cycle.
+  pack("y/fora", { meio: "*" }, "module.exports = require('meio');"); pack("y/meio", { fora: "*", indireto: "*" }, "module.exports = require('indireto');");
+  link("y/fora", "indireto/node_modules/fora"); link("y/meio", "y/fora/node_modules/meio"); link("y/fora", "y/meio/node_modules/fora"); link("indireto", "y/meio/node_modules/indireto");
+  assert.throws(() => check("indireto"), /meio usa indireto/);
+  // A published copy of the project is not the user's code, and a dependency that is not installed loads nothing.
+  pack("z/fora", { livre: "*", ausente: "*" }, "module.exports = require('livre');"); pack("z/fora/node_modules/livre", {}, "module.exports = 'publicado';");
+  link("z/fora", "livre/node_modules/fora");
+  assert.equal(check("livre"), "publicado");
+});
+
 test("the mission can be read even when the conversation's choices are damaged", t => {
   const { conversationKey, saveSettings } = require("../runtime/interaction/orchestration-settings");
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "maestro-status-"))), project = path.join(root, "p"), home = path.join(root, "h");

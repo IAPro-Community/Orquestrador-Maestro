@@ -1,5 +1,9 @@
 # Changelog
 
+## Não lançado
+
+- **Testes sem `bubblewrap`:** a verificação também é recusada quando um pacote ligado de fora do repositório, como com `npm link`, depende de um pacote do próprio repositório, direta ou indiretamente. Antes, os testes podiam aprovar o código original em vez da alteração.
+
 ## 1.5.0-rc.2
 
 > **Versão de teste (`1.5.0-rc.2`).** Instale pelo canal `next`. A versão estável continua sendo a 1.3.1, no canal `latest`.
