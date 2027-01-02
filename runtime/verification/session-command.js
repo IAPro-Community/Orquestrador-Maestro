@@ -81,13 +81,14 @@ function dependencyMounts(projectPath, treePath, { writable = overlaySupported()
 // project itself links to the copy, or the check would prove the user's code instead of the new one. Node looks for what
 // an installed package imports beside its real folder, though: if one of them depends on a package of the project, it
 // would load the user's code, so the check is refused instead. Returns the cleanup.
+// A package linked from outside the project (npm link) resolves from its own folder: what it declares is followed there.
 function assertNoWayBack(folders, project) {
-  const own = new Set(), users = [];
+  const own = new Set(), users = [], linked = [];
   const list = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
   const visit = (dir, scope = "") => {
     for (const entry of list(dir)) {
       const full = path.join(dir, entry.name), name = scope + entry.name;
-      if (entry.isSymbolicLink()) { if (ownPath(project, full)) own.add(name); continue; }
+      if (entry.isSymbolicLink()) { (ownPath(project, full) ? own.add(name) : linked.push(full)); continue; }
       if (!entry.isDirectory()) continue;
       if (!scope && entry.name.startsWith("@")) visit(full, entry.name + "/");
       else if (entry.name === ".pnpm") for (const item of list(full)) visit(path.join(full, item.name, "node_modules"));
@@ -95,12 +96,37 @@ function assertNoWayBack(folders, project) {
     }
   };
   for (const [source] of folders) visit(source);
-  if (!own.size) return;
-  for (const dir of users) {
-    let manifest;
-    try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")); } catch { continue; }
-    const used = Object.keys({ ...manifest?.dependencies, ...manifest?.peerDependencies, ...manifest?.optionalDependencies }).find(name => own.has(name));
-    if (used) throw new Error("O pacote instalado " + path.basename(dir) + " usa " + used + ", que é deste projeto. Sem bubblewrap a verificação leria o código original, não a cópia.");
+  const refuse = (dir, used) => { throw new Error("O pacote instalado " + path.basename(dir) + " usa " + used + ", que é deste projeto. Sem bubblewrap a verificação leria o código original, não a cópia."); };
+  if (own.size) for (const dir of users) {
+    const used = declared(dir).find(name => own.has(name));
+    if (used) refuse(dir, used);
+  }
+  const seen = new Set();
+  while (linked.length) {
+    let dir;
+    try { dir = fs.realpathSync(linked.pop()); } catch { continue; } // a broken link is no dependency
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    for (const name of declared(dir)) for (const found of installedFor(dir, name)) {
+      if (ownPath(project, found)) refuse(dir, name);
+      linked.push(found);
+    }
+  }
+}
+function declared(dir) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    return Object.keys({ ...manifest?.dependencies, ...manifest?.peerDependencies, ...manifest?.optionalDependencies });
+  } catch { return []; }
+}
+// Every node_modules going up where Node may find a package imported from this folder. It passes over a folder with nothing
+// to load, such as what an old installation left; looking at all of them refuses a doubtful case instead of approving it.
+function installedFor(dir, name) {
+  const places = [];
+  for (let at = dir; ; at = path.dirname(at)) {
+    const found = path.join(at, "node_modules", name);
+    if (path.basename(at) !== "node_modules" && fs.existsSync(found)) places.push(found);
+    if (at === path.dirname(at)) return places;
   }
 }
 // Where a link leads inside the project ("." is its root), outside its installed packages; null for anything else.
