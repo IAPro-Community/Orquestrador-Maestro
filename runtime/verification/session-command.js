@@ -107,9 +107,7 @@ function assertNoWayBack(folders, project) {
     try { dir = fs.realpathSync(linked.pop()); } catch { continue; } // a broken link is no dependency
     if (seen.has(dir)) continue;
     seen.add(dir);
-    for (const name of declared(dir)) {
-      const found = installedFor(dir, name);
-      if (!found) continue;
+    for (const name of declared(dir)) for (const found of installedFor(dir, name)) {
       if (ownPath(project, found)) refuse(dir, name);
       linked.push(found);
     }
@@ -121,12 +119,17 @@ function declared(dir) {
     return Object.keys({ ...manifest?.dependencies, ...manifest?.peerDependencies, ...manifest?.optionalDependencies });
   } catch { return []; }
 }
-// Where Node finds a package imported from this folder: the nearest node_modules going up.
+// Where Node may find a package imported from this folder: the nearest node_modules going up. It passes over a folder
+// with nothing to load, such as what an old installation left, so the search only ends at one with a manifest.
 function installedFor(dir, name) {
+  const places = [];
   for (let at = dir; ; at = path.dirname(at)) {
     const found = path.join(at, "node_modules", name);
-    if (path.basename(at) !== "node_modules" && fs.existsSync(found)) return found;
-    if (at === path.dirname(at)) return null;
+    if (path.basename(at) !== "node_modules" && fs.existsSync(found)) {
+      places.push(found);
+      if (fs.existsSync(path.join(found, "package.json"))) return places;
+    }
+    if (at === path.dirname(at)) return places;
   }
 }
 // Where a link leads inside the project ("." is its root), outside its installed packages; null for anything else.

@@ -509,6 +509,11 @@ test("without a sandbox, a package linked from elsewhere cannot bring back the o
   pack("z/fora", { livre: "*", ausente: "*" }, "module.exports = require('livre');"); pack("z/fora/node_modules/livre", {}, "module.exports = 'publicado';");
   link("z/fora", "livre/node_modules/fora");
   assert.equal(check("livre"), "publicado");
+  // Node passes over an empty folder left by an old installation and finds the user's code further up.
+  pack("resto", {}, "module.exports = 'original';"); pack("w/a/fora", { resto: "*" }, "module.exports = require('resto');");
+  fs.mkdirSync(path.join(root, "w/a/fora/node_modules/resto"), { recursive: true });
+  link("resto", "w/node_modules/resto"); link("w/a/fora", "resto/node_modules/fora");
+  assert.throws(() => check("resto"), /fora usa resto/);
 });
 
 test("the mission can be read even when the conversation's choices are damaged", t => {
